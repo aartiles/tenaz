@@ -8,40 +8,111 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
-/// The counters the runner reads, with the series names engines use for them.
-pub const ENGINE_SERIES: &[(&str, &[&str])] = &[
-    ("requests", &["time_to_first_token_seconds_count"]),
-    ("ttft_s", &["time_to_first_token_seconds_sum"]),
+/// One series an engine names a counter with, and what its value is
+/// multiplied by to give the counter's unit.
+#[derive(Clone, Copy, Debug)]
+struct Series {
+    name: &'static str,
+    scale: f64,
+}
+
+/// A series in the counter's own unit (seconds, tokens, requests).
+const fn plain(name: &'static str) -> Series {
+    Series { name, scale: 1.0 }
+}
+
+/// A series in milliseconds, for a counter in seconds.
+const fn ms(name: &'static str) -> Series {
+    Series { name, scale: 1e-3 }
+}
+
+/// The counters the runner reads, with the series names engines use for
+/// them; the first a `/metrics` has is read.
+///
+/// `requests` is the first tokens an engine served, or for Splash the
+/// requests it completed: either moves by one for each reply, and
+/// Splash's moves when the reply ends, as the runner reads the counters
+/// then.
+///
+/// Splash names its own counters (`splash_*`). Two of them are kept only
+/// for the match to check (see [`RequestRecord::with_engine`]):
+/// `ttft_requests`, as Splash counts a first token as it is sent, and
+/// `uncached_tokens`, the prompt tokens it prefilled, which it counts as
+/// each chunk ends; a next request quick enough, after a quick tool, can
+/// land in either. Its prompt, cache and HTTP latency counters are left
+/// out, as they can land in the wrong reply's change unseen (see
+/// `docs/COMPATIBILITY.md`).
+const ENGINE_SERIES: &[(&str, &[Series])] = &[
+    (
+        "requests",
+        &[
+            plain("time_to_first_token_seconds_count"),
+            plain("splash_requests_completed_total"),
+        ],
+    ),
+    ("ttft_requests", &[plain("splash_http_ttft_seconds_count")]),
+    (
+        "ttft_s",
+        &[
+            plain("time_to_first_token_seconds_sum"),
+            plain("splash_http_ttft_seconds_sum"),
+        ],
+    ),
     (
         "decode_s",
         &[
-            "request_decode_seconds_sum",
-            "request_decode_time_seconds_sum",
+            plain("request_decode_seconds_sum"),
+            plain("request_decode_time_seconds_sum"),
+            ms("splash_decode_wall_milliseconds_total"),
         ],
     ),
-    ("prefill_s", &["request_prefill_time_seconds_sum"]),
+    (
+        "prefill_s",
+        &[
+            plain("request_prefill_time_seconds_sum"),
+            ms("splash_prefill_wall_milliseconds_total"),
+        ],
+    ),
     (
         "latency_s",
         &[
-            "request_latency_seconds_sum",
-            "e2e_request_latency_seconds_sum",
+            plain("request_latency_seconds_sum"),
+            plain("e2e_request_latency_seconds_sum"),
         ],
     ),
-    ("prompt_tokens", &["prompt_tokens_total"]),
+    ("prompt_tokens", &[plain("prompt_tokens_total")]),
+    (
+        "uncached_tokens",
+        &[plain("splash_prefill_input_tokens_total")],
+    ),
     (
         "cached_tokens",
-        &["prompt_tokens_cached_total", "prefix_cache_tokens_total"],
+        &[
+            plain("prompt_tokens_cached_total"),
+            plain("prefix_cache_tokens_total"),
+        ],
     ),
-    ("output_tokens", &["generation_tokens_total"]),
+    (
+        "output_tokens",
+        &[
+            plain("generation_tokens_total"),
+            plain("splash_decode_output_tokens_total"),
+        ],
+    ),
     (
         "drafted",
-        &["mtp_drafted_total", "spec_decode_num_draft_tokens_total"],
+        &[
+            plain("mtp_drafted_total"),
+            plain("spec_decode_num_draft_tokens_total"),
+            plain("splash_drafted_tokens_total"),
+        ],
     ),
     (
         "accepted",
         &[
-            "mtp_accepted_total",
-            "spec_decode_num_accepted_tokens_total",
+            plain("mtp_accepted_total"),
+            plain("spec_decode_num_accepted_tokens_total"),
+            plain("splash_accepted_draft_tokens_total"),
         ],
     ),
 ];
@@ -66,9 +137,12 @@ pub fn parse_prometheus(text: &str) -> Option<EngineCounters> {
         }
     }
     let mut out = EngineCounters::new();
-    for (key, names) in ENGINE_SERIES {
-        if let Some(value) = names.iter().find_map(|n| values.get(n)) {
-            out.insert((*key).to_owned(), *value);
+    for (key, series) in ENGINE_SERIES {
+        if let Some(value) = series
+            .iter()
+            .find_map(|s| values.get(s.name).map(|v| v * s.scale))
+        {
+            out.insert((*key).to_owned(), value);
         }
     }
     out.contains_key("requests").then_some(out)
@@ -114,7 +188,12 @@ pub struct RequestRecord {
 }
 
 impl RequestRecord {
-    /// Decides `engine_matched` from the deltas.
+    /// Decides `engine_matched` from the deltas: one request ended with the
+    /// harness's output tokens; and, each only where the engine reports
+    /// it, the harness's prompt tokens, its uncached ones (prompt less
+    /// cached) and one first token. At least one of the two prompt counts
+    /// must be reported (see `ENGINE_SERIES`): Sushi and mlx-serve report
+    /// the prompt tokens, Splash the uncached ones and its first tokens.
     #[must_use]
     pub fn with_engine(mut self, engine: Option<EngineCounters>) -> Self {
         let get = |e: &EngineCounters, k: &str| e.get(k).copied();
@@ -123,8 +202,18 @@ impl RequestRecord {
             reason = "Prometheus counters hold whole token counts, exact in f64"
         )]
         let matched = engine.as_ref().is_some_and(|e| {
+            let agrees = |k: &str, want: f64| {
+                let got = get(e, k);
+                got.is_none() || got == Some(want)
+            };
             get(e, "requests") == Some(1.0)
-                && get(e, "prompt_tokens") == Some(self.prompt_tokens as f64)
+                && (e.contains_key("prompt_tokens") || e.contains_key("uncached_tokens"))
+                && agrees("ttft_requests", 1.0)
+                && agrees("prompt_tokens", self.prompt_tokens as f64)
+                && agrees(
+                    "uncached_tokens",
+                    self.prompt_tokens.saturating_sub(self.cached_tokens) as f64,
+                )
                 && get(e, "output_tokens") == Some(self.output_tokens as f64)
         });
         self.engine = engine;
@@ -282,6 +371,71 @@ mod tests {
         assert_eq!(parse_prometheus("prompt_tokens_total 5\n"), None);
     }
 
+    /// Splash 1.7.6's `/metrics`, read when a reply ended and when the next
+    /// one ended (Qwen4 on the raycaster brief, 2026-12-04). The request
+    /// after it had already started, so Splash's start-counted prompt
+    /// tokens (89405) are two requests' (43545 and 45860).
+    const SPLASH_BEFORE: &str = include_str!("../testdata/splash-1.7.6-metrics-before.txt");
+    const SPLASH_AFTER: &str = include_str!("../testdata/splash-1.7.6-metrics-after.txt");
+
+    #[test]
+    fn splash_counters_give_one_reply_its_engine_timings() {
+        let d = delta(
+            &parse_prometheus(SPLASH_AFTER).unwrap(),
+            &parse_prometheus(SPLASH_BEFORE).unwrap(),
+        );
+        assert_eq!(
+            d.keys().map(String::as_str).collect::<Vec<_>>(),
+            [
+                "accepted",
+                "decode_s",
+                "drafted",
+                "output_tokens",
+                "prefill_s",
+                "requests",
+                "ttft_requests",
+                "ttft_s",
+                "uncached_tokens"
+            ],
+            "Splash's other series, its many milliseconds gauges among them, are not read"
+        );
+        assert_eq!(d["requests"], 1.0);
+        assert_eq!(d["ttft_requests"], 1.0);
+        assert_eq!(
+            d["uncached_tokens"], 4921.0,
+            "43545 prompt less 38624 cached"
+        );
+        assert_eq!(d["output_tokens"], 1571.0);
+        // Each is after minus before in the fixtures, so the times in
+        // milliseconds become seconds: 225223.269 - 222617.9853 ms of
+        // prefill, 1976979.606 - 1962156.848 ms of decode.
+        assert_eq!(d["ttft_s"], 2.625049);
+        assert_eq!(d["prefill_s"], 2.605284);
+        assert_eq!(d["decode_s"], 14.822758);
+        assert_eq!((d["drafted"], d["accepted"]), (3337.0, 1047.0));
+        let record = RequestRecord {
+            session: "s".into(),
+            sequence: 9,
+            stop_reason: Some("toolUse".into()),
+            prompt_tokens: 43545,
+            cached_tokens: 38624,
+            output_tokens: 1571,
+            reasoning_tokens: 1508,
+            client_first_token_s: Some(2.629),
+            client_total_s: Some(17.533),
+            engine: None,
+            engine_matched: false,
+            server: None,
+            sent: None,
+        };
+        assert!(record.clone().with_engine(Some(d.clone())).engine_matched);
+        let other = RequestRecord {
+            output_tokens: 1570,
+            ..record
+        };
+        assert!(!other.with_engine(Some(d)).engine_matched);
+    }
+
     #[test]
     fn deltas_and_matching() {
         let before = parse_prometheus(METRICS).unwrap();
@@ -316,10 +470,80 @@ mod tests {
         assert!(record.engine_matched);
         let other = RequestRecord {
             output_tokens: 31,
-            ..record.clone()
+            ..record
         }
         .with_engine(Some(d));
         assert!(!other.engine_matched);
+    }
+
+    /// A reply of `prompt` tokens, `cached` of them from the cache, and 30
+    /// output tokens, with a change of one request that agrees with it on
+    /// every counter the match compares.
+    fn agreeing_reply(prompt: u64, cached: u64) -> (RequestRecord, EngineCounters) {
+        let record = RequestRecord {
+            session: "s".into(),
+            sequence: 1,
+            stop_reason: None,
+            prompt_tokens: prompt,
+            cached_tokens: cached,
+            output_tokens: 30,
+            reasoning_tokens: 0,
+            client_first_token_s: None,
+            client_total_s: None,
+            engine: None,
+            engine_matched: false,
+            server: None,
+            sent: None,
+        };
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "test token counts are small whole numbers"
+        )]
+        let change = BTreeMap::from([
+            ("requests".to_owned(), 1.0),
+            ("ttft_requests".to_owned(), 1.0),
+            ("prompt_tokens".to_owned(), prompt as f64),
+            ("uncached_tokens".to_owned(), (prompt - cached) as f64),
+            ("output_tokens".to_owned(), 30.0),
+        ]);
+        (record, change)
+    }
+
+    #[test]
+    fn a_change_that_agrees_on_every_counter_matches() {
+        let (record, change) = agreeing_reply(250, 200);
+        assert!(record.with_engine(Some(change)).engine_matched);
+    }
+
+    #[test]
+    fn a_counter_the_engine_reports_must_agree() {
+        for (key, value) in [
+            ("prompt_tokens", 249.0),
+            ("uncached_tokens", 51.0),
+            ("ttft_requests", 2.0),
+        ] {
+            let (record, mut change) = agreeing_reply(250, 200);
+            change.insert(key.to_owned(), value);
+            assert!(!record.with_engine(Some(change)).engine_matched, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_counter_the_engine_does_not_report_is_not_compared() {
+        let (record, mut change) = agreeing_reply(250, 200);
+        change.remove("ttft_requests");
+        change.remove("prompt_tokens");
+        let splash_like = RequestRecord {
+            prompt_tokens: 1250,
+            cached_tokens: 1200,
+            ..record.clone()
+        };
+        assert!(splash_like.with_engine(Some(change.clone())).engine_matched);
+        change.remove("uncached_tokens");
+        assert!(
+            !record.with_engine(Some(change)).engine_matched,
+            "one of the prompt counts must be compared"
+        );
     }
 
     #[test]

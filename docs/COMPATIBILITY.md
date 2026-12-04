@@ -923,6 +923,29 @@ above), so a 32k context is the practical floor (`contextFloor`).
   reply at a lower limit of their own. Nor what an engine does with a
   request whose prompt and limit together pass the window, which the run
   warns about: it is assumed to cut the reply or refuse the request.
+- **Splash's engine timings.** Tenaz reads Splash 1.7.6's `/metrics`:
+  `splash_requests_completed_total` for the request count,
+  `splash_http_ttft_seconds_sum`, `splash_prefill_wall_milliseconds_total`,
+  `splash_decode_wall_milliseconds_total`,
+  `splash_decode_output_tokens_total` and the drafted and accepted
+  tokens. Checked on 2026-12-04 against a live Qwen4 run (Pi 1.6.0):
+  read a few milliseconds after each reply, as Tenaz reads them, all 11
+  replies had one completed request, one first token
+  (`splash_http_ttft_seconds_count`), exactly the harness's output
+  tokens, and prefilled tokens (`splash_prefill_input_tokens_total`)
+  exactly the harness's prompt less cached tokens; the match compares
+  these. Splash's prompt and cache counters
+  (`splash_cache_prompt_tokens_total`, `splash_cache_reused_tokens_total`)
+  equal the harness's counts, but are counted when a request starts: in
+  6 of those 11 replies Pi had already sent the next request, after a
+  quick tool, and its prompt was in the reply's change. So they are not
+  read. `splash_http_request_seconds_sum` is left out for the same
+  reason (it is counted after the response is written). Splash counts
+  prefilled tokens and prefill time as each 2,048-token chunk ends, so a
+  next request with a chunk done before the read makes its reply
+  unmatched, unless the read before it also caught one of this reply's
+  chunks of the same size (two near misses in a row). Splash 1.7.3 and other versions are
+  untried, and no run has been made with this change yet.
 
 ## Model and engine behaviour seen in testing
 

@@ -30,6 +30,17 @@ uses [Semantic Versioning](https://semver.org/).
   reviewer's briefing lists these tasks in a `Tasks accepted unreviewed`
   section, to judge them as a task reviewer would. The log line names
   the task as accepted unreviewed, with why.
+- Engine timings for Splash, read from its own `splash_*` counters on
+  `/metrics`: the `Engine:` line of `tenaz status` has its TTFT median
+  and decode rate, as with Sushi and mlx-serve, and `requests.jsonl` its
+  TTFT, prefill and decode time and drafted and accepted tokens. Before,
+  every Splash request had `"engine":null`. A Splash reply's counters
+  match it when one request ended, with one first token, the harness's
+  output tokens and its prompt tokens less the cached ones; Splash's own
+  prompt count is not compared, as Splash counts a request's prompt when
+  it starts, so the next request's prompt can land in a reply's change
+  before its counters are read. The `engine` object of Splash's lines in
+  `requests.jsonl` gains `ttft_requests` and `uncached_tokens`.
 
 ### Changed
 
