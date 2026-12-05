@@ -944,8 +944,9 @@ above), so a 32k context is the practical floor (`contextFloor`).
   prefilled tokens and prefill time as each 2,048-token chunk ends, so a
   next request with a chunk done before the read makes its reply
   unmatched, unless the read before it also caught one of this reply's
-  chunks of the same size (two near misses in a row). Splash 1.7.3 and other versions are
-  untried, and no run has been made with this change yet.
+  chunks of the same size (two near misses in a row). Splash 1.7.3 and
+  other versions are untried, and no run has been made with this change
+  yet.
 
 ## Model and engine behaviour seen in testing
 

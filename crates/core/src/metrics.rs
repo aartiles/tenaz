@@ -29,10 +29,8 @@ const fn ms(name: &'static str) -> Series {
 /// The counters the runner reads, with the series names engines use for
 /// them; the first a `/metrics` has is read.
 ///
-/// `requests` is the first tokens an engine served, or for Splash the
-/// requests it completed: either moves by one for each reply, and
-/// Splash's moves when the reply ends, as the runner reads the counters
-/// then.
+/// Splash's `requests` (see [`EngineCounters`]) moves when the reply ends,
+/// as the runner reads the counters then.
 ///
 /// Splash names its own counters (`splash_*`). Two of them are kept only
 /// for the match to check (see [`RequestRecord::with_engine`]):
@@ -117,7 +115,9 @@ const ENGINE_SERIES: &[(&str, &[Series])] = &[
     ),
 ];
 
-/// Cumulative engine counters at one moment (only known keys).
+/// Engine counters, cumulative at one moment or the change between two
+/// readings (only known keys). For a matched reply `requests` changed by
+/// one: first tokens served, or for Splash requests completed.
 pub type EngineCounters = BTreeMap<String, f64>;
 
 static SAMPLE: LazyLock<Regex> = LazyLock::new(|| {
@@ -174,6 +174,8 @@ pub struct RequestRecord {
     pub reasoning_tokens: u64,
     pub client_first_token_s: Option<f64>,
     pub client_total_s: Option<f64>,
+    /// The change in the engine's counters over this reply (see
+    /// [`EngineCounters`]).
     pub engine: Option<EngineCounters>,
     /// Exactly one engine request finished and its counts agree with the harness's.
     pub engine_matched: bool,
@@ -378,12 +380,37 @@ mod tests {
     const SPLASH_BEFORE: &str = include_str!("../testdata/splash-1.7.6-metrics-before.txt");
     const SPLASH_AFTER: &str = include_str!("../testdata/splash-1.7.6-metrics-after.txt");
 
-    #[test]
-    fn splash_counters_give_one_reply_its_engine_timings() {
-        let d = delta(
+    /// The change in Splash's counters over the recorded reply.
+    fn splash_change() -> EngineCounters {
+        delta(
             &parse_prometheus(SPLASH_AFTER).unwrap(),
             &parse_prometheus(SPLASH_BEFORE).unwrap(),
-        );
+        )
+    }
+
+    /// A reply of `prompt` tokens, `cached` of them from the cache, and
+    /// `output` tokens, with no engine counters yet.
+    fn reply(prompt: u64, cached: u64, output: u64) -> RequestRecord {
+        RequestRecord {
+            session: "s".into(),
+            sequence: 1,
+            stop_reason: None,
+            prompt_tokens: prompt,
+            cached_tokens: cached,
+            output_tokens: output,
+            reasoning_tokens: 0,
+            client_first_token_s: None,
+            client_total_s: None,
+            engine: None,
+            engine_matched: false,
+            server: None,
+            sent: None,
+        }
+    }
+
+    #[test]
+    fn splash_counters_give_one_reply_its_engine_timings() {
+        let d = splash_change();
         assert_eq!(
             d.keys().map(String::as_str).collect::<Vec<_>>(),
             [
@@ -397,7 +424,7 @@ mod tests {
                 "ttft_s",
                 "uncached_tokens"
             ],
-            "Splash's other series, its many milliseconds gauges among them, are not read"
+            "Splash's other series are not read (see ENGINE_SERIES and SPLASH_BEFORE)"
         );
         assert_eq!(d["requests"], 1.0);
         assert_eq!(d["ttft_requests"], 1.0);
@@ -413,32 +440,26 @@ mod tests {
         assert_eq!(d["prefill_s"], 2.605284);
         assert_eq!(d["decode_s"], 14.822758);
         assert_eq!((d["drafted"], d["accepted"]), (3337.0, 1047.0));
-        let record = RequestRecord {
-            session: "s".into(),
-            sequence: 9,
-            stop_reason: Some("toolUse".into()),
-            prompt_tokens: 43545,
-            cached_tokens: 38624,
-            output_tokens: 1571,
-            reasoning_tokens: 1508,
-            client_first_token_s: Some(2.629),
-            client_total_s: Some(17.533),
-            engine: None,
-            engine_matched: false,
-            server: None,
-            sent: None,
-        };
-        assert!(record.clone().with_engine(Some(d.clone())).engine_matched);
-        let other = RequestRecord {
-            output_tokens: 1570,
-            ..record
-        };
-        assert!(!other.with_engine(Some(d)).engine_matched);
     }
 
     #[test]
-    fn deltas_and_matching() {
-        let before = parse_prometheus(METRICS).unwrap();
+    fn the_recorded_splash_reply_matches_its_harness_counts() {
+        let d = splash_change();
+        assert!(
+            reply(43545, 38624, 1571)
+                .with_engine(Some(d.clone()))
+                .engine_matched
+        );
+        assert!(
+            !reply(43545, 38624, 1570)
+                .with_engine(Some(d))
+                .engine_matched
+        );
+    }
+
+    /// The change in `METRICS` over one request of 250 prompt and 30
+    /// output tokens.
+    fn one_request_change() -> EngineCounters {
         let now = parse_prometheus(
             &METRICS
                 .replace("_count 3", "_count 4")
@@ -447,54 +468,33 @@ mod tests {
                 .replace("_sum 1.5", "_sum 1.9"),
         )
         .unwrap();
-        let d = delta(&now, &before);
+        delta(&now, &parse_prometheus(METRICS).unwrap())
+    }
+
+    #[test]
+    fn deltas_subtract_counters() {
+        let d = one_request_change();
         assert_eq!(d["requests"], 1.0);
         assert_eq!(d["prompt_tokens"], 250.0);
         assert_eq!(d["ttft_s"], 0.4);
-        let record = RequestRecord {
-            session: "s".into(),
-            sequence: 1,
-            stop_reason: Some("stop".into()),
-            prompt_tokens: 250,
-            cached_tokens: 0,
-            output_tokens: 30,
-            reasoning_tokens: 0,
-            client_first_token_s: None,
-            client_total_s: None,
-            engine: None,
-            engine_matched: false,
-            server: None,
-            sent: None,
-        }
-        .with_engine(Some(d.clone()));
-        assert!(record.engine_matched);
-        let other = RequestRecord {
-            output_tokens: 31,
-            ..record
-        }
-        .with_engine(Some(d));
-        assert!(!other.engine_matched);
+    }
+
+    #[test]
+    fn a_change_of_one_request_matches_its_reply() {
+        let d = one_request_change();
+        assert!(
+            reply(250, 0, 30)
+                .with_engine(Some(d.clone()))
+                .engine_matched
+        );
+        assert!(!reply(250, 0, 31).with_engine(Some(d)).engine_matched);
     }
 
     /// A reply of `prompt` tokens, `cached` of them from the cache, and 30
     /// output tokens, with a change of one request that agrees with it on
     /// every counter the match compares.
     fn agreeing_reply(prompt: u64, cached: u64) -> (RequestRecord, EngineCounters) {
-        let record = RequestRecord {
-            session: "s".into(),
-            sequence: 1,
-            stop_reason: None,
-            prompt_tokens: prompt,
-            cached_tokens: cached,
-            output_tokens: 30,
-            reasoning_tokens: 0,
-            client_first_token_s: None,
-            client_total_s: None,
-            engine: None,
-            engine_matched: false,
-            server: None,
-            sent: None,
-        };
+        let record = reply(prompt, cached, 30);
         #[expect(
             clippy::cast_precision_loss,
             reason = "test token counts are small whole numbers"
@@ -530,38 +530,32 @@ mod tests {
 
     #[test]
     fn a_counter_the_engine_does_not_report_is_not_compared() {
-        let (record, mut change) = agreeing_reply(250, 200);
-        change.remove("ttft_requests");
-        change.remove("prompt_tokens");
-        let splash_like = RequestRecord {
-            prompt_tokens: 1250,
-            cached_tokens: 1200,
-            ..record.clone()
-        };
-        assert!(splash_like.with_engine(Some(change.clone())).engine_matched);
-        change.remove("uncached_tokens");
+        let (record, mut change) = agreeing_reply(1250, 1200);
+        change.insert("prompt_tokens".to_owned(), 250.0);
         assert!(
-            !record.with_engine(Some(change)).engine_matched,
-            "one of the prompt counts must be compared"
+            !record
+                .clone()
+                .with_engine(Some(change.clone()))
+                .engine_matched
         );
+        change.remove("prompt_tokens");
+        change.remove("ttft_requests");
+        assert!(record.with_engine(Some(change)).engine_matched);
+    }
+
+    #[test]
+    fn a_change_with_no_prompt_count_does_not_match() {
+        let (record, mut change) = agreeing_reply(250, 200);
+        change.remove("prompt_tokens");
+        change.remove("uncached_tokens");
+        assert!(!record.with_engine(Some(change)).engine_matched);
     }
 
     #[test]
     fn drafts_are_summed_from_the_server_timings() {
         let mk = |server: Option<crate::session::ServerTimings>| RequestRecord {
-            session: "s".into(),
-            sequence: 1,
-            stop_reason: None,
-            prompt_tokens: 10,
-            cached_tokens: 5,
-            output_tokens: 1,
-            reasoning_tokens: 0,
-            client_first_token_s: None,
-            client_total_s: None,
-            engine: None,
-            engine_matched: false,
             server,
-            sent: None,
+            ..reply(10, 5, 1)
         };
         let drafts = |d, a| {
             Some(crate::session::ServerTimings {
@@ -603,23 +597,13 @@ mod tests {
     #[test]
     fn summary_uses_only_matched_requests() {
         let mk = |ttft: f64, decode: f64, out: f64, matched: bool| RequestRecord {
-            session: "s".into(),
-            sequence: 1,
-            stop_reason: None,
-            prompt_tokens: 1,
-            cached_tokens: 1,
-            output_tokens: 1,
-            reasoning_tokens: 0,
-            client_first_token_s: None,
-            client_total_s: None,
             engine: Some(BTreeMap::from([
                 ("ttft_s".to_owned(), ttft),
                 ("decode_s".to_owned(), decode),
                 ("output_tokens".to_owned(), out),
             ])),
             engine_matched: matched,
-            server: None,
-            sent: None,
+            ..reply(1, 1, 1)
         };
         let requests = vec![
             mk(0.5, 1.0, 50.0, true),
@@ -642,21 +626,7 @@ mod tests {
 
     #[test]
     fn a_cache_that_is_not_reported_is_not_printed_as_zero() {
-        let mk = |prompt_tokens: u64, cached_tokens: u64| RequestRecord {
-            session: "s".into(),
-            sequence: 1,
-            stop_reason: None,
-            prompt_tokens,
-            cached_tokens,
-            output_tokens: 1,
-            reasoning_tokens: 0,
-            client_first_token_s: None,
-            client_total_s: None,
-            engine: None,
-            engine_matched: false,
-            server: None,
-            sent: None,
-        };
+        let mk = |prompt, cached| reply(prompt, cached, 1);
         assert_eq!(prompt_cache_percent(&[]), None);
         let requests = vec![mk(1, 0), mk(2, 2)];
         assert_eq!(prompt_cache_percent(&requests), Some(66.7));
