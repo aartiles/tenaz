@@ -480,14 +480,19 @@ mod tests {
     }
 
     #[test]
-    fn a_change_of_one_request_matches_its_reply() {
+    fn a_change_of_one_request_matches_only_its_reply() {
         let d = one_request_change();
         assert!(
             reply(250, 0, 30)
                 .with_engine(Some(d.clone()))
                 .engine_matched
         );
-        assert!(!reply(250, 0, 31).with_engine(Some(d)).engine_matched);
+        assert!(
+            !reply(250, 0, 31)
+                .with_engine(Some(d.clone()))
+                .engine_matched
+        );
+        assert!(!reply(251, 0, 30).with_engine(Some(d)).engine_matched);
     }
 
     /// A reply of `prompt` tokens, `cached` of them from the cache, and 30
@@ -530,17 +535,18 @@ mod tests {
 
     #[test]
     fn a_counter_the_engine_does_not_report_is_not_compared() {
-        let (record, mut change) = agreeing_reply(1250, 1200);
-        change.insert("prompt_tokens".to_owned(), 250.0);
-        assert!(
-            !record
-                .clone()
-                .with_engine(Some(change.clone()))
-                .engine_matched
-        );
+        // The change has 250 prompt tokens and 50 uncached; with its prompt
+        // and first-token counts unreported, a reply of 1250 (1200 cached)
+        // still matches.
+        let (_, mut change) = agreeing_reply(250, 200);
         change.remove("prompt_tokens");
         change.remove("ttft_requests");
-        assert!(record.with_engine(Some(change)).engine_matched);
+        assert!(
+            reply(1250, 1200, 30)
+                .with_engine(Some(change))
+                .engine_matched,
+            "unreported prompt_tokens and ttft_requests must not be compared"
+        );
     }
 
     #[test]
@@ -548,7 +554,10 @@ mod tests {
         let (record, mut change) = agreeing_reply(250, 200);
         change.remove("prompt_tokens");
         change.remove("uncached_tokens");
-        assert!(!record.with_engine(Some(change)).engine_matched);
+        assert!(
+            !record.with_engine(Some(change)).engine_matched,
+            "one of the prompt counts must be compared"
+        );
     }
 
     #[test]
