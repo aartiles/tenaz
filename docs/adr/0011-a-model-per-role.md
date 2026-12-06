@@ -115,3 +115,12 @@ on a model the file does not list is refused. A role's model without
 falling back to the run's window; and it takes the inputs that file lists
 for it unless `--vision` is given, so a text-only reviewer is not sent
 images. With fx, a role's inputs are still the run's.
+
+## Amendment, 2026-12-06: an endpoint per role (ADR 0049)
+
+ADR 0049 lets a role be served by an endpoint other than the run's
+engine, such as a cloud API, routed by the proxy. "One engine per run"
+still holds for every local model: the other endpoints are never loaded,
+unloaded, swapped or capped. The engine check leaves their models out;
+before the first session each endpoint is asked to list its own. ADR 0049 takes
+up the part of option D that needed an upstream per session.
