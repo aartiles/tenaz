@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::role::Role;
-use crate::role_models::{Flag, RoleModelError, RolePick, pairs, split_pair};
+use crate::role_models::{Flag, RolePick, pairs, role_names, split_pair};
 
 /// An endpoint other than the run's engine. Its key is never pinned: only
 /// the name of the environment variable `tenaz run` reads it from.
@@ -134,10 +134,10 @@ impl Endpoints {
         declared: BTreeMap<String, Endpoint>,
         by_role: BTreeMap<Role, String>,
     ) -> Result<Self, EndpointError> {
-        if let Some((role, name)) = unknown_endpoint(&declared, &by_role) {
+        if let Some((role, _)) = unknown_endpoint(&declared, &by_role) {
             return Err(EndpointError::UnknownEndpoint {
                 role,
-                name: name.to_owned(),
+                declared: names(&declared),
             });
         }
         if let Some(name) = declared.keys().find(|n| !by_role.values().any(|v| v == *n)) {
@@ -193,16 +193,12 @@ const FOR: Flag = Flag {
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum EndpointError {
-    #[error("{flag} expects {expected}, got {got}")]
-    Syntax {
-        flag: &'static str,
-        expected: &'static str,
-        got: String,
-    },
-    #[error(transparent)]
-    Role(#[from] RoleModelError),
-    #[error("--endpoint {0}: a name is letters, digits, - and _")]
-    BadName(String),
+    /// The pair is not repeated: what was given may be a URL with a key.
+    #[error("--endpoint expects NAME=URL")]
+    Syntax,
+    /// Nor is the name, which may be part of a URL.
+    #[error("--endpoint expects NAME=URL, where a name is letters, digits, - and _")]
+    BadName,
     #[error("--endpoint {0}: the URL is not http:// or https:// with a host")]
     BadUrl(String),
     #[error(
@@ -211,12 +207,21 @@ pub enum EndpointError {
     UrlCarries(String),
     #[error("{flag} {name} is given twice")]
     Twice { flag: &'static str, name: String },
-    #[error("--endpoint-key {0} names no --endpoint")]
+    /// The name given is not repeated: it may be a key.
+    #[error("--endpoint-key names no --endpoint; the endpoints are: {0}")]
     UnknownKey(String),
-    #[error("--endpoint-for {role}={name} names no --endpoint")]
-    UnknownEndpoint { role: Role, name: String },
-    #[error("--endpoint-key expects NAME=ENV")]
+    #[error("--endpoint-for {role} names no --endpoint; the endpoints are: {declared}")]
+    UnknownEndpoint { role: Role, declared: String },
+    #[error("--endpoint-for {0} is given twice")]
+    RoleTwice(Role),
+    /// Nor is a malformed `--endpoint-key` or `--endpoint-for`.
+    #[error("--endpoint-key expects NAME=ENV, where NAME is an --endpoint's")]
     KeySyntax,
+    #[error(
+        "--endpoint-for expects ROLE=NAME, where NAME is an --endpoint's and ROLE one of: {}",
+        role_names()
+    )]
+    ForSyntax,
     #[error(
         "--endpoint-key {0}: not an environment variable name; give the name of the variable that holds the key, not the key"
     )]
@@ -240,8 +245,10 @@ impl EndpointFlags<'_> {
     /// endpoint needs a key in a variable that `is_set`, and at least one
     /// role, and each such role a model and a context window of its own
     /// (`picks`), since nothing on another endpoint can be read from the
-    /// run's engine. No error repeats what `--endpoint-key` was given, nor
-    /// a URL that may carry a key.
+    /// run's engine. An error repeats no URL and nothing malformed, since
+    /// what was given may be or carry a key. It does repeat an
+    /// `--endpoint` name that is well formed, so a key put where a name
+    /// goes would be repeated.
     pub fn parse(
         self,
         picks: &BTreeMap<Role, RolePick>,
@@ -266,10 +273,12 @@ impl EndpointFlags<'_> {
 /// to judge (`check_endpoint_url`), and `init` asks it too.
 fn urls(raw: &[String]) -> Result<BTreeMap<String, String>, EndpointError> {
     let mut urls = BTreeMap::new();
-    for (name, url) in named_pairs(ENDPOINT, "NAME=URL", raw)? {
-        if !is_name(&name) {
-            return Err(EndpointError::BadName(name));
+    for pair in raw {
+        let (name, url) = split_pair(pair).ok_or(EndpointError::Syntax)?;
+        if !is_name(name) {
+            return Err(EndpointError::BadName);
         }
+        let (name, url) = (name.to_owned(), url.to_owned());
         if may_carry_a_key(&url) {
             return Err(EndpointError::UrlCarries(name));
         }
@@ -294,10 +303,12 @@ fn keys(
 ) -> Result<BTreeMap<String, String>, EndpointError> {
     let mut keys = BTreeMap::new();
     for pair in raw {
-        let (name, env) = split_pair(pair).ok_or(EndpointError::KeySyntax)?;
+        let (name, env) = split_pair(pair)
+            .filter(|(name, _)| is_name(name))
+            .ok_or(EndpointError::KeySyntax)?;
         let (name, env) = (name.to_owned(), env.to_owned());
         if !urls.contains_key(&name) {
-            return Err(EndpointError::UnknownKey(name));
+            return Err(EndpointError::UnknownKey(names(urls)));
         }
         if !is_env_name(&env) {
             return Err(EndpointError::BadEnv(name));
@@ -320,38 +331,34 @@ fn roles(
     raw: &[String],
 ) -> Result<BTreeMap<Role, String>, EndpointError> {
     let mut roles = BTreeMap::new();
-    for (role, name) in pairs(&FOR, raw)? {
+    let pairs = pairs(&FOR, raw).map_err(|_| EndpointError::ForSyntax)?;
+    for (role, name) in pairs {
+        if !is_name(&name) {
+            return Err(EndpointError::ForSyntax);
+        }
         if !urls.contains_key(&name) {
-            return Err(EndpointError::UnknownEndpoint { role, name });
+            return Err(EndpointError::UnknownEndpoint {
+                role,
+                declared: names(urls),
+            });
         }
         let pick = picks.get(&role).ok_or(EndpointError::NoModel(role))?;
         if pick.context_window.is_none() {
             return Err(EndpointError::NoWindow(role));
         }
         if roles.insert(role, name).is_some() {
-            return Err(RoleModelError::Twice { flag: &FOR, role }.into());
+            return Err(EndpointError::RoleTwice(role));
         }
     }
     Ok(roles)
 }
 
-/// `flag`'s `NAME=VALUE` pairs.
-fn named_pairs(
-    flag: &'static str,
-    expected: &'static str,
-    raw: &[String],
-) -> Result<Vec<(String, String)>, EndpointError> {
-    raw.iter()
-        .map(|pair| {
-            split_pair(pair)
-                .map(|(l, r)| (l.to_owned(), r.to_owned()))
-                .ok_or_else(|| EndpointError::Syntax {
-                    flag,
-                    expected,
-                    got: pair.clone(),
-                })
-        })
-        .collect()
+/// The declared endpoints' names, for an error.
+fn names<T>(declared: &BTreeMap<String, T>) -> String {
+    if declared.is_empty() {
+        return "none".to_owned();
+    }
+    declared.keys().cloned().collect::<Vec<_>>().join(", ")
 }
 
 fn is_name(name: &str) -> bool {
@@ -521,30 +528,25 @@ mod tests {
         &'static str,
     );
 
-    const WRONG: [Case; 24] = [
-        (
-            &["cloud"],
-            &[],
-            &[],
-            "--endpoint expects NAME=URL, got cloud",
-        ),
+    const WRONG: [Case; 26] = [
+        (&["cloud"], &[], &[], "--endpoint expects NAME=URL"),
         (
             &["c=http://h/v1"],
             &["sk-1"],
             &[],
-            "--endpoint-key expects NAME=ENV",
+            "--endpoint-key expects NAME=ENV, where NAME is an --endpoint's",
         ),
         (
             &["c=http://h/v1"],
             &["c=K"],
             &["=c"],
-            "--endpoint-for expects ROLE=NAME, got =c",
+            "--endpoint-for expects ROLE=NAME, where NAME is an --endpoint's and ROLE one of: bootstrap, builder, reviewer, split, replan, final-reviewer",
         ),
         (
             &["c d=http://h/v1"],
             &[],
             &[],
-            "--endpoint c d: a name is letters, digits, - and _",
+            "--endpoint expects NAME=URL, where a name is letters, digits, - and _",
         ),
         (
             &["c=h/v1"],
@@ -589,10 +591,22 @@ mod tests {
             "--endpoint c is given twice",
         ),
         (
+            &[],
+            &["d=K"],
+            &[],
+            "--endpoint-key names no --endpoint; the endpoints are: none",
+        ),
+        (
             &["c=http://h/v1"],
             &["d=K"],
             &[],
-            "--endpoint-key d names no --endpoint",
+            "--endpoint-key names no --endpoint; the endpoints are: c",
+        ),
+        (
+            &["c=http://h/v1"],
+            &["c d=K"],
+            &[],
+            "--endpoint-key expects NAME=ENV, where NAME is an --endpoint's",
         ),
         (
             &["c=http://h/v1"],
@@ -622,7 +636,7 @@ mod tests {
             &["c=http://h/v1"],
             &["c=K"],
             &["builder=d"],
-            "--endpoint-for builder=d names no --endpoint",
+            "--endpoint-for builder names no --endpoint; the endpoints are: c",
         ),
         (
             &["c=http://h/v1"],
@@ -640,13 +654,13 @@ mod tests {
             &["c=http://h/v1"],
             &["c=K"],
             &["critic=c"],
-            "--endpoint-for: unknown role critic; roles: bootstrap, builder, reviewer, split, replan, final-reviewer",
+            "--endpoint-for expects ROLE=NAME, where NAME is an --endpoint's and ROLE one of: bootstrap, builder, reviewer, split, replan, final-reviewer",
         ),
         (
             &["c=http://h/v1"],
             &["c=K"],
             &["reviewer=d"],
-            "--endpoint-for reviewer=d names no --endpoint",
+            "--endpoint-for reviewer names no --endpoint; the endpoints are: c",
         ),
         (
             &["c=http://h/v1"],
@@ -667,6 +681,33 @@ mod tests {
             "--endpoint-for reviewer is given twice",
         ),
     ];
+
+    /// A malformed endpoint flag may hold a URL with a key in its path:
+    /// the error repeats none of it.
+    #[test]
+    fn a_malformed_endpoint_flag_is_not_repeated() {
+        let declared: &[&str] = &["c=https://h/v1"];
+        let key: &[&str] = &["c=PATH"];
+        let cases: [(&[&str], &[&str], &[&str]); 10] = [
+            (&["https://h/v1/sk-SECRET"], &[], &[]),
+            (&["https://h/SECRET=x"], &[], &[]),
+            (&["c SECRET=https://h/v1"], &[], &[]),
+            (declared, &["https://h/sk-SECRET"], &[]),
+            (declared, &["https://h/SECRET=x"], &[]),
+            (declared, key, &["https://h/sk-SECRET"]),
+            (declared, key, &["https://h/SECRET=c"]),
+            (declared, key, &["reviewer=https://h/sk-SECRET"]),
+            (declared, &["sk-SECRET=PATH"], &[]),
+            (declared, key, &["reviewer=sk-SECRET"]),
+        ];
+        for (endpoints, keys, roles) in cases {
+            let error = parse(endpoints, keys, roles).unwrap_err().to_string();
+            assert!(
+                !error.contains("SECRET"),
+                "{endpoints:?} {keys:?} {roles:?}: {error}"
+            );
+        }
+    }
 
     #[test]
     fn wrong_flags_are_refused_with_what_is_wrong() {

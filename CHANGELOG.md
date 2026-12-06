@@ -24,7 +24,8 @@ uses [Semantic Versioning](https://semver.org/).
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
   `--json`) shows it. `run.json` keeps the name of the key's environment
   variable, never the key; the variable must be set when `init` runs,
-  and no error repeats a key or a URL that may carry one. The role
+  and no error repeats a URL or a malformed flag, either of which may
+  carry a key. The role
   needs its own `--model-for` and `--context-window-for`, and `init`
   refuses the flags with `--no-proxy`. `init` also refuses a URL the
   proxy would not send the key to: plain `http://` to another machine,

@@ -124,7 +124,7 @@ pub fn role_thinking(raw: &[String]) -> Result<BTreeMap<Role, String>, RoleModel
     Ok(levels)
 }
 
-fn role_names() -> String {
+pub(crate) fn role_names() -> String {
     Role::ALL.map(Role::as_str).join(", ")
 }
 
