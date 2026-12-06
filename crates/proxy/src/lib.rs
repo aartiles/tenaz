@@ -12,8 +12,8 @@ mod upstream;
 mod video;
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use axum::body::Body;
@@ -71,6 +71,9 @@ pub struct Proxy {
     /// needs (ADR 0023), and fewer steps keep the engine's prefix cache
     /// valid (ADR 0028). 0 removes it every turn; `None` keeps it all.
     pub past_reasoning_budget: Option<u64>,
+    /// The engine's word for no reasoning, once it refused the other one
+    /// and took this one (ADR 0048).
+    off_word: OnceLock<&'static str>,
 }
 
 impl std::fmt::Debug for Proxy {
@@ -130,6 +133,22 @@ impl Proxy {
         set_effort(request, &current.effort)
     }
 
+    /// Puts the engine's word for no reasoning, once known, in place of
+    /// the other one: Pi sends what its thinking map gives for `off`,
+    /// which may be the word this engine refuses. True when it changed.
+    fn name_off_as_the_engine_does(&self, request: &mut JsonObject) -> bool {
+        let Some(word) = self.off_word.get() else {
+            return false;
+        };
+        let sent = request
+            .get(REASONING_EFFORT)
+            .and_then(serde_json::Value::as_str);
+        if !sent.is_some_and(tenaz_core::effort::is_off_word) {
+            return false;
+        }
+        set_effort(request, word)
+    }
+
     /// `upstream` is the engine's origin (`http://127.0.0.1:12345`); paths are
     /// forwarded as received, so `/v1/...` stays `/v1/...`.
     pub fn new(upstream: impl Into<String>, gate: Gate, observer: Observer) -> Self {
@@ -146,6 +165,7 @@ impl Proxy {
             output_limit: None,
             compaction_prompt_opening: None,
             past_reasoning_budget: tenaz_core::params::RunParams::default().past_reasoning_budget(),
+            off_word: OnceLock::new(),
         }
     }
 
@@ -300,7 +320,9 @@ impl Proxy {
     }
 
     /// Rewrites a completion request: the earlier reasoning dropped unless
-    /// kept, the session's `reasoning_effort` (see [`Proxy::apply_effort`]),
+    /// kept, the session's `reasoning_effort` (see [`Proxy::apply_effort`])
+    /// with the engine's word for no reasoning
+    /// ([`Proxy::name_off_as_the_engine_does`]),
     /// the defaults for absent fields, the run's output limit on a request
     /// without one, `stream_options.include_usage` on a
     /// streaming request that lacks it, and a note in place of each video
@@ -312,11 +334,12 @@ impl Proxy {
             .past_reasoning_budget
             .is_some_and(|budget| reasoning::drop_past_reasoning(object, budget));
         let effort = self.apply_effort(object);
+        let renamed = self.name_off_as_the_engine_does(object);
         let filled = fill_defaults(object, &self.request_defaults);
         let limited = add_output_limit(object, self.output_limit, api);
         let usage = self.include_usage && ask_for_usage(object);
         let videos = video::replace_video_files(object);
-        if ![dropped, effort, filled, limited, usage, videos].contains(&true) {
+        if ![dropped, effort, renamed, filled, limited, usage, videos].contains(&true) {
             return None;
         }
         serde_json::to_vec(&json).ok()

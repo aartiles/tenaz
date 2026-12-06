@@ -91,6 +91,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A role at `off` works on an engine that names "no reasoning"
+  differently from the harness. Pi sends what its thinking map gives
+  for `off`, and a map written for Sushi says `off`, which Splash 1.7.6
+  refuses ("invalid reasoning_effort"); Splash wants `none`. The engine
+  proxy now sends such a refused request once more with the other word
+  (`off` for `none`, `none` for `off`), and uses the word the engine
+  took for the rest of the run, so the harness never sees the refusal.
+  See ADR 0048.
 - The working protocol names the run's own `verify` time limit
   (`verifyTimeoutSec`) instead of a fixed 120 seconds, so a run pinned
   with `--set verifyTimeoutSec=240` no longer tells the model to keep its
