@@ -156,11 +156,12 @@ above), so a 32k context is the practical floor (`contextFloor`).
 - **A role on another endpoint** (ADR 0049). The proxy's routing to an
   endpoint was tested against a fake second upstream only; `tenaz run`
   still refuses such a run. The agent and its tools inherit the key's
-  variable; the cache report, `requests.jsonl` and the engine's
-  counters count the endpoint's requests as the engine's; and an
-  endpoint not reached, or one that answers 502, 503 or 504 or that it
-  is out of memory, reads as the engine down, so recovery would wait
-  for, check or restart the local engine.
+  variable; an endpoint session still counts as one the engine held,
+  which can raise the run's context cap; and an endpoint's errors read
+  as the engine's: one not reached, or that answers 502, 503 or 504 or
+  that it is out of memory, as the engine down, so recovery would wait
+  for, check or restart the local engine, and one that says its
+  context is too long lowers the run's context cap.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

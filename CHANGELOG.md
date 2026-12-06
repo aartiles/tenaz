@@ -46,15 +46,21 @@ uses [Semantic Versioning](https://semver.org/).
   an HTTP proxy. A request whose target is not a path (`OPTIONS *`),
   or climbs out of the endpoint's path with `..`, is answered with a
   400 and sent nowhere. A request refused for its output limit is sent
-  again to the same endpoint, and the word an endpoint takes for no reasoning is
-  learned for that endpoint alone. A
-  session's record in `journal.jsonl` gains `endpoint` for a role served
-  by another endpoint. Tested against a fake second upstream only. Known
-  gaps: the agent and its tools still inherit the key's variable; the
-  cache report, `requests.jsonl` and the engine's counters do not yet
-  tell the endpoint's requests from the engine's; and an endpoint not
-  reached, or one that answers 502, 503 or 504 or that it is out of
-  memory, reads to recovery as the local engine down.
+  again to the same endpoint, and the word an endpoint takes for no
+  reasoning is learned for that endpoint alone. Whether the engine
+  reports its cached tokens is read from the engine's responses alone.
+  A session's record in `journal.jsonl`, and each of its lines in
+  `requests.jsonl`, gain `endpoint` for a role served by another
+  endpoint. Such lines carry no engine counters, since the engine never
+  saw those requests. `tenaz status`'s engine line and prompt cache
+  share, and a session's `engine` summary in `journal.jsonl`, count the
+  engine's requests alone. Tested against a fake second upstream only.
+  Known gaps: the agent and its tools still inherit the key's variable;
+  an endpoint session still counts as one the engine held, which can
+  raise the run's context cap; and an endpoint's errors read to
+  recovery as the engine's: one not reached, or that answers 502, 503
+  or 504 or that it is out of memory, as the local engine down, and one
+  that says its context is too long lowers the run's context cap.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

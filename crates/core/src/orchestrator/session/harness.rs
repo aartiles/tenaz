@@ -18,7 +18,7 @@ use crate::util::clip;
 use crate::verify::retarget;
 use crate::watchdog::{Action, WatchConfig, Watchdog};
 
-use super::requests::{RequestRecorder, TurnTiming};
+use super::requests::{RequestRecorder, Served, TurnTiming};
 
 /// The grace given to a harness between an abort and a kill, in
 /// milliseconds.
@@ -167,7 +167,10 @@ impl Runner {
         let recorder = RequestRecorder::start(
             run.label,
             run.persist.then(|| self.project.clone()),
-            self.deps.engine_metrics.clone(),
+            match run.endpoint.clone() {
+                Some(name) => Served::Endpoint(name),
+                None => Served::Engine(self.deps.engine_metrics.clone()),
+            },
             clock.clone(),
         );
         let mut session = SessionLoop {

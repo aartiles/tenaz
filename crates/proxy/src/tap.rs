@@ -14,6 +14,7 @@ use crate::events::{
     stream_error, usage_from_json,
 };
 use crate::sse::{SseFramer, data_json};
+use crate::upstream::Forward;
 use crate::{Proxy, elapsed_ms};
 use tenaz_core::session::RequestSettings;
 
@@ -40,15 +41,18 @@ pub(crate) struct Tap {
     /// reported when it arrived.
     stream_failed: bool,
     done: bool,
+    /// The endpoint that answered, when not the engine (ADR 0049).
+    endpoint: Option<String>,
 }
 
 const BODY_LIMIT: usize = 16 * 1024 * 1024;
 
 impl Tap {
+    /// The tap on the response to `forward`.
     pub(crate) fn new(
         proxy: Arc<Proxy>,
         id: u64,
-        path: String,
+        forward: &Forward,
         status: u16,
         stream: bool,
         completion: bool,
@@ -57,7 +61,7 @@ impl Tap {
         Self {
             proxy,
             id,
-            path,
+            path: forward.path.clone(),
             status,
             stream,
             completion,
@@ -72,6 +76,7 @@ impl Tap {
             sent: None,
             stream_failed: false,
             done: false,
+            endpoint: forward.route.endpoint().map(str::to_owned),
         }
     }
 
@@ -175,6 +180,7 @@ impl Tap {
         self.proxy.observe(ProxyEvent::Completed {
             request: self.id,
             path: std::mem::take(&mut self.path),
+            endpoint: self.endpoint.take(),
             status: self.status,
             stream: self.stream,
             usage: self.usage,

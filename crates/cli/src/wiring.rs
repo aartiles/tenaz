@@ -558,7 +558,8 @@ fn harness_usage(u: &tenaz_proxy::ProxyUsage) -> Usage {
 
 /// What the runner does with each proxy event: usage, engine errors,
 /// refused compactions and lowered output limits go to the sessions'
-/// `feed`, whether the usage names cached tokens to `cache_report`, and
+/// `feed`, whether the engine's usage names cached tokens to
+/// `cache_report` (another endpoint's says nothing of the engine), and
 /// repaired tool arguments to `repair_log`.
 fn proxy_observer(
     feed: tokio::sync::broadcast::Sender<EngineObservation>,
@@ -572,9 +573,12 @@ fn proxy_observer(
             finish_reason,
             timings,
             sent,
+            endpoint,
             ..
         } => {
-            cache_report.note(u.cached_tokens.is_some());
+            if endpoint.is_none() {
+                cache_report.note(u.cached_tokens.is_some());
+            }
             let _ = feed.send(EngineObservation::Completed {
                 usage: harness_usage(&u),
                 stop_reason: stop_reason_for_finish(finish_reason.as_deref()),
@@ -948,6 +952,42 @@ mod tests {
             ),
             "{got:?}"
         );
+    }
+
+    /// Whether the engine reports its cached tokens is read from the
+    /// engine's responses alone: another endpoint's say nothing of it.
+    #[test]
+    fn the_cache_report_hears_only_the_engine() {
+        let (feed, _sessions) = tokio::sync::broadcast::channel(8);
+        let report = tenaz_core::cache_report::CacheReport::new();
+        let observe = super::proxy_observer(feed, report.clone(), None);
+        let completed =
+            |endpoint: Option<&str>, cached_tokens| tenaz_proxy::ProxyEvent::Completed {
+                request: 1,
+                path: "/v1/chat/completions".to_owned(),
+                endpoint: endpoint.map(str::to_owned),
+                status: 200,
+                stream: false,
+                usage: Some(tenaz_proxy::ProxyUsage {
+                    prompt_tokens: 10,
+                    cached_tokens,
+                    completion_tokens: 1,
+                    reasoning_tokens: 0,
+                }),
+                finish_reason: None,
+                timings: None,
+                sent: None,
+                first_byte_ms: None,
+                total_ms: 1,
+            };
+        observe(completed(Some("cloud"), Some(0)));
+        assert_eq!(report.reported(), None);
+        observe(completed(None, None));
+        assert_eq!(report.reported(), Some(false));
+        // An endpoint that names its cached tokens does not make the
+        // engine one that does.
+        observe(completed(Some("cloud"), Some(5)));
+        assert_eq!(report.reported(), Some(false));
     }
 
     /// Only a dsh or Qwen Code run's proxy refuses a summary request.

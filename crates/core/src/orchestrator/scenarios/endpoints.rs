@@ -11,9 +11,12 @@ use tokio_util::sync::CancellationToken;
 use super::{deps, fake_project, try_run};
 use crate::endpoints::{EndpointDial, Endpoints};
 use crate::ledger::JournalRecord;
+use crate::metrics::EngineCounters;
+use crate::metrics::RequestRecord;
 use crate::orchestrator::{Deps, RunError, RunOptions};
 use crate::ports::{
-    Harness, HarnessError, HarnessInfo, PermissionDecision, Session, SessionExit, SessionSpec,
+    EngineMetricsSource, Harness, HarnessError, HarnessInfo, PermissionDecision, Session,
+    SessionExit, SessionSpec,
 };
 use crate::role::Role;
 use crate::session::SessionEvent;
@@ -128,8 +131,19 @@ impl Session for Closing {
     }
 }
 
+/// An engine whose counters can always be read.
+struct Counters;
+
+#[async_trait]
+impl EngineMetricsSource for Counters {
+    async fn counters(&self) -> Option<EngineCounters> {
+        Some(EngineCounters::from([("requests".to_owned(), 0.0)]))
+    }
+}
+
 /// A run with the reviewer on the endpoint `cloud`, played to its end
-/// over `harness`, with the dial on its deps; whether it ended well.
+/// over `harness`, with the dial on its deps and the engine's counters
+/// readable; whether it ended well.
 async fn played(
     project: &crate::project::Project,
     vcs: Arc<SnapshotVcs>,
@@ -145,6 +159,7 @@ async fn played(
     project.save_ledger(&ledger).unwrap();
     let deps = Deps {
         endpoint: Some(harness.dial.clone()),
+        engine_metrics: Some(Arc::new(Counters)),
         ..deps(project, vcs, harness.clone(), Arc::new(VirtualClock::new()))
     };
     try_run(
@@ -210,6 +225,55 @@ async fn the_reviewer_s_harness_runs_while_the_dial_names_its_endpoint() {
         "{closed:?}"
     );
     assert_eq!(harness.dial.current(), None);
+}
+
+/// The reviewer's requests are recorded with its endpoint and no engine
+/// counters, which say nothing of a request the engine never saw; every
+/// other session's, with the engine's.
+#[tokio::test(start_paused = true)]
+async fn the_reviewer_s_requests_are_recorded_with_its_endpoint_and_no_engine_counters() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    played(&project, vcs, recording(Reviewer::Works))
+        .await
+        .unwrap();
+
+    let roles: Vec<(String, Role)> = project
+        .journal()
+        .into_iter()
+        .filter_map(|e| match e.record {
+            JournalRecord::Session(s) => Some((s.label, s.role)),
+            _ => None,
+        })
+        .collect();
+    let lines = project.read_private("requests.jsonl").unwrap();
+    let records: Vec<RequestRecord> = lines
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    // A session on the engine writes no `endpoint` at all.
+    for (line, record) in lines.lines().zip(&records) {
+        if record.endpoint.is_none() {
+            assert!(!line.contains("\"endpoint\""), "{line}");
+        }
+    }
+    let role = |r: &RequestRecord| {
+        roles.iter().find(|(l, _)| *l == r.session).map_or_else(
+            || panic!("no session {} in the journal", r.session),
+            |(_, role)| *role,
+        )
+    };
+    let (reviewer, other): (Vec<_>, Vec<_>) =
+        records.iter().partition(|r| role(r) == Role::Reviewer);
+    assert!(!reviewer.is_empty() && !other.is_empty(), "{lines}");
+    for record in reviewer {
+        assert_eq!(record.endpoint.as_deref(), Some("cloud"), "{record:?}");
+        assert_eq!(record.engine, None, "{record:?}");
+    }
+    for record in other {
+        assert_eq!(record.endpoint, None, "{record:?}");
+        assert!(record.engine.is_some(), "{record:?}");
+    }
 }
 
 /// A reviewer's agent that fails to start leaves the dial naming no

@@ -505,7 +505,6 @@ async fn handle(State(proxy): State<Arc<Proxy>>, request: Request) -> Response {
         Ok(arrived) => arrived,
         Err(refused) => return *refused,
     };
-    let path = forward.path.clone();
     let rewritten = completion.and_then(|api| proxy.rewrite_request_to(&forward.route, api, &body));
     let body = rewritten.map_or(body, bytes::Bytes::from);
     let request_json =
@@ -557,7 +556,7 @@ async fn handle(State(proxy): State<Arc<Proxy>>, request: Request) -> Response {
     let tap = Tap::new(
         proxy.clone(),
         id,
-        path,
+        &forward,
         status.as_u16(),
         stream || event_stream,
         completion.is_some(),

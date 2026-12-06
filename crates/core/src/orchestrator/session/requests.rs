@@ -29,6 +29,15 @@ struct ClientTiming {
     now: u64,
 }
 
+/// Who serves a session's requests.
+pub(super) enum Served {
+    /// The engine, its counters read from the source when there is one.
+    Engine(Option<Arc<dyn EngineMetricsSource>>),
+    /// Another endpoint (ADR 0049), by name: the engine never sees its
+    /// requests, so its counters say nothing of them.
+    Endpoint(String),
+}
+
 /// Records requests off the session loop: reading the engine's counters may
 /// take a second per response, and the loop must keep up with the harness.
 pub(super) struct RequestRecorder {
@@ -38,16 +47,19 @@ pub(super) struct RequestRecorder {
 
 impl RequestRecorder {
     /// Starts recording the requests of session `label`, appended to
-    /// `requests.jsonl` when there is a `project`, with the engine's
-    /// counters read from `source`.
+    /// `requests.jsonl` when there is a `project`, as `served`.
     pub(super) fn start(
         label: &str,
         project: Option<Project>,
-        source: Option<Arc<dyn EngineMetricsSource>>,
+        served: Served,
         clock: Arc<dyn Clock>,
     ) -> Self {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RequestInput>();
         let label = label.to_owned();
+        let (source, endpoint) = match served {
+            Served::Engine(source) => (source, None),
+            Served::Endpoint(name) => (None, Some(name)),
+        };
         let task = tokio::spawn(async move {
             let mut engine = match source {
                 Some(source) => Some(EngineWatch::start(source, clock).await),
@@ -60,7 +72,8 @@ impl RequestRecorder {
                     None => None,
                 };
                 let sequence = u32::try_from(requests.len() + 1).unwrap_or(u32::MAX);
-                let record = request_record(&label, sequence, input).with_engine(change);
+                let record = request_record(&label, sequence, endpoint.as_deref(), input)
+                    .with_engine(change);
                 if let Some(engine) = &mut engine {
                     engine.saw(record.engine_matched);
                 }
@@ -146,7 +159,12 @@ fn seconds_between(from: u64, to: u64) -> f64 {
 
 /// The harness's view of one model response; the caller attaches the
 /// engine's change.
-fn request_record(label: &str, sequence: u32, input: RequestInput) -> RequestRecord {
+fn request_record(
+    label: &str,
+    sequence: u32,
+    endpoint: Option<&str>,
+    input: RequestInput,
+) -> RequestRecord {
     let RequestInput {
         usage,
         stop_reason,
@@ -171,6 +189,7 @@ fn request_record(label: &str, sequence: u32, input: RequestInput) -> RequestRec
         engine_matched: false,
         server,
         sent,
+        endpoint: endpoint.map(str::to_owned),
     }
 }
 
@@ -295,7 +314,7 @@ mod tests {
                 now: 9_420,
             },
         };
-        let row = request_record("001-bootstrap", 1, input);
+        let row = request_record("001-bootstrap", 1, None, input);
         assert_eq!(
             (
                 row.prompt_tokens,

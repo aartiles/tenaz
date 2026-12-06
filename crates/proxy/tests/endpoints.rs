@@ -185,6 +185,41 @@ async fn a_session_s_requests_go_to_its_endpoint_with_its_key() {
     assert!(taken(&at_cloud).is_empty());
 }
 
+/// Each response is reported with the endpoint that gave it, so the run
+/// can keep what it learns of the engine to the engine's own. The body
+/// is read whole: the proxy reports a response when its body stream
+/// ends, which is before it sends the body's last chunk.
+#[tokio::test]
+async fn a_response_is_reported_with_the_endpoint_that_gave_it() {
+    let (engine, _) = upstream("/v1", answers).await;
+    let (cloud, _) = upstream("/api/v1", answers).await;
+    let (handle, dial, events) = start(engine, &format!("http://{cloud}/api/v1")).await;
+    let request = serde_json::json!({"messages": [{"role": "user", "content": "go on"}]});
+    for named in [None, Some("cloud")] {
+        dial.set(named.map(str::to_owned));
+        reqwest::Client::new()
+            .post(format!("{}/chat/completions", handle.base_url()))
+            .json(&request)
+            .send()
+            .await
+            .unwrap()
+            .bytes()
+            .await
+            .unwrap();
+    }
+
+    let answered: Vec<Option<String>> = events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match event {
+            ProxyEvent::Completed { endpoint, .. } => Some(endpoint.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(answered, [None, Some("cloud".to_owned())]);
+}
+
 /// A request that carries the harness's own credentials goes to the
 /// endpoint with the endpoint's key alone.
 #[tokio::test]
