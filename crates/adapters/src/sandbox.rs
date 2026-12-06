@@ -835,6 +835,7 @@ mod tests {
             thinking: None,
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
         };
         let ledger = tenaz_core::ledger::Ledger::new(
             "t".into(),

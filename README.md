@@ -433,6 +433,18 @@ come from your `~/.pi/agent/models.json` when it lists the model. See
 [ADR 0011](docs/adr/0011-a-model-per-role.md) and
 [ADR 0015](docs/adr/0015-swapping-role-models.md).
 
+A role can also be served by an endpoint other than the engine, such as
+a cloud API: `--endpoint cloud=https://api.example.com/v1` declares it,
+`--endpoint-key cloud=CLOUD_KEY` names the environment variable that
+holds its key (set when you run `init`), and `--endpoint-for reviewer=cloud` gives it the role,
+which needs its own `--model-for` and `--context-window-for`. `run.json`
+keeps the variable's name, never the key, and `tenaz status` shows the
+roles and their endpoints. The project's code and prompts leave the
+machine for such a role, and a cloud API charges for every session.
+This is the first step of
+[ADR 0049](docs/adr/0049-an-endpoint-per-role.md): `tenaz run` does not
+start such a run yet, rather than send that role to the engine.
+
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and
 `--thinking-for ROLE=LEVEL` gives one role its own, for example

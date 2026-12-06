@@ -382,3 +382,61 @@ fn a_role_pick_of_the_run_s_own_model_is_refused() {
         "--model-for reviewer=m names the run's --model; leave it out"
     );
 }
+
+/// The reviewer on a cloud endpoint, with its own model and window. Its
+/// key's variable is `PATH`, which `init` finds set in any test.
+const CLOUD_REVIEWER: [&str; 10] = [
+    "--model-for",
+    "reviewer=frontier",
+    "--context-window-for",
+    "reviewer=200000",
+    "--endpoint",
+    "cloud=https://api.example.com/v1",
+    "--endpoint-key",
+    "cloud=PATH",
+    "--endpoint-for",
+    "reviewer=cloud",
+];
+
+#[test]
+fn a_plan_keeps_the_endpoints() {
+    let endpoints = plan(&with(&CLOUD_REVIEWER), None).endpoints;
+    let (name, cloud) = endpoints.for_role(Role::Reviewer).unwrap();
+    assert_eq!(
+        (name, cloud.url.as_str(), cloud.key_env.as_str()),
+        ("cloud", "https://api.example.com/v1", "PATH")
+    );
+}
+
+#[test]
+fn the_command_line_gives_the_endpoints_back_after_the_role_models() {
+    assert_eq!(
+        init_args(&with(&CLOUD_REVIEWER)).command_line(),
+        "tenaz init --project p --model m --model-for reviewer=frontier \
+         --context-window-for reviewer=200000 --endpoint cloud=https://api.example.com/v1 \
+         --endpoint-key cloud=PATH --endpoint-for reviewer=cloud"
+    );
+}
+
+/// A wrong endpoint stops `init` before it creates anything.
+#[test]
+fn the_plan_refuses_a_wrong_endpoint() {
+    assert_eq!(
+        plan_error(&["--endpoint", "cloud=https://h/v1"]),
+        "--endpoint cloud needs an --endpoint-key cloud=ENV"
+    );
+}
+
+#[test]
+fn the_plan_refuses_an_endpoint_without_the_proxy() {
+    let no_proxy: Vec<&'static str> = CLOUD_REVIEWER
+        .iter()
+        .copied()
+        .chain(["--no-proxy"])
+        .collect();
+    assert!(
+        plan_error(&no_proxy).ends_with("needs the engine proxy; leave out --no-proxy"),
+        "{}",
+        plan_error(&no_proxy)
+    );
+}

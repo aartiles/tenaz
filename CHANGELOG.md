@@ -8,6 +8,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz init --endpoint NAME=URL --endpoint-key NAME=ENV --endpoint-for
+  ROLE=NAME` pins a role to an endpoint other than the engine, such as a
+  cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
+  `--json`) shows it. `run.json` keeps the name of the key's environment
+  variable, never the key; the variable must be set when `init` runs,
+  and no error repeats a key or a URL that may carry one. The role
+  needs its own `--model-for` and `--context-window-for`, and `init`
+  refuses the flags with `--no-proxy`. `tenaz run` does not start such a run yet: the proxy
+  does not route a role to its endpoint. See ADR 0049.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

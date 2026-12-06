@@ -125,10 +125,16 @@ impl RunArgs {
     }
 
     /// The run's pinned launch with these flags applied, refused when it
+    /// gives a role to another endpoint, which this Tenaz cannot run yet,
     /// swaps models the run cannot swap or names MCP servers its harness
     /// would not see.
     fn launch_for(&self, ledger: &tenaz_core::ledger::Ledger) -> anyhow::Result<Launch> {
         let launch = self.apply(&ledger.launch, ledger.config.harness)?;
+        if !ledger.config.endpoints.is_empty() {
+            anyhow::bail!(
+                "this run gives roles to another endpoint (--endpoint-for), which this Tenaz cannot run yet (ADR 0049); to run without them, remove .tenaz/ and run tenaz init again without the --endpoint flags"
+            );
+        }
         let role_models = !ledger.config.role_models.is_empty();
         if let Some(why) = swap_refusal(launch.engine, launch.swap_models, role_models) {
             anyhow::bail!("{why}; tenaz run --no-swap-models turns swapping off");
@@ -394,6 +400,33 @@ mod tests {
         let mut ledger = crate::testing::ledger_for(harness);
         ledger.launch.mcp_servers = servers(&PINNED);
         ledger
+    }
+
+    /// A ledger whose reviewer is served by a cloud endpoint.
+    fn with_cloud_reviewer() -> tenaz_core::ledger::Ledger {
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Fx);
+        ledger.config.endpoints = tenaz_core::endpoints::Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[tenaz_core::role::Role::Reviewer],
+        );
+        ledger
+    }
+
+    /// Until the proxy routes a role to its endpoint (ADR 0049), a run
+    /// that pins one does not start, rather than send that role to the
+    /// run's engine.
+    #[test]
+    fn a_run_with_a_role_on_another_endpoint_does_not_start() {
+        let why = run_args(&["tenaz", "run"])
+            .launch_for(&with_cloud_reviewer())
+            .unwrap_err();
+        assert!(
+            why.to_string()
+                .contains("which this Tenaz cannot run yet (ADR 0049)"),
+            "{why}"
+        );
     }
 
     #[test]

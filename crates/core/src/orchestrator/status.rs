@@ -4,10 +4,12 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
+use crate::endpoints::Endpoints;
 use crate::ledger::{CacheCheck, JournalRecord, Ledger, Phase, SessionRecord};
 use crate::memory::{MemorySample, memory_line};
 use crate::metrics::{RequestRecord, engine_line, prompt_cache_percent};
 use crate::project::{MEMORY_SAMPLES, Project, REQUESTS};
+use crate::role::Role;
 
 /// The status text, or a note when the project is not initialized.
 pub fn status_text(project: &Project) -> String {
@@ -130,8 +132,9 @@ fn context_budget_line(ledger: &Ledger) -> String {
     format!("Context budget: {budget} tokens{whose}{cap}")
 }
 
-/// The `Model:` line and, when some roles have a model or a thinking
-/// level of their own, the `Role models:` and `Role thinking:` lines after it.
+/// The `Model:` line and, when some roles have a model, a thinking level
+/// or an endpoint of their own, the `Role models:`, `Role thinking:` and
+/// `Role endpoints:` lines after it.
 fn model_lines(ledger: &Ledger) -> Vec<String> {
     let config = &ledger.config;
     let mut lines = vec![format!(
@@ -161,6 +164,22 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
             .map(|(role, level)| format!("{role} {level}"))
             .collect();
         lines.push(format!("Role thinking: {}", levels.join(", ")));
+    }
+    if !config.endpoints.is_empty() {
+        let served: Vec<String> = Role::ALL
+            .into_iter()
+            .filter_map(|role| {
+                let (name, e) = config.endpoints.for_role(role)?;
+                Some(format!(
+                    "{role} {name} at {} (key in ${})",
+                    e.url, e.key_env
+                ))
+            })
+            .collect();
+        lines.push(format!(
+            "Role endpoints: {}; not run yet (ADR 0049)",
+            served.join(", ")
+        ));
     }
     lines
 }
@@ -235,6 +254,17 @@ pub fn run_state(ledger: &Ledger, active: bool) -> &'static str {
     }
 }
 
+/// The run's other endpoints by name, with the variable of each one's key
+/// (`key_env`), for `status --json`.
+fn endpoints_json(endpoints: &Endpoints) -> Value {
+    endpoints
+        .declared()
+        .iter()
+        .map(|(name, e)| (name.clone(), json!({"url": e.url, "key_env": e.key_env})))
+        .collect::<serde_json::Map<_, _>>()
+        .into()
+}
+
 /// The status as one JSON object, for scripts and agents. Its field names
 /// stay stable across versions.
 pub fn status_json(project: &Project) -> Value {
@@ -287,6 +317,8 @@ pub fn status_json(project: &Project) -> Value {
             .iter()
             .map(|(role, level)| (role.as_str(), level))
             .collect::<BTreeMap<_, _>>(),
+        "endpoints": endpoints_json(&ledger.config.endpoints),
+        "role_endpoints": ledger.config.endpoints.by_role(),
         "swap_models": ledger.launch.swap_models,
         "harness": ledger.config.harness,
         "origin": ledger.origin,
@@ -324,6 +356,7 @@ mod tests {
             thinking: None,
             role_models,
             role_thinking: BTreeMap::new(),
+            endpoints: crate::endpoints::Endpoints::default(),
         };
         let mut ledger = Ledger::new(
             "t".into(),
@@ -359,6 +392,37 @@ mod tests {
             json!({"builder": "low", "reviewer": "high"})
         );
         assert_eq!(json["thinking"], json!(null));
+    }
+
+    #[test]
+    fn status_names_the_roles_served_by_another_endpoint_and_its_key_s_variable() {
+        let (_work, project) = project_with(BTreeMap::new());
+        let mut ledger = project.load_ledger().unwrap();
+        ledger.config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[Role::Reviewer, Role::FinalReviewer],
+        );
+        project.save_ledger(&ledger).unwrap();
+        let text = status_text(&project);
+        assert!(
+            text.contains(
+                "\nRole endpoints: reviewer cloud at https://api.example.com/v1 (key in $CLOUD_KEY), \
+                 final-reviewer cloud at https://api.example.com/v1 (key in $CLOUD_KEY); \
+                 not run yet (ADR 0049)\n"
+            ),
+            "{text}"
+        );
+        let json = status_json(&project);
+        assert_eq!(
+            json["endpoints"],
+            json!({"cloud": {"url": "https://api.example.com/v1", "key_env": "CLOUD_KEY"}})
+        );
+        assert_eq!(
+            json["role_endpoints"],
+            json!({"reviewer": "cloud", "final-reviewer": "cloud"})
+        );
     }
 
     #[test]
@@ -455,14 +519,41 @@ mod tests {
         );
     }
 
+    /// A `run.json` edited by hand so that a role names an endpoint it
+    /// does not list does not load, and says which.
+    #[test]
+    fn a_run_json_with_a_role_on_a_missing_endpoint_does_not_load() {
+        let (_work, project) = project_with(BTreeMap::new());
+        let path = project.ledger_path();
+        let mut json: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        json["config"]["roleEndpoints"] = json!({"reviewer": "cloud"});
+        std::fs::write(&path, json.to_string()).unwrap();
+        let error = project.load_ledger().unwrap_err();
+        assert!(
+            error.to_string().starts_with(
+                "run.json: roleEndpoints.reviewer names cloud, which endpoints does not list"
+            ),
+            "{error}"
+        );
+    }
+
     #[test]
     fn without_role_models_status_has_no_line_and_an_empty_map() {
         let (_work, project) = project_with(BTreeMap::new());
         let text = status_text(&project);
         assert!(!text.contains("Role models"), "{text}");
         assert!(!text.contains("Role thinking"), "{text}");
+        assert!(!text.contains("Role endpoints"), "{text}");
         assert!(text.contains("Context budget: 85196 tokens\n"), "{text}");
-        assert_eq!(status_json(&project)["role_models"], json!({}));
-        assert_eq!(status_json(&project)["role_thinking"], json!({}));
+        let json = status_json(&project);
+        for map in [
+            "role_models",
+            "role_thinking",
+            "endpoints",
+            "role_endpoints",
+        ] {
+            assert_eq!(json[map], json!({}), "{map}");
+        }
     }
 }

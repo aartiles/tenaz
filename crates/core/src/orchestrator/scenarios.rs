@@ -74,6 +74,7 @@ fn try_fake_project(
         thinking: Some("medium".into()),
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
+        endpoints: crate::endpoints::Endpoints::default(),
     };
     let templates = shipped_templates();
     let options = InitOptions {

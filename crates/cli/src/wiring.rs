@@ -710,6 +710,7 @@ mod tests {
             thinking: None,
             role_models: BTreeMap::from([(Role::Reviewer, critic.clone()), (Role::Split, critic)]),
             role_thinking: BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
         };
         let agent = dir.path().join("pi-agent");
         let base_url = "http://127.0.0.1:4001/v1";

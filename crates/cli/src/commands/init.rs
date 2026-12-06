@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use clap::ValueEnum as _;
+use tenaz_core::endpoints::{EndpointFlags, Endpoints};
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, ModelConfig, swap_refusal};
 use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{InitOptions, init};
@@ -120,6 +121,19 @@ pub(crate) struct InitArgs {
     /// else the --model's window; the same for roles on one model).
     #[arg(long = "context-window-for", value_name = "ROLE=N")]
     pub(crate) context_windows_for: Vec<String>,
+    /// An endpoint other than the engine at --base-url, `NAME=URL`
+    /// (repeatable), such as a cloud API; needs --endpoint-key and
+    /// --endpoint-for. Not run yet (ADR 0049).
+    #[arg(long = "endpoint", value_name = "NAME=URL")]
+    pub(crate) endpoints: Vec<String>,
+    /// The environment variable that holds an --endpoint's key, `NAME=ENV`
+    /// (repeatable); the key itself is never written to the run.
+    #[arg(long = "endpoint-key", value_name = "NAME=ENV")]
+    pub(crate) endpoint_keys: Vec<String>,
+    /// The --endpoint that serves one role, `ROLE=NAME` (repeatable); the
+    /// role needs its own --model-for and --context-window-for.
+    #[arg(long = "endpoint-for", value_name = "ROLE=NAME")]
+    pub(crate) endpoints_for: Vec<String>,
     /// The model reads images (with --harness pi, read from models.json when listed there).
     #[arg(long)]
     pub(crate) vision: bool,
@@ -213,16 +227,7 @@ impl InitArgs {
             ("base-url", self.base_url.clone()),
             ("context-window", self.context_window.map(|c| c.to_string())),
         ]);
-        flags.extend(
-            self.models_for
-                .iter()
-                .map(|p| ("model-for", Some(p.clone()))),
-        );
-        flags.extend(
-            self.context_windows_for
-                .iter()
-                .map(|p| ("context-window-for", Some(p.clone()))),
-        );
+        flags.extend(self.role_flags());
         flags.push((
             "thinking",
             (self.thinking != "medium").then(|| self.thinking.clone()),
@@ -266,6 +271,21 @@ impl InitArgs {
         words.join(" ")
     }
 
+    /// The `--model-for`, `--context-window-for` and endpoint flags, in the
+    /// order `command_line` gives them.
+    fn role_flags(&self) -> Vec<(&'static str, Option<String>)> {
+        [
+            ("model-for", &self.models_for),
+            ("context-window-for", &self.context_windows_for),
+            ("endpoint", &self.endpoints),
+            ("endpoint-key", &self.endpoint_keys),
+            ("endpoint-for", &self.endpoints_for),
+        ]
+        .into_iter()
+        .flat_map(|(name, pairs)| pairs.iter().map(move |p| (name, Some(p.clone()))))
+        .collect()
+    }
+
     /// The media and MCP flags, in the order `command_line` gives them.
     fn tool_flags(&self) -> Vec<(&'static str, Option<String>)> {
         let mut flags = vec![("comfyui", self.comfyui.clone())];
@@ -305,6 +325,8 @@ pub(crate) struct InitPlan {
     pub(crate) role_picks: BTreeMap<Role, RolePick>,
     /// The roles `--thinking-for` gives another thinking level.
     pub(crate) role_thinking: BTreeMap<Role, String>,
+    /// The roles `--endpoint-for` gives another endpoint (ADR 0049).
+    pub(crate) endpoints: Endpoints,
     pub(crate) provider: String,
     pub(crate) api: EngineApi,
     /// The `--mcp` servers by name, checked (ADR 0032).
@@ -343,6 +365,15 @@ impl InitPlan {
         };
         let role_picks = flags.picks(&model)?;
         let role_thinking = role_models::role_thinking(&args.thinking_for)?;
+        let endpoints = EndpointFlags {
+            endpoints: &args.endpoints,
+            keys: &args.endpoint_keys,
+            roles: &args.endpoints_for,
+        }
+        .parse(&role_picks, |env| std::env::var_os(env).is_some())?;
+        if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
+            anyhow::bail!("{why}");
+        }
         let provider = args
             .provider
             .clone()
@@ -359,6 +390,7 @@ impl InitPlan {
             model,
             role_picks,
             role_thinking,
+            endpoints,
             provider,
             api,
             mcp_servers,
@@ -532,10 +564,17 @@ fn init_at(
         ledger.config.harness,
         ledger.config.harness_version
     );
-    println!(
-        "Next: tenaz run --project {}",
-        shell_quote(&project.root().display().to_string())
-    );
+    if ledger.config.endpoints.is_empty() {
+        println!(
+            "Next: tenaz run --project {}",
+            shell_quote(&project.root().display().to_string())
+        );
+    } else {
+        println!(
+            "This run gives roles to another endpoint, which tenaz run cannot start yet (ADR 0049); \
+             to run without them, remove .tenaz/ and run tenaz init again without the --endpoint flags."
+        );
+    }
     Ok(())
 }
 
@@ -569,6 +608,7 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         thinking: Some(plan.args.thinking.clone()),
         role_models,
         role_thinking: plan.role_thinking.clone(),
+        endpoints: plan.endpoints.clone(),
     })
 }
 

@@ -1023,6 +1023,7 @@ mod tests {
             thinking: Some("medium".into()),
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
+            endpoints: crate::endpoints::Endpoints::default(),
         }
     }
 
@@ -1140,6 +1141,30 @@ mod tests {
         );
         let back: Ledger = serde_json::from_value(json).unwrap();
         assert_eq!(back, ledger);
+    }
+
+    /// A `run.json` from before ADR 0049 loads with every role on the
+    /// run's engine.
+    #[test]
+    fn a_config_from_before_endpoints_loads_with_none() {
+        let old = serde_json::json!({
+            "harness": "fx", "harnessVersion": "0.0.14", "model": "sushi/m",
+            "id": "m", "contextWindow": 131072,
+        });
+        let loaded: ModelConfig = serde_json::from_value(old).unwrap();
+        assert!(loaded.endpoints.is_empty());
+    }
+
+    #[test]
+    fn endpoints_are_pinned_beside_the_role_models() {
+        let mut config = config();
+        config.endpoints =
+            crate::endpoints::Endpoints::one("c", "https://h/v1", "K", &[Role::Reviewer]);
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["roleEndpoints"], serde_json::json!({"reviewer": "c"}));
+        assert_eq!(json["endpoints"]["c"]["keyEnv"], "K");
+        let back: ModelConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, config);
     }
 
     #[test]

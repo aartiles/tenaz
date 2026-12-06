@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::HarnessKind;
+use crate::endpoints::Endpoints;
 use crate::ports::SessionModel;
 use crate::role::Role;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
@@ -33,6 +34,9 @@ pub struct ModelConfig {
     /// Roles that think at another level than `thinking` (ADR 0042).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_thinking: BTreeMap<Role, String>,
+    /// Roles served by an endpoint other than the run's engine (ADR 0049).
+    #[serde(flatten)]
+    pub endpoints: Endpoints,
 }
 
 impl ModelConfig {

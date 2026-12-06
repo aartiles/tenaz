@@ -81,7 +81,9 @@ have every model named loaded at once, unless they do not fit together:
 then add `--swap-models` (only with `--engine load-api`, Sushi or
 mlx-serve), and Tenaz loads one at a time, swapping before each session.
 With `--harness pi`, a role's window and inputs are read from the user's
-`~/.pi/agent/models.json` when it lists the model.
+`~/.pi/agent/models.json` when it lists the model. Do not use the
+`--endpoint` flags yet: `tenaz run` refuses a run that gives a role to
+another endpoint until that is built (ADR 0049).
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role

@@ -210,17 +210,23 @@ fn parse_window(role: Role, raw: &str) -> Result<u64, RoleModelError> {
     }
 }
 
+/// `pair`'s two sides around its first `=`, when neither is empty.
+pub(crate) fn split_pair(pair: &str) -> Option<(&str, &str)> {
+    pair.split_once('=')
+        .filter(|(left, right)| !left.is_empty() && !right.is_empty())
+}
+
 /// `flag`'s `ROLE=VALUE` pairs, the role parsed.
-fn pairs(flag: &'static Flag, raw: &[String]) -> Result<Vec<(Role, String)>, RoleModelError> {
+pub(crate) fn pairs(
+    flag: &'static Flag,
+    raw: &[String],
+) -> Result<Vec<(Role, String)>, RoleModelError> {
     raw.iter()
         .map(|pair| {
-            let (role, given) = pair
-                .split_once('=')
-                .filter(|(r, v)| !r.is_empty() && !v.is_empty())
-                .ok_or_else(|| RoleModelError::Syntax {
-                    flag,
-                    got: pair.clone(),
-                })?;
+            let (role, given) = split_pair(pair).ok_or_else(|| RoleModelError::Syntax {
+                flag,
+                got: pair.clone(),
+            })?;
             let role = role
                 .parse::<Role>()
                 .map_err(|_| RoleModelError::UnknownRole {
