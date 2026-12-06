@@ -26,8 +26,30 @@ uses [Semantic Versioning](https://semver.org/).
   variable, never the key; the variable must be set when `init` runs,
   and no error repeats a key or a URL that may carry one. The role
   needs its own `--model-for` and `--context-window-for`, and `init`
-  refuses the flags with `--no-proxy`. `tenaz run` does not start such a run yet: the proxy
-  does not route a role to its endpoint. See ADR 0049.
+  refuses the flags with `--no-proxy`. `tenaz run` does not start such a run yet: the
+  engine check, the lease and the capacity cap still treat the role's
+  model as one on the engine. See ADR 0049.
+- The engine proxy sends a session's requests to its role's endpoint
+  (ADR 0049): the `/v1` the harness was given becomes the endpoint's
+  own path, and `Authorization: Bearer <key>` replaces what the harness
+  sent, the key read from its variable as the run starts. A request
+  sent while no session runs, or while one closes, goes to the engine
+  without the key, and no request is sent to an endpoint the run was
+  not given. The run refuses to send a key over plain `http://` to
+  another machine, or to a URL with user info, a query or a fragment;
+  a key sent over plain `http://` to this machine never goes through
+  an HTTP proxy. A request whose target is not a path (`OPTIONS *`),
+  or climbs out of the endpoint's path with `..`, is answered with a
+  400 and sent nowhere. A request refused for its output limit is sent
+  again to the same endpoint, and the word an endpoint takes for no reasoning is
+  learned for that endpoint alone. A
+  session's record in `journal.jsonl` gains `endpoint` for a role served
+  by another endpoint. Tested against a fake second upstream only. Known
+  gaps: the agent and its tools still inherit the key's variable; the
+  cache report, `requests.jsonl` and the engine's counters do not yet
+  tell the endpoint's requests from the engine's; and an endpoint not
+  reached, or one that answers 502, 503 or 504 or that it is out of
+  memory, reads to recovery as the local engine down.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

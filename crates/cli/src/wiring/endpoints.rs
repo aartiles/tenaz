@@ -1,0 +1,172 @@
+//! The dials the orchestrator sets for each session and the engine proxy
+//! reads, and the proxy's routes to the run's other endpoints (ADR 0049).
+
+use std::collections::BTreeMap;
+
+use anyhow::{Context as _, bail};
+use tenaz_core::effort::EffortDial;
+use tenaz_core::endpoints::{EndpointDial, Endpoints};
+use tenaz_proxy::{Route, Routes};
+
+/// The dials the orchestrator sets for each session and the engine proxy
+/// reads: its effort (ADR 0042), and, through the proxy's routes to the
+/// run's other endpoints, its endpoint (ADR 0049). None without a proxy.
+#[derive(Default)]
+pub(super) struct Dials {
+    pub(super) effort: Option<EffortDial>,
+    pub(super) routes: Option<Routes>,
+}
+
+impl Dials {
+    /// The dials of a run with the engine proxy (`proxy`) and other
+    /// `endpoints`, each key read from its variable by `key`. Each key is
+    /// read once, here: a missing one stops the run before anything
+    /// starts. Only the proxy can send a role's requests to its endpoint,
+    /// so a run without it cannot have one.
+    pub(super) fn for_run(
+        proxy: bool,
+        endpoints: &Endpoints,
+        key: impl Fn(&str) -> Option<String>,
+    ) -> anyhow::Result<Self> {
+        if let Some(refusal) = endpoints.proxy_refusal(!proxy) {
+            bail!(refusal);
+        }
+        if !proxy {
+            return Ok(Self::default());
+        }
+        Ok(Self {
+            effort: Some(EffortDial::new()),
+            routes: routes(endpoints, key)?,
+        })
+    }
+
+    /// The dial the orchestrator names each session's endpoint on: the
+    /// one the proxy's routes are picked by.
+    pub(super) fn endpoint(&self) -> Option<EndpointDial> {
+        self.routes.as_ref().map(Routes::dial)
+    }
+}
+
+/// The proxy's routes to the run's other endpoints, each with its key
+/// read from its variable by `key`; `None` for a run without them. A variable that is not set, or is
+/// empty, is an error that names it, never its value.
+fn routes(
+    endpoints: &Endpoints,
+    key: impl Fn(&str) -> Option<String>,
+) -> anyhow::Result<Option<Routes>> {
+    if endpoints.is_empty() {
+        return Ok(None);
+    }
+    let mut by_name = BTreeMap::new();
+    for (name, endpoint) in endpoints.declared() {
+        let value = key(&endpoint.key_env).filter(|k| !k.is_empty());
+        let value = value.with_context(|| {
+            format!(
+                "the key of endpoint {name} is not set: export {} before tenaz run (ADR 0049)",
+                endpoint.key_env
+            )
+        })?;
+        by_name.insert(name.clone(), Route::new(name, &endpoint.url, &value)?);
+    }
+    Ok(Some(Routes::new(by_name)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use tenaz_core::effort::{EffortDial, SessionEffort};
+    use tenaz_core::endpoints::Endpoints;
+    use tenaz_core::lease::Gate;
+    use tenaz_core::ledger::HarnessKind;
+    use tenaz_core::role::Role;
+
+    use super::{Dials, routes};
+
+    fn cloud() -> Endpoints {
+        Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[Role::Reviewer],
+        )
+    }
+
+    /// The proxy is given the dials the orchestrator sets: the effort it
+    /// reads for each request, and the routes to the run's endpoints,
+    /// picked by the dial the orchestrator names each session's on.
+    #[test]
+    fn the_proxy_is_given_the_run_s_dials() {
+        let dials = Dials::for_run(true, &cloud(), |_| Some("sk-test".to_owned())).unwrap();
+        let mut proxy = tenaz_proxy::Proxy::new(
+            "http://127.0.0.1:1",
+            tenaz_adapters::http::client(),
+            Gate::new(),
+            Arc::new(|_| {}),
+        );
+        let ledger = crate::testing::ledger_for(HarnessKind::Fx);
+        super::super::set_up_for_run(&mut proxy, &ledger, &dials);
+        let high = SessionEffort::for_session(Some("high"), false);
+        dials.effort.as_ref().unwrap().set(high.clone());
+        let read = proxy.effort.as_ref().and_then(EffortDial::current);
+        assert_eq!(read, high);
+        let named = dials.endpoint().unwrap();
+        let given = proxy.endpoints.as_ref().map(tenaz_proxy::Routes::dial);
+        named.set(Some("cloud".to_owned()));
+        assert_eq!(
+            given.and_then(|dial| dial.current()),
+            Some("cloud".to_owned())
+        );
+    }
+
+    /// A run with another endpoint reads its key from the variable
+    /// `run.json` names; one that is not set, or is empty, stops the run
+    /// with an error that names the variable, never a value.
+    #[test]
+    fn an_endpoint_s_key_is_read_from_its_variable() {
+        let endpoints = cloud();
+        let read = |value: Option<&str>| {
+            routes(&endpoints, |env| {
+                assert_eq!(env, "CLOUD_KEY");
+                value.map(str::to_owned)
+            })
+        };
+        assert!(read(Some("sk-test")).unwrap().is_some());
+        for missing in [None, Some("")] {
+            let error = read(missing).unwrap_err().to_string();
+            assert!(
+                error.contains("cloud") && error.contains("export CLOUD_KEY"),
+                "{error}"
+            );
+        }
+        let none = routes(&Endpoints::default(), |_| unreachable!());
+        assert!(none.unwrap().is_none());
+    }
+
+    /// A key a header cannot carry stops the run without being repeated.
+    #[test]
+    fn a_key_a_header_cannot_carry_is_refused_unrepeated() {
+        let error = routes(&cloud(), |_| Some("sk-a\nb".to_owned()))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("cloud") && !error.contains("sk-a"),
+            "{error}"
+        );
+    }
+
+    /// Without the proxy nothing can send a role's requests to its
+    /// endpoint: a run that gives one a role is refused, and one that
+    /// gives none gets no dials.
+    #[test]
+    fn a_run_without_the_proxy_cannot_give_a_role_an_endpoint() {
+        let key = |_: &str| Some("sk-test".to_owned());
+        let error = Dials::for_run(false, &cloud(), key)
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(error.contains("proxy"), "{error}");
+        let none = Dials::for_run(false, &Endpoints::default(), key).unwrap();
+        assert!(none.effort.is_none() && none.routes.is_none());
+    }
+}

@@ -16,7 +16,9 @@ crates/
                            (ADR 0041), replies at the output limit reported as cut,
                            a request Sushi refuses for its output limit sent again once
                            with the limit that fits (ADR 0046), one refused for its word
-                           for no reasoning sent again with the other (ADR 0048), and
+                           for no reasoning sent again with the other (ADR 0048), a
+                           session's requests sent to its role's endpoint with that
+                           endpoint's key (ADR 0049), and
                            a harness's own compaction request refused when set (Qwen Code and
                            dsh, ADRs 0022, 0030),
                            earlier reasoning removed in steps over a budget (ADRs 0023, 0028), and
@@ -52,7 +54,7 @@ Pure modules, each unit-tested without I/O:
 | `trail` | What a session did, from its events, for the session that continues it: files its write tools wrote, the last check and the end of its result, the last words; the trails of one work's sessions add up, and `briefing` puts them into words (ADR 0045). |
 | `role` | The session roles, their prompt paths and what a steered session is asked to write before it stops. |
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
-| `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json` (ADR 0049). |
+| `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
 | `cache_report` | Whether the engine's usage names its cached tokens, noted by the engine proxy for the preflight. |
 | `effort` | A thinking level's reasoning effort, one step lower after a reply cut at the output limit, and the dial that carries each session's to the engine proxy (ADR 0042). |
 | `output_limit` | Whether a pinned `maxOutputTokens` fits each role's window: refused at `init` and `run` when it leaves no room for a prompt, warned about past the context budget (ADR 0041). |

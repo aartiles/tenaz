@@ -151,7 +151,16 @@ above), so a 32k context is the practical floor (`contextFloor`).
   and `SSL_CERT_DIR` take its place. On a Linux system with no CA bundle
   every `https://` server is refused. `HTTP_PROXY`, `HTTPS_PROXY`,
   `ALL_PROXY` and `NO_PROXY` are honoured; the system's proxy settings
-  are not.
+  are not. A plain `http://` endpoint, which may only be on this
+  machine, is reached directly, never through a proxy.
+- **A role on another endpoint** (ADR 0049). The proxy's routing to an
+  endpoint was tested against a fake second upstream only; `tenaz run`
+  still refuses such a run. The agent and its tools inherit the key's
+  variable; the cache report, `requests.jsonl` and the engine's
+  counters count the endpoint's requests as the engine's; and an
+  endpoint not reached, or one that answers 502, 503 or 504 or that it
+  is out of memory, reads as the engine down, so recovery would wait
+  for, check or restart the local engine.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

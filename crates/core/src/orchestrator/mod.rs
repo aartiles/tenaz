@@ -65,6 +65,9 @@ pub struct Deps {
     pub effort: Option<crate::effort::EffortDial>,
     /// What the engine proxy saw of the engine's cached-token counts; `None` without a proxy.
     pub cache_report: Option<crate::cache_report::CacheReport>,
+    /// Where the engine proxy sends the session's requests (ADR 0049);
+    /// `None` without a proxy or without other endpoints.
+    pub endpoint: Option<crate::endpoints::EndpointDial>,
     /// Where sessions may write, checked in a run without the sandbox
     /// (ADR 0008); `None` checks nothing.
     pub write_scope: Option<crate::write_scope::WriteScope>,

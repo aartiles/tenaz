@@ -46,6 +46,7 @@ impl Runner {
                 prompts: &prompts,
                 cwd,
                 model,
+                endpoint: None,
                 watch: None,
                 persist: false,
                 builder_task: None,

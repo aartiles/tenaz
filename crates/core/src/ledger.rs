@@ -565,6 +565,10 @@ pub struct SessionRecord {
     /// `run.json`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The endpoint the session's role is served by, when not the run's
+    /// engine (ADR 0049): the proxy sent the session's requests there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     pub task: Option<TaskId>,
     pub attempt: Option<u32>,
     pub ok: bool,

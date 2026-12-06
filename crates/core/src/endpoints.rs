@@ -4,6 +4,7 @@
 //! (ADR 0049). A role without an entry is served by the run's engine.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -32,6 +33,51 @@ pub struct Endpoint {
 pub struct Endpoints {
     declared: BTreeMap<String, Endpoint>,
     by_role: BTreeMap<Role, String>,
+}
+
+/// The endpoint the current session's requests go to, by name: set by
+/// the orchestrator as it opens the session's harness and cleared before
+/// it closes it, read by the engine proxy (ADR 0049). `None` is the run's
+/// engine, so a request from a harness being stopped never reaches
+/// another endpoint. One session runs at a time: the dial names that
+/// one's endpoint, or none.
+#[derive(Clone, Debug, Default)]
+pub struct EndpointDial(Arc<Mutex<Option<String>>>);
+
+impl EndpointDial {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set(&self, endpoint: Option<String>) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = endpoint;
+    }
+
+    /// Names `endpoint` until the guard is dropped, whatever ends the
+    /// session: its close, an error, a cancelled future or a panic.
+    pub fn name(&self, endpoint: Option<String>) -> Named {
+        self.set(endpoint);
+        Named(self.clone())
+    }
+
+    /// The current session's endpoint; `None` for the run's engine.
+    pub fn current(&self) -> Option<String> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// An endpoint named on a dial; dropping it names none.
+#[must_use = "the dial names no endpoint once this is dropped"]
+#[derive(Debug)]
+pub struct Named(EndpointDial);
+
+impl Drop for Named {
+    fn drop(&mut self) {
+        self.0.set(None);
+    }
 }
 
 /// `Endpoints` as `run.json` keeps them, beside `roleModels`.
@@ -321,7 +367,7 @@ fn is_http_url(url: &str) -> bool {
 
 /// A URL with user info (`user:key@host`), a query or a fragment, where a
 /// key could be written and so pinned in `run.json`.
-fn may_carry_a_key(url: &str) -> bool {
+pub fn may_carry_a_key(url: &str) -> bool {
     let authority = url
         .split_once("://")
         .map_or(url, |(_, rest)| rest.split('/').next().unwrap_or(rest));
@@ -353,6 +399,24 @@ impl Endpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A named endpoint stays on the dial until its guard is dropped,
+    /// also when what held the guard panicked.
+    #[test]
+    fn the_dial_names_an_endpoint_until_its_guard_is_dropped() {
+        let dial = EndpointDial::new();
+        let named = dial.name(Some("cloud".to_owned()));
+        assert_eq!(dial.current().as_deref(), Some("cloud"));
+        drop(named);
+        assert_eq!(dial.current(), None);
+        let held = dial.clone();
+        let panicked = std::panic::catch_unwind(move || {
+            let _named = held.name(Some("cloud".to_owned()));
+            panic!("the session failed");
+        });
+        assert!(panicked.is_err());
+        assert_eq!(dial.current(), None);
+    }
 
     fn owned(raw: &[&str]) -> Vec<String> {
         raw.iter().map(|s| (*s).to_owned()).collect()

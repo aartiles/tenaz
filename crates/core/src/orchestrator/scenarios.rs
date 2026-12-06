@@ -2,6 +2,7 @@
 //! git, no shell (ADR 0005).
 
 mod conflict;
+mod endpoints;
 mod external_bootstrap;
 mod failed_session;
 mod harness_exit;
@@ -110,6 +111,7 @@ fn deps(
         memory: None,
         effort: None,
         cache_report: None,
+        endpoint: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
 }

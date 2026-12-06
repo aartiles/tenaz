@@ -24,6 +24,8 @@ struct Started<'a> {
     ctx: &'a SessionCtx,
     prompt: &'a str,
     model: SessionModel,
+    /// The endpoint the session is served by, when not the run's engine.
+    endpoint: Option<String>,
     watch: WatchConfig,
 }
 
@@ -49,6 +51,7 @@ impl Runner {
                 prompts: &[started.prompt.to_owned()],
                 cwd: self.project.root().to_path_buf(),
                 model: started.model.clone(),
+                endpoint: started.endpoint.clone(),
                 watch: Some(started.watch),
                 persist: true,
                 builder_task: started
@@ -96,6 +99,12 @@ impl Runner {
         self.project.write_private(&prompt_name(&label), prompt)?;
         self.log(&format!("Session {label} started"));
         let model = self.ledger.config.model_for(role);
+        let endpoint = self
+            .ledger
+            .config
+            .endpoints
+            .for_role(role)
+            .map(|(name, _)| name.to_owned());
         let watch = WatchConfig {
             turns: ctx.turns.unwrap_or(self.params.turn_budget),
             context_tokens: self.ledger.role_budget_tokens(role, ctx.context_tokens),
@@ -114,6 +123,7 @@ impl Runner {
             ctx,
             prompt,
             model,
+            endpoint,
             watch,
         })
     }
@@ -279,6 +289,7 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
         label: started.label.clone(),
         role: started.role,
         model: Some(started.model.name.clone()),
+        endpoint: started.endpoint.clone(),
         task: started.ctx.task.clone(),
         attempt: started.ctx.attempt,
         ok: metrics.ok(),
@@ -425,6 +436,7 @@ mod tests {
                 supports_images: false,
                 thinking: None,
             },
+            endpoint: Some("cloud".to_owned()),
             watch: WatchConfig {
                 turns: 40,
                 context_tokens: 32_000,
@@ -448,6 +460,7 @@ mod tests {
             (32_000, 8, Some(2))
         );
         assert_eq!(record.model.as_deref(), Some("p/m"));
+        assert_eq!(record.endpoint.as_deref(), Some("cloud"));
         assert_eq!(record.task, ctx.task);
         assert_eq!(record.reverted, ["README.md"]);
         assert!(record.ok);

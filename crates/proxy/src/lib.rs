@@ -6,14 +6,15 @@
 mod events;
 mod reasoning;
 mod repair;
+mod route;
 mod sse;
 mod tap;
 mod upstream;
 mod video;
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use axum::body::Body;
@@ -30,14 +31,21 @@ pub use events::{Observer, ProxyEvent, ProxyUsage, usage_from_json};
 
 pub use repair::{ObjectArgs, Repair};
 use repair::{StreamRepair, repair_body};
+use route::Unroutable;
+pub use route::{BadEndpoint, Route, Routes};
 use tap::{Tap, TappedStream};
 use upstream::{Completion, Forward};
 
 /// The proxy's shared state.
 pub struct Proxy {
-    upstream: String,
+    /// The run's engine, and what the proxy learned about it.
+    engine: Route,
     gate: Gate,
     client: reqwest::Client,
+    /// Sends to a plain `http://` endpoint, which is on this machine:
+    /// never through an HTTP proxy the environment names, which would see
+    /// its key.
+    direct: reqwest::Client,
     observer: Observer,
     sequence: AtomicU64,
     /// Add `stream_options.include_usage` to streaming chat requests, so the
@@ -71,15 +79,16 @@ pub struct Proxy {
     /// needs (ADR 0023), and fewer steps keep the engine's prefix cache
     /// valid (ADR 0028). 0 removes it every turn; `None` keeps it all.
     pub past_reasoning_budget: Option<u64>,
-    /// The engine's word for no reasoning, once it refused the other one
-    /// and took this one (ADR 0048).
-    off_word: OnceLock<&'static str>,
+    /// The endpoints other than the engine that sessions may be sent to,
+    /// and the dial that names the session's (ADR 0049). `None` sends
+    /// every request to the engine.
+    pub endpoints: Option<Routes>,
 }
 
 impl std::fmt::Debug for Proxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Proxy")
-            .field("upstream", &self.upstream)
+            .field("engine", &self.engine)
             .finish_non_exhaustive()
     }
 }
@@ -133,22 +142,6 @@ impl Proxy {
         set_effort(request, &current.effort)
     }
 
-    /// Puts the engine's word for no reasoning, once known, in place of
-    /// the other one: Pi sends what its thinking map gives for `off`,
-    /// which may be the word this engine refuses. True when it changed.
-    fn name_off_as_the_engine_does(&self, request: &mut JsonObject) -> bool {
-        let Some(word) = self.off_word.get() else {
-            return false;
-        };
-        let sent = request
-            .get(REASONING_EFFORT)
-            .and_then(serde_json::Value::as_str);
-        if !sent.is_some_and(tenaz_core::effort::is_off_word) {
-            return false;
-        }
-        set_effort(request, word)
-    }
-
     /// `upstream` is the engine's origin (`http://127.0.0.1:12345`); paths are
     /// forwarded as received, so `/v1/...` stays `/v1/...`. Requests are
     /// sent with `client`.
@@ -159,9 +152,10 @@ impl Proxy {
         observer: Observer,
     ) -> Self {
         Self {
-            upstream: upstream.into().trim_end_matches('/').to_owned(),
+            engine: Route::engine(&upstream.into()),
             gate,
             client,
+            direct: direct_client(),
             observer,
             sequence: AtomicU64::new(0),
             include_usage: true,
@@ -171,7 +165,7 @@ impl Proxy {
             output_limit: None,
             compaction_prompt_opening: None,
             past_reasoning_budget: tenaz_core::params::RunParams::default().past_reasoning_budget(),
-            off_word: OnceLock::new(),
+            endpoints: None,
         }
     }
 
@@ -216,6 +210,32 @@ impl Proxy {
             )
                 .into_response(),
         )
+    }
+
+    /// How request `id` is sent: to the session's endpoint, as the dial
+    /// names it as the request arrives, under that endpoint's own path and
+    /// with its key in place of the harness's credentials (ADR 0049); else
+    /// to the engine, as the harness sent it but for the headers of one hop.
+    fn forward(&self, id: u64, request: &Request) -> Result<Forward, Unroutable> {
+        let path = request
+            .uri()
+            .path_and_query()
+            .map_or_else(|| "/".to_owned(), ToString::to_string);
+        let route = match &self.endpoints {
+            Some(routes) => routes.target(&self.engine)?,
+            None => self.engine.clone(),
+        };
+        let url = route.url(&path).ok_or(Unroutable::Target)?;
+        let mut headers = forwardable(request.headers());
+        route.authorize(&mut headers);
+        Ok(Forward {
+            request: id,
+            method: request.method().clone(),
+            path,
+            route,
+            url,
+            headers,
+        })
     }
 
     fn observe(&self, event: ProxyEvent) {
@@ -325,22 +345,28 @@ impl Proxy {
         self.output_limit.map(OutputLimit::tokens)
     }
 
-    /// Rewrites a completion request: the earlier reasoning dropped unless
-    /// kept, the session's `reasoning_effort` (see [`Proxy::apply_effort`])
-    /// with the engine's word for no reasoning
-    /// ([`Proxy::name_off_as_the_engine_does`]),
-    /// the defaults for absent fields, the run's output limit on a request
-    /// without one, `stream_options.include_usage` on a
-    /// streaming request that lacks it, and a note in place of each video
-    /// file (`video`). `None` when nothing changed.
+    /// [`Proxy::rewrite_request_to`] for a request to the engine.
+    #[cfg(test)]
     fn rewrite_request(&self, api: Api, body: &[u8]) -> Option<Vec<u8>> {
+        self.rewrite_request_to(&self.engine, api, body)
+    }
+
+    /// Rewrites a completion request that goes to `to`: the earlier
+    /// reasoning dropped unless kept, the session's `reasoning_effort`
+    /// (see [`Proxy::apply_effort`]) with the word for no reasoning `to`
+    /// takes ([`name_off_as`]), the defaults for
+    /// absent fields, the run's output limit on a request without one,
+    /// `stream_options.include_usage` on a streaming request that lacks
+    /// it, and a note in place of each video file (`video`). `None` when
+    /// nothing changed.
+    fn rewrite_request_to(&self, to: &Route, api: Api, body: &[u8]) -> Option<Vec<u8>> {
         let mut json: serde_json::Value = serde_json::from_slice(body).ok()?;
         let object = json.as_object_mut()?;
         let dropped = self
             .past_reasoning_budget
             .is_some_and(|budget| reasoning::drop_past_reasoning(object, budget));
         let effort = self.apply_effort(object);
-        let renamed = self.name_off_as_the_engine_does(object);
+        let renamed = name_off_as(to, object);
         let filled = fill_defaults(object, &self.request_defaults);
         let limited = add_output_limit(object, self.output_limit, api);
         let usage = self.include_usage && ask_for_usage(object);
@@ -384,6 +410,33 @@ fn set_output_limit(request: &mut JsonObject, api: Api, limit: u64) {
 
 const REASONING_EFFORT: &str = "reasoning_effort";
 
+/// Puts the word for no reasoning of the engine or endpoint a request
+/// goes to (`to`), once known, in place of the other one: Pi sends
+/// what its thinking map gives for `off`, which may be the word it
+/// refuses. True when it changed.
+fn name_off_as(to: &Route, request: &mut JsonObject) -> bool {
+    let Some(word) = to.off_word().get() else {
+        return false;
+    };
+    let sent = request
+        .get(REASONING_EFFORT)
+        .and_then(serde_json::Value::as_str);
+    if !sent.is_some_and(tenaz_core::effort::is_off_word) {
+        return false;
+    }
+    set_effort(request, word)
+}
+
+/// A client that reaches a server directly, never through an HTTP proxy.
+/// It speaks no TLS, so building it loads no certificate and cannot fail.
+fn direct_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .no_proxy()
+        .tls_certs_only(std::iter::empty())
+        .build()
+        .expect("a client that trusts no certificate loads nothing that can fail")
+}
+
 /// Sets `reasoning_effort`; true when it was different.
 fn set_effort(request: &mut JsonObject, effort: &str) -> bool {
     let current = request
@@ -426,23 +479,34 @@ fn ask_for_usage(request: &mut JsonObject) -> bool {
     }
 }
 
+/// Where request `id` goes, whether it is a completion of an API, and
+/// its body; or the answer that refuses it before it is sent anywhere.
+async fn arrived(
+    proxy: &Proxy,
+    id: u64,
+    request: Request,
+) -> Result<(Forward, Option<Api>, bytes::Bytes), Box<Response>> {
+    let forward = proxy
+        .forward(id, &request)
+        .map_err(|why| Box::new(proxy.unroutable(id, &why).into_response()))?;
+    let completion = completion_api(&forward.method, request.uri().path());
+    let body = axum::body::to_bytes(request.into_body(), 256 * 1024 * 1024)
+        .await
+        .map_err(|error| {
+            Box::new((StatusCode::BAD_REQUEST, format!("request body: {error}")).into_response())
+        })?;
+    Ok((forward, completion, body))
+}
+
 async fn handle(State(proxy): State<Arc<Proxy>>, request: Request) -> Response {
     let id = proxy.sequence.fetch_add(1, Ordering::SeqCst) + 1;
     let started = Instant::now();
-    let method = request.method().clone();
-    let path = request
-        .uri()
-        .path_and_query()
-        .map_or_else(|| "/".to_owned(), ToString::to_string);
-    let completion = completion_api(&method, request.uri().path());
-    let headers = request.headers().clone();
-    let body = match axum::body::to_bytes(request.into_body(), 256 * 1024 * 1024).await {
-        Ok(body) => body,
-        Err(error) => {
-            return (StatusCode::BAD_REQUEST, format!("request body: {error}")).into_response();
-        }
+    let (forward, completion, body) = match arrived(&proxy, id, request).await {
+        Ok(arrived) => arrived,
+        Err(refused) => return *refused,
     };
-    let rewritten = completion.and_then(|api| proxy.rewrite_request(api, &body));
+    let path = forward.path.clone();
+    let rewritten = completion.and_then(|api| proxy.rewrite_request_to(&forward.route, api, &body));
     let body = rewritten.map_or(body, bytes::Bytes::from);
     let request_json =
         completion.and_then(|_| serde_json::from_slice::<serde_json::Value>(&body).ok());
@@ -458,12 +522,6 @@ async fn handle(State(proxy): State<Arc<Proxy>>, request: Request) -> Response {
         .filter(|_| proxy.repair_tool_args)
         .map(ObjectArgs::from_request)
         .filter(|w| !w.is_empty());
-    let forward = Forward {
-        request: id,
-        method,
-        url: format!("{}{path}", proxy.upstream),
-        headers: forwardable(&headers),
-    };
     let (upstream, request_json) = match proxy
         .answer(
             &forward,

@@ -24,7 +24,6 @@ use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify,
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
 use tenaz_core::cache_report::CacheReport;
-use tenaz_core::effort::EffortDial;
 use tenaz_core::lease::{Gate, LeaseManager, LeaseTransition};
 use tenaz_core::ledger::{HarnessKind, JournalRecord, ModelConfig};
 use tenaz_core::mcp_servers::MEDIA_SERVER;
@@ -38,8 +37,10 @@ use tenaz_mcp::workflow::WorkflowTemplate;
 use tenaz_mcp::{MediaTools, serve};
 use tenaz_proxy::{OutputLimit, Proxy, ProxyEvent};
 
+use endpoints::Dials;
 use harness::{HarnessInputs, build_harness, user_caches};
 
+mod endpoints;
 mod harness;
 
 pub enum EngineChoice {
@@ -325,6 +326,9 @@ pub async fn wire(
         .base_url
         .clone()
         .context("the ledger has no engine base URL")?;
+    let dials = Dials::for_run(engine.proxy, &config.endpoints, |env| {
+        std::env::var(env).ok()
+    })?;
     // When Tenaz's own engine commands ran: a session's sweep spares what
     // they started (ADR 0039). The engine and the swept harness below must
     // share this one record, or a restarted engine is stopped.
@@ -349,7 +353,6 @@ pub async fn wire(
     );
     // The proxy sits between the harness and the engine; the harness is pointed at it.
     let (feed, _) = tokio::sync::broadcast::channel::<EngineObservation>(256);
-    let effort = engine.proxy.then(EffortDial::new);
     let cache_report = engine.proxy.then(CacheReport::new);
     let harness_base_url = if let Some(report) = &cache_report {
         let handle = start_proxy(
@@ -357,7 +360,7 @@ pub async fn wire(
             gate.clone(),
             feed.clone(),
             report.clone(),
-            effort.clone(),
+            &dials,
             project,
             &ledger,
         )
@@ -396,7 +399,6 @@ pub async fn wire(
     if real {
         harness = Arc::new(SweptHarness::new(harness, engine_spans));
     }
-    let port = reqwest_url(&base_url)?.2;
     let deps = Deps {
         harness,
         vcs: Arc::new(GitRepo::new(project.root())),
@@ -408,14 +410,20 @@ pub async fn wire(
         lease: real.then_some(lease),
         engine_metrics: PrometheusMetrics::from_base_url(&base_url)
             .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>),
-        memory: cfg!(target_os = "macos").then(|| {
-            Arc::new(MacMemoryProbe::new(port)) as Arc<dyn tenaz_core::ports::MemoryProbe>
-        }),
-        effort,
+        memory: memory_probe(&base_url)?,
+        endpoint: dials.endpoint(),
+        effort: dials.effort,
         cache_report,
         write_scope: outside_write_scope(project, &ledger.params),
     };
     Ok(Wired { deps, services })
+}
+
+/// What the engine at `base_url` holds in memory, read on macOS only.
+fn memory_probe(base_url: &str) -> anyhow::Result<Option<Arc<dyn tenaz_core::ports::MemoryProbe>>> {
+    let port = reqwest_url(base_url)?.2;
+    Ok(cfg!(target_os = "macos")
+        .then(|| Arc::new(MacMemoryProbe::new(port)) as Arc<dyn tenaz_core::ports::MemoryProbe>))
 }
 
 /// The desktop notifier, titled with the folder that holds the project.
@@ -611,15 +619,15 @@ fn proxy_observer(
 /// The engine proxy for `project`'s run (`ledger`): per-request usage and
 /// errors go to `feed`, whether the usage names cached tokens to
 /// `cache_report`, requests are given the `reasoning_effort` of the
-/// session's role (`effort`) and the run's pinned temperature (see
-/// [`request_defaults`]), and with `repairToolArgs`, tool-call arguments
-/// sent as text are repaired and logged.
+/// session's role and sent to its endpoint (`dials`) with the run's pinned
+/// temperature (see [`request_defaults`]), and with `repairToolArgs`,
+/// tool-call arguments sent as text are repaired and logged.
 async fn start_proxy(
     base_url: &str,
     gate: Gate,
     feed: tokio::sync::broadcast::Sender<EngineObservation>,
     cache_report: CacheReport,
-    effort: Option<EffortDial>,
+    dials: &Dials,
     project: &Project,
     ledger: &tenaz_core::ledger::Ledger,
 ) -> anyhow::Result<tenaz_proxy::ProxyHandle> {
@@ -635,7 +643,7 @@ async fn start_proxy(
         proxy_observer(feed, cache_report, repairs.clone()),
     );
     proxy.repair_tool_args = repairs.is_some();
-    set_up_for_run(&mut proxy, ledger, effort);
+    set_up_for_run(&mut proxy, ledger, dials);
     let handle = Arc::new(proxy)
         .start("127.0.0.1:0".parse()?)
         .await
@@ -648,13 +656,9 @@ async fn start_proxy(
 /// of a request that carries none (put into it when the run sets
 /// `maxOutputTokens`, ADR 0041), how much earlier reasoning it keeps, the
 /// summary request it refuses for the agent (ADRs 0022 and 0030), the
-/// request defaults, and the dial the orchestrator sets each session's
-/// effort on (`effort`, ADR 0042).
-fn set_up_for_run(
-    proxy: &mut Proxy,
-    ledger: &tenaz_core::ledger::Ledger,
-    effort: Option<EffortDial>,
-) {
+/// request defaults, and the `dials` the orchestrator sets each
+/// session's effort (ADR 0042) and endpoint (ADR 0049) on.
+fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials: &Dials) {
     proxy.output_limit = Some(ledger.params.max_output_tokens.map_or(
         OutputLimit::Assumed(ledger.params.output_limit()),
         |limit| OutputLimit::Imposed(limit.get()),
@@ -663,7 +667,8 @@ fn set_up_for_run(
     proxy.compaction_prompt_opening =
         tenaz_acp::compaction_prompt(ledger.config.harness).map(str::to_owned);
     proxy.request_defaults = request_defaults(ledger.params.temperature);
-    proxy.effort = effort;
+    proxy.effort.clone_from(&dials.effort);
+    proxy.endpoints.clone_from(&dials.routes);
 }
 
 #[cfg(test)]
@@ -676,8 +681,8 @@ mod tests {
     use tenaz_core::ports::EngineAdapter;
 
     use super::{
-        BTreeMap, Duration, MediaOptions, OutputLimit, harness_usage, mcp_endpoints, media_adapter,
-        mesh_adapter, request_defaults, swapping,
+        BTreeMap, Dials, Duration, MediaOptions, OutputLimit, harness_usage, mcp_endpoints,
+        media_adapter, mesh_adapter, request_defaults, swapping,
     };
 
     /// Pi's agent directory lists the run's model first, then each role's
@@ -898,7 +903,7 @@ mod tests {
                 Gate::new(),
                 feed,
                 tenaz_core::cache_report::CacheReport::new(),
-                None,
+                &super::Dials::default(),
                 &project,
                 &crate::testing::ledger_for(harness),
             )
@@ -962,7 +967,11 @@ mod tests {
                 Gate::new(),
                 Arc::new(|_| {}),
             );
-            super::set_up_for_run(&mut proxy, &crate::testing::ledger_for(harness), None);
+            super::set_up_for_run(
+                &mut proxy,
+                &crate::testing::ledger_for(harness),
+                &Dials::default(),
+            );
             assert_eq!(proxy.compaction_prompt_opening, None, "{harness}");
         }
     }
@@ -980,7 +989,7 @@ mod tests {
                 Gate::new(),
                 Arc::new(|_| {}),
             );
-            super::set_up_for_run(&mut proxy, ledger, None);
+            super::set_up_for_run(&mut proxy, ledger, &Dials::default());
             proxy.output_limit
         };
         let mut ledger = crate::testing::ledger_for(HarnessKind::Qwen);
@@ -990,28 +999,6 @@ mod tests {
             .apply_override("maxOutputTokens=65536")
             .unwrap();
         assert_eq!(proxy_for(&ledger), Some(OutputLimit::Imposed(65_536)));
-    }
-
-    /// A run's proxy is given the effort dial: what is set on it is what
-    /// the proxy reads. A harness that sends no effort of its own gets its
-    /// role's only that way.
-    #[test]
-    fn set_up_for_run_gives_the_proxy_the_effort_dial() {
-        use tenaz_core::effort::{EffortDial, SessionEffort};
-        use tenaz_core::ledger::HarnessKind;
-        let dial = EffortDial::new();
-        let mut proxy = tenaz_proxy::Proxy::new(
-            "http://127.0.0.1:1",
-            tenaz_adapters::http::client(),
-            Gate::new(),
-            Arc::new(|_| {}),
-        );
-        let ledger = crate::testing::ledger_for(HarnessKind::Fx);
-        super::set_up_for_run(&mut proxy, &ledger, Some(dial.clone()));
-        let high = SessionEffort::for_session(Some("high"), false);
-        dial.set(high.clone());
-        let read = proxy.effort.as_ref().and_then(EffortDial::current);
-        assert_eq!(read, high);
     }
 
     #[test]
