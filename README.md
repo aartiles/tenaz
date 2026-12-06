@@ -437,7 +437,11 @@ A role can also be served by an endpoint other than the engine, such as
 a cloud API: `--endpoint cloud=https://api.example.com/v1` declares it,
 `--endpoint-key cloud=CLOUD_KEY` names the environment variable that
 holds its key (set when you run `init`), and `--endpoint-for reviewer=cloud` gives it the role,
-which needs its own `--model-for` and `--context-window-for`. `run.json`
+which needs its own `--model-for` and `--context-window-for`. The URL
+is `https://`, or plain `http://` to this machine alone (`localhost`
+or a loopback address, not a `.localhost` name), with no user
+info, query or fragment: `init` refuses any other, so the key never
+crosses the network unencrypted. `run.json`
 keeps the variable's name, never the key, and `tenaz status` shows the
 roles and their endpoints. The project's code and prompts leave the
 machine for such a role, and a cloud API charges for every session.

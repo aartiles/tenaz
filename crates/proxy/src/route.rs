@@ -62,7 +62,9 @@ impl std::fmt::Debug for Route {
 pub enum BadEndpoint {
     #[error("the key of endpoint {0} has characters an HTTP header cannot carry")]
     Key(String),
-    #[error("endpoint {0} has no http:// or https:// URL")]
+    #[error(
+        "endpoint {0} has a URL the HTTP client cannot read: give it an http:// or https:// URL"
+    )]
     Url(String),
     #[error(
         "endpoint {0} is a plain http:// URL on another machine, where its key would cross \
@@ -82,22 +84,7 @@ impl Route {
     /// key goes over `https://`, or over plain `http://` to this machine
     /// alone.
     pub fn new(name: &str, base_url: &str, key: &str) -> Result<Self, BadEndpoint> {
-        let refused = |why: fn(String) -> BadEndpoint| Err(why(name.to_owned()));
-        if may_carry_a_key(base_url) {
-            return refused(BadEndpoint::UrlCarries);
-        }
-        let Ok(url) = Url::parse(base_url) else {
-            return refused(BadEndpoint::Url);
-        };
-        if carries_a_key(&url) {
-            return refused(BadEndpoint::UrlCarries);
-        }
-        let in_clear = match url.scheme() {
-            "https" => false,
-            "http" if url.host_str().is_some_and(is_this_machine) => true,
-            "http" => return refused(BadEndpoint::Cleartext),
-            _ => return refused(BadEndpoint::Url),
-        };
+        let Judged { url, in_clear } = judged(name, base_url)?;
         let mut authorization = HeaderValue::from_str(&format!("Bearer {key}"))
             .map_err(|_| BadEndpoint::Key(name.to_owned()))?;
         authorization.set_sensitive(true);
@@ -194,6 +181,40 @@ impl Route {
     pub(crate) fn off_word(&self) -> &OnceLock<&'static str> {
         &self.off_word
     }
+}
+
+/// Whether the proxy will send the key of endpoint `name` to `base_url`,
+/// as [`Route::new`] judges it: `tenaz init` refuses what a run would.
+pub fn check_endpoint_url(name: &str, base_url: &str) -> Result<(), BadEndpoint> {
+    judged(name, base_url).map(|_| ())
+}
+
+/// An endpoint's URL the proxy will send its key to.
+struct Judged {
+    /// As the client will read it.
+    url: Url,
+    /// Whether the key crosses plain `http://` (to this machine alone).
+    in_clear: bool,
+}
+
+fn judged(name: &str, base_url: &str) -> Result<Judged, BadEndpoint> {
+    let refused = |why: fn(String) -> BadEndpoint| Err(why(name.to_owned()));
+    if may_carry_a_key(base_url) {
+        return refused(BadEndpoint::UrlCarries);
+    }
+    let Ok(url) = Url::parse(base_url) else {
+        return refused(BadEndpoint::Url);
+    };
+    if carries_a_key(&url) {
+        return refused(BadEndpoint::UrlCarries);
+    }
+    let in_clear = match url.scheme() {
+        "https" => false,
+        "http" if url.host_str().is_some_and(is_this_machine) => true,
+        "http" => return refused(BadEndpoint::Cleartext),
+        _ => return refused(BadEndpoint::Url),
+    };
+    Ok(Judged { url, in_clear })
 }
 
 /// A parsed URL with user info, a query or a fragment, where a key may

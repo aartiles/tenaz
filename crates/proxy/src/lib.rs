@@ -32,7 +32,7 @@ pub use events::{Observer, ProxyEvent, ProxyUsage, usage_from_json};
 pub use repair::{ObjectArgs, Repair};
 use repair::{StreamRepair, repair_body};
 use route::Unroutable;
-pub use route::{BadEndpoint, Route, Routes};
+pub use route::{BadEndpoint, Route, Routes, check_endpoint_url};
 use tap::{Tap, TappedStream};
 use upstream::{Completion, Forward};
 

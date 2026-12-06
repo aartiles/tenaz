@@ -203,8 +203,8 @@ pub enum EndpointError {
     Role(#[from] RoleModelError),
     #[error("--endpoint {0}: a name is letters, digits, - and _")]
     BadName(String),
-    #[error("--endpoint {name}: {url} is not an http:// or https:// URL")]
-    BadUrl { name: String, url: String },
+    #[error("--endpoint {0}: the URL is not http:// or https:// with a host")]
+    BadUrl(String),
     #[error(
         "--endpoint {0}: a URL with a user, a query or a fragment may carry a key; give the key with --endpoint-key"
     )]
@@ -261,7 +261,9 @@ impl EndpointFlags<'_> {
     }
 }
 
-/// The `--endpoint` pairs: each name once, with an HTTP URL.
+/// The `--endpoint` pairs: each name once, with an HTTP URL. This is a
+/// first sieve: whether the key may be sent to the URL is the proxy's
+/// to judge (`check_endpoint_url`), and `init` asks it too.
 fn urls(raw: &[String]) -> Result<BTreeMap<String, String>, EndpointError> {
     let mut urls = BTreeMap::new();
     for (name, url) in named_pairs(ENDPOINT, "NAME=URL", raw)? {
@@ -272,7 +274,7 @@ fn urls(raw: &[String]) -> Result<BTreeMap<String, String>, EndpointError> {
             return Err(EndpointError::UrlCarries(name));
         }
         if !is_http_url(&url) {
-            return Err(EndpointError::BadUrl { name, url });
+            return Err(EndpointError::BadUrl(name));
         }
         if urls.insert(name.clone(), url).is_some() {
             return Err(EndpointError::Twice {
@@ -548,19 +550,19 @@ mod tests {
             &["c=h/v1"],
             &[],
             &[],
-            "--endpoint c: h/v1 is not an http:// or https:// URL",
+            "--endpoint c: the URL is not http:// or https:// with a host",
         ),
         (
             &["c=https://"],
             &[],
             &[],
-            "--endpoint c: https:// is not an http:// or https:// URL",
+            "--endpoint c: the URL is not http:// or https:// with a host",
         ),
         (
             &["c=http:///v1"],
             &[],
             &[],
-            "--endpoint c: http:///v1 is not an http:// or https:// URL",
+            "--endpoint c: the URL is not http:// or https:// with a host",
         ),
         (
             &["c=https://user:sk-1@h/v1"],

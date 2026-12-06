@@ -122,8 +122,9 @@ pub(crate) struct InitArgs {
     #[arg(long = "context-window-for", value_name = "ROLE=N")]
     pub(crate) context_windows_for: Vec<String>,
     /// An endpoint other than the engine at --base-url, `NAME=URL`
-    /// (repeatable), such as a cloud API; needs --endpoint-key and
-    /// --endpoint-for. Not run yet (ADR 0049).
+    /// (repeatable), such as a cloud API: https://, or http:// to this
+    /// machine alone; needs --endpoint-key and --endpoint-for. Not run
+    /// yet (ADR 0049).
     #[arg(long = "endpoint", value_name = "NAME=URL")]
     pub(crate) endpoints: Vec<String>,
     /// The environment variable that holds an --endpoint's key, `NAME=ENV`
@@ -373,6 +374,9 @@ impl InitPlan {
         .parse(&role_picks, |env| std::env::var_os(env).is_some())?;
         if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
             anyhow::bail!("{why}");
+        }
+        for (name, endpoint) in endpoints.declared() {
+            tenaz_proxy::check_endpoint_url(name, &endpoint.url)?;
         }
         let provider = args
             .provider

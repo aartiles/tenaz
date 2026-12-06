@@ -26,9 +26,13 @@ uses [Semantic Versioning](https://semver.org/).
   variable, never the key; the variable must be set when `init` runs,
   and no error repeats a key or a URL that may carry one. The role
   needs its own `--model-for` and `--context-window-for`, and `init`
-  refuses the flags with `--no-proxy`. `tenaz run` does not start such a run yet: the
-  engine check, the lease and the capacity cap still treat the role's
-  model as one on the engine. See ADR 0049.
+  refuses the flags with `--no-proxy`. `init` also refuses a URL the
+  proxy would not send the key to: plain `http://` to another machine,
+  or one with user info, a query or a fragment. A key with characters
+  an HTTP header cannot carry is found only by `tenaz run`. `tenaz run`
+  does not start such a run yet: the engine check, the lease and the
+  capacity cap still treat the role's model as one on the engine. See
+  ADR 0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness

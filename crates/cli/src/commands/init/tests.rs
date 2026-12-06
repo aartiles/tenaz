@@ -427,6 +427,43 @@ fn the_plan_refuses_a_wrong_endpoint() {
     );
 }
 
+/// `init` refuses an endpoint the proxy would not send its key to, so
+/// a run never finds out at its start, and the error does not repeat
+/// the URL. Plain `http://` to this machine is kept.
+#[test]
+fn the_plan_refuses_an_endpoint_the_proxy_would_not_send_its_key_to() {
+    let error = plan_error(&[
+        "--model-for",
+        "reviewer=frontier",
+        "--context-window-for",
+        "reviewer=200000",
+        "--endpoint",
+        "cloud=http://api.example.com/v1",
+        "--endpoint-key",
+        "cloud=PATH",
+        "--endpoint-for",
+        "reviewer=cloud",
+    ]);
+    assert!(
+        error.starts_with("endpoint cloud is a plain http:// URL on another machine"),
+        "{error}"
+    );
+    assert!(!error.contains("api.example.com"), "{error}");
+    let local = with(&[
+        "--model-for",
+        "reviewer=frontier",
+        "--context-window-for",
+        "reviewer=200000",
+        "--endpoint",
+        "cloud=http://127.0.0.1:8080/v1",
+        "--endpoint-key",
+        "cloud=PATH",
+        "--endpoint-for",
+        "reviewer=cloud",
+    ]);
+    assert!(InitPlan::from_args(init_args(&local), None, None).is_ok());
+}
+
 #[test]
 fn the_plan_refuses_an_endpoint_without_the_proxy() {
     let no_proxy: Vec<&'static str> = CLOUD_REVIEWER
