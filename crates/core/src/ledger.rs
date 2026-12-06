@@ -1182,12 +1182,13 @@ mod tests {
             RunParams::default(),
             vec![],
         );
-        let window = ledger.config.context_window;
-        assert_eq!(ledger.context_budget_tokens(window, None), 85196);
-        assert_eq!(ledger.context_budget_tokens(window, Some(50_000)), 50_000);
+        let budget =
+            |ledger: &Ledger, requested| ledger.role_budget_tokens(Role::Builder, requested);
+        assert_eq!(budget(&ledger, None), 85196);
+        assert_eq!(budget(&ledger, Some(50_000)), 50_000);
         ledger.context_cap = Some(49_190);
-        assert_eq!(ledger.context_budget_tokens(window, None), 49_190);
-        assert_eq!(ledger.context_budget_tokens(window, Some(30_000)), 30_000);
+        assert_eq!(budget(&ledger, None), 49_190);
+        assert_eq!(budget(&ledger, Some(30_000)), 30_000);
     }
 
     pub(super) fn role_model(id: &str, context_window: u64) -> RoleModel {

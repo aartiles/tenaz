@@ -8,6 +8,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A session whose role is served by another endpoint (ADR 0049) is not
+  held back by the run's context cap, does not count toward raising it
+  and does not lift it: the cap is what the run's engine holds. The
+  largest budget a raised cap aims at counts only the engine's models,
+  and `tenaz status` shows no cap for a builder on another endpoint. Its
+  error that the context is too long still lowers the cap (see the
+  known gap below).
+  It matters once `tenaz run` accepts endpoints, which it still refuses.
+  Tested with the scripted harness only.
 - No process a run starts after it reads `run.json` inherits an
   endpoint key's variable (ADR 0049): every command Tenaz builds leaves
   the variables out, and an ACP agent, whose launcher can only add
@@ -40,9 +49,8 @@ uses [Semantic Versioning](https://semver.org/).
   proxy would not send the key to: plain `http://` to another machine,
   or one with user info, a query or a fragment. A key with characters
   an HTTP header cannot carry is found only by `tenaz run`. `tenaz run`
-  does not start such a run yet: the engine check, the lease and the
-  capacity cap still treat the role's model as one on the engine. See
-  ADR 0049.
+  does not start such a run yet: the engine check and the lease still
+  treat the role's model as one on the engine. See ADR 0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness
@@ -64,11 +72,11 @@ uses [Semantic Versioning](https://semver.org/).
   saw those requests. `tenaz status`'s engine line and prompt cache
   share, and a session's `engine` summary in `journal.jsonl`, count the
   engine's requests alone. Tested against a fake second upstream only.
-  Known gaps: an endpoint session still counts as one the engine held,
-  which can raise the run's context cap; and an endpoint's errors read to
-  recovery as the engine's: one not reached, or that answers 502, 503
-  or 504 or that it is out of memory, as the local engine down, and one
-  that says its context is too long lowers the run's context cap.
+  Known gap: an endpoint's errors read to recovery as the engine's: one
+  not reached, or that answers 502, 503 or 504 or that it is out of
+  memory, as the local engine down, and one that says its context is
+  too long lowers the run's context cap, for the engine's roles alone:
+  its own rerun, under no cap, overflows again until the run gives up.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

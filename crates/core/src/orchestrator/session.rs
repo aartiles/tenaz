@@ -375,8 +375,10 @@ impl Runner {
     /// went on only because the proxy lowered it (ADR 0047), so its peak is
     /// not one the engine held. The engine only says how much it can hold
     /// when a prompt overflows it, so memory freed later is found by trying.
+    /// A session under no cap, such as one on another endpoint, says
+    /// nothing of what the engine holds (ADR 0049).
     fn note_engine_held(&mut self, session: &SessionRecord) -> Result<(), RunError> {
-        let Some(cap) = self.ledger.context_cap else {
+        let Some(cap) = self.ledger.cap_for(session.role) else {
             return Ok(());
         };
         let label = session.label.as_str();

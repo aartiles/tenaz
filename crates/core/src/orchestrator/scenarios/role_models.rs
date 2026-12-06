@@ -10,6 +10,7 @@ use tokio_util::sync::CancellationToken;
 use super::{deps, fake_project, no_session, run};
 use crate::briefing;
 use crate::effort::EffortDial;
+use crate::endpoints::Endpoints;
 use crate::lease::{Gate, LeaseManager};
 use crate::ledger::{JournalRecord, SessionRecord};
 use crate::orchestrator::session::lowered_effort_note;
@@ -53,6 +54,16 @@ impl Harness for Recording {
     }
 }
 
+/// What a played run sets beyond its roles' models: some roles' thinking
+/// levels, the run's own level, and the roles served by the endpoint
+/// `cloud` (ADR 0049).
+#[derive(Default)]
+struct Setup<'a> {
+    levels: &'a [(Role, &'a str)],
+    run_level: Option<&'a str>,
+    cloud: &'a [Role],
+}
+
 /// A run played to its end with some roles pinned to their own models.
 struct Played {
     _work: tempfile::TempDir,
@@ -73,16 +84,20 @@ impl Played {
         roles: &[(Role, RoleModel)],
         levels: &[(Role, &str)],
     ) -> Self {
-        Box::pin(Self::at(scripted, roles, levels, None)).await
+        let setup = Setup {
+            levels,
+            ..Setup::default()
+        };
+        Box::pin(Self::at(scripted, roles, setup)).await
     }
 
-    /// [`Self::with_levels`], the run itself at `run_level` when given.
-    async fn at(
-        scripted: ScriptedHarness,
-        roles: &[(Role, RoleModel)],
-        levels: &[(Role, &str)],
-        run_level: Option<&str>,
-    ) -> Self {
+    /// [`Self::with`], set up as `setup` says.
+    async fn at(scripted: ScriptedHarness, roles: &[(Role, RoleModel)], setup: Setup<'_>) -> Self {
+        let Setup {
+            levels,
+            run_level,
+            cloud,
+        } = setup;
         let work = tempfile::tempdir().unwrap();
         // A replan every two tasks, so every role plays.
         let (project, vcs) = fake_project(work.path(), &["maxAttempts=2", "replanEvery=2"]);
@@ -96,6 +111,10 @@ impl Played {
                 .iter()
                 .map(|(role, level)| (*role, (*level).to_owned())),
         );
+        if !cloud.is_empty() {
+            ledger.config.endpoints =
+                Endpoints::one("cloud", "https://api.example.com/v1", "CLOUD_KEY", cloud);
+        }
         project.save_ledger(&ledger).unwrap();
         let dial = EffortDial::new();
         let harness = Arc::new(Recording {
@@ -232,13 +251,12 @@ async fn each_session_asks_for_its_role_s_effort() {
 #[tokio::test(start_paused = true)]
 async fn the_preflight_asks_for_no_effort_when_the_run_is_off() {
     let levels = [(Role::Reviewer, "high"), (Role::Builder, "high")];
-    let run = Box::pin(Played::at(
-        ScriptedHarness::default(),
-        &[],
-        &levels,
-        Some("off"),
-    ))
-    .await;
+    let setup = Setup {
+        levels: &levels,
+        run_level: Some("off"),
+        ..Setup::default()
+    };
+    let run = Box::pin(Played::at(ScriptedHarness::default(), &[], setup)).await;
     assert_eq!(run.efforts[0], ("preflight".into(), None));
     let reviewer = run
         .sessions()
@@ -365,6 +383,92 @@ async fn a_raise_aims_at_the_largest_model_s_budget() {
     );
     let reviewers = budgets(Role::Reviewer);
     assert!(reviewers.contains(&109_791), "{reviewers:?}");
+}
+
+/// A reviewer on another endpoint is not held back by the cap the
+/// engine's failures set, nor counted toward raising it, and the raise
+/// aims at the largest budget of the engine's models alone (ADR 0049).
+#[tokio::test(start_paused = true)]
+async fn a_role_on_another_endpoint_neither_follows_nor_moves_the_cap() {
+    let scripted = ScriptedHarness {
+        engine_failures: true,
+        ..Default::default()
+    };
+    let reviewer = (Role::Reviewer, role_model("r", 262_144));
+    let setup = Setup {
+        cloud: &[Role::Reviewer],
+        ..Setup::default()
+    };
+    let run = Box::pin(Played::at(scripted, &[reviewer], setup)).await;
+    let reviewers: Vec<&SessionRecord> = run
+        .sessions()
+        .filter(|s| s.role == Role::Reviewer)
+        .collect();
+    assert!(!reviewers.is_empty());
+    // 0.65 of the reviewer's own 262144, under a cap of 49190.
+    for reviewer in &reviewers {
+        assert_eq!(reviewer.context_budget, 170_393, "{}", reviewer.label);
+    }
+    // Halfway from 49190 to 0.65 of the run's 131072 (85196), not to 170393.
+    let raised = run
+        .records
+        .iter()
+        .position(is_raise)
+        .expect("no raise: a reviewer on the endpoint may have reset the held count");
+    assert!(
+        matches!(
+            run.records[raised],
+            JournalRecord::ContextCapRaised {
+                context_cap: Some(67_193),
+                ..
+            }
+        ),
+        "{:#?}",
+        run.records[raised]
+    );
+    for record in &run.records {
+        if let JournalRecord::ContextCap { label, .. }
+        | JournalRecord::ContextCapRaised { label, .. }
+        | JournalRecord::ContextCapOverrun { label, .. } = record
+        {
+            assert!(reviewers.iter().all(|r| r.label != *label), "{record:#?}");
+        }
+    }
+}
+
+/// A builder on another endpoint that outgrows the cap does not lift it:
+/// its peak says nothing of what the engine holds (ADR 0049).
+#[tokio::test(start_paused = true)]
+async fn a_session_on_another_endpoint_held_past_the_cap_does_not_lift_it() {
+    let scripted = ScriptedHarness {
+        engine_failures: true,
+        context_stop_task: Some("T001".into()),
+        ..Default::default()
+    };
+    let builder = (Role::Builder, role_model("b", 262_144));
+    let setup = Setup {
+        cloud: &[Role::Builder],
+        ..Setup::default()
+    };
+    let run = Box::pin(Played::at(scripted, &[builder], setup)).await;
+    // T001's builder outgrows the cap of 49190 the bootstrap's failures set.
+    assert!(
+        run.records
+            .iter()
+            .any(|r| matches!(r, JournalRecord::ContextCap { .. })),
+        "no cap was set"
+    );
+    assert!(
+        run.sessions()
+            .any(|s| s.role == Role::Builder && s.context_peak > 49_190),
+        "no builder outgrew the cap"
+    );
+    let overruns: Vec<_> = run
+        .records
+        .iter()
+        .filter(|r| matches!(r, JournalRecord::ContextCapOverrun { .. }))
+        .collect();
+    assert!(overruns.is_empty(), "{overruns:#?}");
 }
 
 /// A session the engine holds past the lowered cap, with no error, lifts

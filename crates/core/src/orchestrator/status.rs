@@ -125,7 +125,7 @@ fn context_budget_line(ledger: &Ledger) -> String {
     };
     let budget = ledger.builder_budget_tokens();
     let cap = ledger
-        .context_cap
+        .cap_for(Role::Builder)
         .filter(|c| *c < budget)
         .map(|c| format!(", lowered to {c} after the engine ran out of memory"))
         .unwrap_or_default();
@@ -516,6 +516,33 @@ mod tests {
         assert_eq!(
             line(109_791).as_deref(),
             Some("Context budget: 85196 tokens")
+        );
+    }
+
+    /// A builder on another endpoint is under no cap, so none is shown
+    /// (ADR 0049).
+    #[test]
+    fn no_cap_is_shown_for_a_builder_on_another_endpoint() {
+        let builder = RoleModel {
+            model: "cloud/B".into(),
+            id: "B".into(),
+            context_window: 131_072,
+            input: vec!["text".into()],
+        };
+        let (_work, project) =
+            project_capped(BTreeMap::from([(Role::Builder, builder)]), Some(49_190));
+        let mut ledger = project.load_ledger().unwrap();
+        ledger.config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[Role::Builder],
+        );
+        project.save_ledger(&ledger).unwrap();
+        let text = status_text(&project);
+        assert!(
+            text.contains("\nContext budget: 85196 tokens for the builder\n"),
+            "{text}"
         );
     }
 

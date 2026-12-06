@@ -89,10 +89,25 @@ impl ModelConfig {
         ids
     }
 
-    /// The largest context window of the run's models.
-    pub fn largest_context_window(&self) -> u64 {
+    /// Whether the run's engine serves `role`, not another endpoint
+    /// (ADR 0049).
+    pub fn engine_serves(&self, role: Role) -> bool {
+        self.endpoints.for_role(role).is_none()
+    }
+
+    /// The models of the roles the run's engine serves.
+    fn engine_role_models(&self) -> impl Iterator<Item = &RoleModel> {
         self.role_models
-            .values()
+            .iter()
+            .filter(|(role, _)| self.engine_serves(**role))
+            .map(|(_, model)| model)
+    }
+
+    /// The largest context window of the models the run's engine serves:
+    /// a model on another endpoint is not held back by what the engine
+    /// holds (ADR 0049).
+    pub fn largest_engine_context_window(&self) -> u64 {
+        self.engine_role_models()
             .map(|m| m.context_window)
             .fold(self.context_window, u64::max)
     }
