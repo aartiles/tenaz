@@ -105,6 +105,7 @@ async fn start(
     let sink = events.clone();
     let proxy = Arc::new(Proxy::new(
         format!("http://{upstream}"),
+        reqwest::Client::new(),
         gate,
         Arc::new(move |e| sink.lock().unwrap().push(e)),
     ));
@@ -531,6 +532,7 @@ async fn a_request_without_a_limit_is_sent_and_judged_with_the_run_s() {
     let sink = events.clone();
     let mut proxy = Proxy::new(
         format!("http://{upstream}"),
+        reqwest::Client::new(),
         Gate::new(),
         Arc::new(move |e| sink.lock().unwrap().push(e)),
     );
@@ -584,6 +586,7 @@ async fn refusing_proxy(opening: &str) -> (ProxyHandle, Arc<Mutex<Vec<ProxyEvent
     let sink = events.clone();
     let mut proxy = Proxy::new(
         format!("http://{upstream}"),
+        reqwest::Client::new(),
         Gate::new(),
         Arc::new(move |e| sink.lock().unwrap().push(e)),
     );

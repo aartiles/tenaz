@@ -44,4 +44,15 @@ for toml in crates/*/Cargo.toml; do
   fi
 done
 
+# The binary's HTTP client speaks TLS, for endpoints at https:// (ADR
+# 0049). CI builds only with tests, where a dev-dependency of tenaz-mcp
+# gives reqwest TLS anyway; without `rustls`, a plain `cargo build -p tenaz`
+# does not compile, so only the release would find out.
+if tree=$(cargo tree -p tenaz -e normal,features -i reqwest --locked); then
+  grep -q 'reqwest feature "rustls"' <<<"$tree" ||
+    err "the tenaz binary's reqwest must have the rustls feature (ADR 0049)"
+else
+  err "cargo tree failed; cannot check that reqwest has the rustls feature"
+fi
+
 exit $fail

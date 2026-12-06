@@ -150,12 +150,18 @@ impl Proxy {
     }
 
     /// `upstream` is the engine's origin (`http://127.0.0.1:12345`); paths are
-    /// forwarded as received, so `/v1/...` stays `/v1/...`.
-    pub fn new(upstream: impl Into<String>, gate: Gate, observer: Observer) -> Self {
+    /// forwarded as received, so `/v1/...` stays `/v1/...`. Requests are
+    /// sent with `client`.
+    pub fn new(
+        upstream: impl Into<String>,
+        client: reqwest::Client,
+        gate: Gate,
+        observer: Observer,
+    ) -> Self {
         Self {
             upstream: upstream.into().trim_end_matches('/').to_owned(),
             gate,
-            client: reqwest::Client::builder().build().unwrap_or_default(),
+            client,
             observer,
             sequence: AtomicU64::new(0),
             include_usage: true,
@@ -618,7 +624,12 @@ mod tests {
 
     /// A proxy with its defaults, for the rewrite.
     fn proxy() -> Proxy {
-        Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}))
+        Proxy::new(
+            "http://127.0.0.1:1",
+            reqwest::Client::new(),
+            Gate::new(),
+            Arc::new(|_| {}),
+        )
     }
 
     fn json(bytes: &[u8]) -> serde_json::Value {

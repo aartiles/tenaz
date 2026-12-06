@@ -185,7 +185,7 @@ pub async fn run<R: BufRead, W: Write>(
     }
     check_before_asking(args)?;
     p.say("Tenaz setup. Press Enter to take the [default].\n")?;
-    let client = detect::client();
+    let client = tenaz_adapters::http::client();
     let goal = ask_goal(args, p)?;
     let project = ask_project(args, &goal, p)?;
     let args = &ask_placement(args, &goal, &project, p)?;

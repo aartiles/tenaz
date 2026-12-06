@@ -8,6 +8,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Tenaz's HTTP client speaks TLS (rustls), so the engine proxy, the
+  engine and media adapters, and the engine probe of `tenaz init`,
+  `tenaz doctor` and the setup wizard reach an `https://` URL, the first
+  step of reaching a cloud API (ADR 0049). The binary grows by about
+  3.4 MB (20.8 to 24.2 MB on macOS arm64). Certificates are checked
+  against the system's (the keychain on macOS, the CA bundle on Linux);
+  on a Linux system with no CA bundle Tenaz still runs, and refuses every
+  `https://` server unless `SSL_CERT_FILE` or `SSL_CERT_DIR` names
+  certificates. `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are honoured as
+  before, and now `HTTPS_PROXY` for `https://` URLs; the system's proxy
+  settings are not. Not yet tried against a real HTTPS server.
 - `tenaz init --endpoint NAME=URL --endpoint-key NAME=ENV --endpoint-for
   ROLE=NAME` pins a role to an endpoint other than the engine, such as a
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in

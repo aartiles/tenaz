@@ -630,6 +630,7 @@ async fn start_proxy(
     });
     let mut proxy = Proxy::new(
         origin(base_url)?,
+        tenaz_adapters::http::client(),
         gate,
         proxy_observer(feed, cache_report, repairs.clone()),
     );
@@ -907,7 +908,7 @@ mod tests {
                 {"role": "user", "content": "build the map"},
                 {"role": "user", "content": [{"type": "text", "text": format!("{prompt} …")}]}
             ]});
-            let refused = reqwest::Client::new()
+            let refused = tenaz_adapters::http::client()
                 .post(format!("{}/chat/completions", handle.base_url()))
                 .json(&summarize)
                 .send()
@@ -955,8 +956,12 @@ mod tests {
             HarnessKind::Acp,
             HarnessKind::Fake,
         ] {
-            let mut proxy =
-                tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
+            let mut proxy = tenaz_proxy::Proxy::new(
+                "http://127.0.0.1:1",
+                tenaz_adapters::http::client(),
+                Gate::new(),
+                Arc::new(|_| {}),
+            );
             super::set_up_for_run(&mut proxy, &crate::testing::ledger_for(harness), None);
             assert_eq!(proxy.compaction_prompt_opening, None, "{harness}");
         }
@@ -969,8 +974,12 @@ mod tests {
     fn the_proxy_takes_the_run_s_output_limit() {
         use tenaz_core::ledger::HarnessKind;
         let proxy_for = |ledger: &tenaz_core::ledger::Ledger| {
-            let mut proxy =
-                tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
+            let mut proxy = tenaz_proxy::Proxy::new(
+                "http://127.0.0.1:1",
+                tenaz_adapters::http::client(),
+                Gate::new(),
+                Arc::new(|_| {}),
+            );
             super::set_up_for_run(&mut proxy, ledger, None);
             proxy.output_limit
         };
@@ -991,8 +1000,12 @@ mod tests {
         use tenaz_core::effort::{EffortDial, SessionEffort};
         use tenaz_core::ledger::HarnessKind;
         let dial = EffortDial::new();
-        let mut proxy =
-            tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
+        let mut proxy = tenaz_proxy::Proxy::new(
+            "http://127.0.0.1:1",
+            tenaz_adapters::http::client(),
+            Gate::new(),
+            Arc::new(|_| {}),
+        );
         let ledger = crate::testing::ledger_for(HarnessKind::Fx);
         super::set_up_for_run(&mut proxy, &ledger, Some(dial.clone()));
         let high = SessionEffort::for_session(Some("high"), false);

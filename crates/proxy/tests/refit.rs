@@ -61,6 +61,7 @@ async fn start(upstream: SocketAddr) -> (ProxyHandle, mpsc::UnboundedReceiver<Pr
     let (events, received) = mpsc::unbounded_channel();
     let proxy = Arc::new(Proxy::new(
         format!("http://{upstream}"),
+        reqwest::Client::new(),
         Gate::new(),
         Arc::new(move |event| {
             let _ = events.send(event);

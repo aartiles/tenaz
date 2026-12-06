@@ -70,7 +70,7 @@ pub fn git() -> Option<String> {
 /// What `tenaz doctor` judges: git, the agents, and the engines on the
 /// usual ports plus `base_url` when given.
 pub async fn machine(base_url: Option<&str>) -> doctor::Machine {
-    let client = client();
+    let client = tenaz_adapters::http::client();
     let mut engines = local_engines(&client).await;
     if let Some(url) = base_url
         && !engines
@@ -222,10 +222,6 @@ pub struct Model {
     pub id: String,
     pub context_window: Option<u64>,
     pub vision: Option<bool>,
-}
-
-pub fn client() -> reqwest::Client {
-    reqwest::Client::new()
 }
 
 /// The engines answering on [`ENGINE_PORTS`] on this machine, probed at once.

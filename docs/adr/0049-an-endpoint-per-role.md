@@ -175,7 +175,9 @@ B, built in steps:
   configuration, and none is in the environment of a process Tenaz
   starts. The model can still read it from Tenaz's own environment. No log prints request headers; one that does must leave
   `Authorization` out.
-- The binary grows by a TLS stack.
+- The binary grows by a TLS stack. It trusts the system's certificates
+  (the keychain on macOS, the CA bundle on Linux), not a bundle of its
+  own: a Linux system without a CA bundle reaches no `https://` server.
 - A cloud role costs money at every review, and a run can last hours.
   Nothing stops it yet but the run's own limits.
 - The project's code and prompts leave the machine for a cloud role. The

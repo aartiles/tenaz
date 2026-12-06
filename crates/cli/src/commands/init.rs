@@ -453,7 +453,7 @@ pub(crate) fn default_provider(engine: Option<&Engine>, base_url: Option<&str>) 
 pub(super) async fn plan_from_flags(args: InitArgs) -> anyhow::Result<InitPlan> {
     let detected = match &args.base_url {
         Some(url) if args.engine.is_none() || args.provider.is_none() => {
-            detect::engine_at(&detect::client(), url).await
+            detect::engine_at(&tenaz_adapters::http::client(), url).await
         }
         _ => None,
     };

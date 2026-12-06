@@ -144,6 +144,14 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
+- **HTTPS** (ADR 0049). Tenaz's HTTP client speaks TLS, but no run has
+  reached a real `https://` server yet: only a local listener was checked
+  to get a TLS handshake. Certificates are checked against the system's:
+  the keychain on macOS, the CA bundle on Linux, where `SSL_CERT_FILE`
+  and `SSL_CERT_DIR` take its place. On a Linux system with no CA bundle
+  every `https://` server is refused. `HTTP_PROXY`, `HTTPS_PROXY`,
+  `ALL_PROXY` and `NO_PROXY` are honoured; the system's proxy settings
+  are not.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is
