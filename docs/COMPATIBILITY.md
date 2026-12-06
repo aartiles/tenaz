@@ -217,6 +217,18 @@ above), so a 32k context is the practical floor (`contextFloor`).
   still thinks. The preflight runs at `--thinking` only, so
   `--thinking off` with thinking roles fails its reasoning check unless the engine
   reasons by default.
+- **The word for no reasoning.** Splash 1.7.6 refuses
+  `reasoning_effort: "off"` and takes `none`; Sushi offers `off`. Pi at
+  `off` sends what its thinking map gives, so a map written for one
+  engine was refused by the other. The proxy now sends a request refused
+  for `off` or `none` once more with the other word and keeps that word
+  for the run (ADR 0048). Tested with a fake engine that refuses as
+  Splash does; not yet in a real run. Before it, the Raycaster run of
+  2026-12-06 (Qwen4-35B-A3B on Splash 1.7.6, Pi 1.6.0, builders at
+  `off`) needed `"off": "none"` in the user's map, and Splash logged
+  `effort none · thinking off` for those requests. Sushi's refusal of
+  `none` was not tried: the proxy only needs its message to name the
+  effort. With `--no-proxy`, the refusal reaches the harness as before.
 - **The private folder removed by the agent.** It was `.tenaz/private/`
   until ADR 0040, and agents removed it in runs of 2026-11-19 and
   2026-11-23 (Pi 1.6.0: Pi's sessions, the request records and memory

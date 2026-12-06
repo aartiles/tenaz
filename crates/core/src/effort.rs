@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// leaves the engine's default (unset, `off`, `none`, `auto`).
 pub fn reasoning_effort(thinking: Option<&str>) -> Option<&str> {
     match thinking.map(str::trim) {
-        None | Some("" | "off" | "none" | "auto") => None,
+        None | Some("" | "auto") => None,
+        Some(level) if is_off_word(level) => None,
         Some(level) => Some(level),
     }
 }
@@ -72,6 +73,29 @@ pub fn lower(effort: &str) -> &str {
     }
 }
 
+/// Whether `effort` is one of the words engines use for no reasoning
+/// (see [`other_off_word`]).
+pub fn is_off_word(effort: &str) -> bool {
+    other_off_word(effort).is_some()
+}
+
+/// The other word for no reasoning, which engines do not agree on:
+/// Splash (as `OpenAI`) takes `none` and refuses `off`, Sushi offers
+/// `off`. `None` for any other effort.
+pub fn other_off_word(effort: &str) -> Option<&'static str> {
+    match effort {
+        "off" => Some("none"),
+        "none" => Some("off"),
+        _ => None,
+    }
+}
+
+/// Whether an engine's refusal names the reasoning effort (Splash 1.7.6:
+/// `invalid reasoning_effort`).
+pub fn refuses_effort(error: &str) -> bool {
+    error.to_ascii_lowercase().contains("effort")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -124,5 +148,30 @@ mod tests {
         assert_eq!(reasoning_effort(Some("off")), None);
         assert_eq!(reasoning_effort(Some("auto")), None);
         assert_eq!(reasoning_effort(None), None);
+    }
+
+    #[test]
+    fn each_off_word_has_the_other_as_its_alternative() {
+        assert_eq!(other_off_word("off"), Some("none"));
+        assert_eq!(other_off_word("none"), Some("off"));
+        assert_eq!(other_off_word("low"), None);
+        assert_eq!(other_off_word("auto"), None);
+    }
+
+    #[test]
+    fn only_off_and_none_are_off_words() {
+        assert!(is_off_word("none"));
+        assert!(is_off_word("off"));
+        assert!(!is_off_word("low"));
+    }
+
+    #[test]
+    fn an_engine_error_refuses_the_effort_when_it_names_it() {
+        assert!(refuses_effort(
+            r#"{"error":{"message":"invalid reasoning_effort"}}"#
+        ));
+        // Any case: an engine's wording other than Splash's.
+        assert!(refuses_effort("Reasoning effort off is not offered"));
+        assert!(!refuses_effort("max_tokens 13186 fits (asked 16384)"));
     }
 }

@@ -8,6 +8,14 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- A role at `off` works on an engine that names "no reasoning"
+  differently from the harness. Pi sends what its thinking map gives
+  for `off`, and a map written for Sushi says `off`, which Splash 1.7.6
+  refuses ("invalid reasoning_effort"); Splash wants `none`. The engine
+  proxy now sends such a refused request once more with the other word
+  (`off` for `none`, `none` for `off`), and uses the word the engine
+  took for the rest of the run, so the harness never sees the refusal.
+  See ADR 0048.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

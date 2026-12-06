@@ -442,6 +442,10 @@ come from your `~/.pi/agent/models.json` when it lists the model. See
 and the engine proxy asks for that level's reasoning effort when the
 agent sends none. With fx, OpenCode and Qwen Code, `off` only means no
 effort is asked for: an engine that thinks by default still thinks.
+Pi at `off` sends what its thinking map says for `off`; engines name it
+`off` (Sushi) or `none` (Splash), and when the engine refuses one, the
+proxy sends the request again with the other and keeps it for the run
+([ADR 0048](docs/adr/0048-send-a-refused-off-again-with-the-other-word.md)).
 `tenaz status` names the roles with a level of their own. See
 [ADR 0042](docs/adr/0042-a-thinking-level-per-role.md).
 

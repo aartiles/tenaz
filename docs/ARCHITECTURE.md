@@ -15,7 +15,8 @@ crates/
                            the run's output limit on requests without one
                            (ADR 0041), replies at the output limit reported as cut,
                            a request Sushi refuses for its output limit sent again once
-                           with the limit that fits (ADR 0046), and
+                           with the limit that fits (ADR 0046), one refused for its word
+                           for no reasoning sent again with the other (ADR 0048), and
                            a harness's own compaction request refused when set (Qwen Code and
                            dsh, ADRs 0022, 0030),
                            earlier reasoning removed in steps over a budget (ADRs 0023, 0028), and

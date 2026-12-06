@@ -1,6 +1,8 @@
 //! Sending a request to the engine: held while the lease has the LLM
-//! away, and a completion that Sushi refuses for its output limit sent
-//! once more with the limit it has room for (ADR 0046).
+//! away, a completion that Sushi refuses for its output limit sent once
+//! more with the limit it has room for (ADR 0046), and one refused for
+//! its word for no reasoning sent once more with the other word (ADR
+//! 0048).
 
 use std::time::Instant;
 
@@ -8,7 +10,9 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt as _;
 
-use crate::{Api, Proxy, ProxyEvent, elapsed_ms, set_output_limit};
+use crate::{
+    Api, JsonObject, Proxy, ProxyEvent, REASONING_EFFORT, elapsed_ms, set_effort, set_output_limit,
+};
 
 /// A completion request of an API, as the proxy forwards it.
 pub(crate) struct Completion {
@@ -59,7 +63,7 @@ impl Upstream {
 
 impl Proxy {
     /// The engine's answer to `body`, sent as `forward` says, and, for a
-    /// completion of an API, the request as last sent ([`Proxy::refit`]).
+    /// completion of an API, the request as last sent ([`Proxy::resend_refused`]).
     pub(crate) async fn answer(
         &self,
         forward: &Forward,
@@ -73,7 +77,7 @@ impl Proxy {
         if first.status() != StatusCode::BAD_REQUEST {
             return Ok((Upstream::streamed(first), Some(completion.request)));
         }
-        let (upstream, sent) = self.refit(forward, first, completion).await?;
+        let (upstream, sent) = self.resend_refused(forward, first, completion).await?;
         Ok((upstream, Some(sent)))
     }
 
@@ -110,13 +114,10 @@ impl Proxy {
     }
 
     /// The engine's answer to `completion`, after the 400 it gave
-    /// `first`, and the request as last sent. A 400 that names an output
-    /// limit the engine has room for
-    /// ([`tenaz_core::session::fitting_output_limit`]) is not passed on: the
-    /// request is sent once more with that limit. Sushi refuses a request
-    /// whose prompt and output limit together do not fit its memory, and
-    /// the harness would end the session on the error.
-    async fn refit(
+    /// `first`, and the request as last sent. Two kinds of refusal are
+    /// not passed on, as the harness would end the session on them: the
+    /// request is sent once more instead ([`Fix`]).
+    async fn resend_refused(
         &self,
         forward: &Forward,
         first: reqwest::Response,
@@ -129,7 +130,7 @@ impl Proxy {
         let resend = error
             .as_ref()
             .ok()
-            .and_then(|error| Resend::of(error, &request, api));
+            .and_then(|error| Resend::of(&String::from_utf8_lossy(error), &request, api));
         let Some(resend) = resend else {
             let body =
                 futures::stream::once(std::future::ready(error.map_err(std::io::Error::other)));
@@ -140,54 +141,118 @@ impl Proxy {
             };
             return Ok((refused, request));
         };
-        self.observe(ProxyEvent::OutputLimitLowered {
-            request: forward.request,
-            asked: resend.fit.asked,
-            fits: resend.fit.fits,
-        });
+        resend.fix.announce(self, forward.request);
         let second = self.send(forward, resend.body.into()).await?;
+        resend.fix.settle(self, second.status());
         Ok((Upstream::streamed(second), resend.request))
     }
 }
 
-/// A request sent again with the output limit the engine has room for.
+/// What a request sent again changes.
+#[derive(Clone, Copy)]
+enum Fix {
+    /// The output limit, to the one the engine has room for
+    /// ([`tenaz_core::session::fitting_output_limit`]): Sushi refuses a
+    /// request whose prompt and output limit together do not fit its
+    /// memory (ADR 0046).
+    OutputLimit(tenaz_core::session::OutputFit),
+    /// The word for no reasoning, to the other one
+    /// ([`tenaz_core::effort::other_off_word`]), which the proxy then uses
+    /// for every request once the engine takes it (ADR 0048).
+    OffWord(&'static str),
+}
+
+impl Fix {
+    /// Reports the fix before the request is sent again.
+    fn announce(self, proxy: &Proxy, request: u64) {
+        match self {
+            Self::OutputLimit(fit) => proxy.observe(ProxyEvent::OutputLimitLowered {
+                request,
+                asked: fit.asked,
+                fits: fit.fits,
+            }),
+            // The journal has the word in the request's `sent` settings.
+            Self::OffWord(_) => {}
+        }
+    }
+
+    /// Keeps what the engine's answer to the request sent again
+    /// (`status`) taught.
+    fn settle(self, proxy: &Proxy, status: StatusCode) {
+        match self {
+            // The next request may need a lower limit, or the full one.
+            Self::OutputLimit(_) => {}
+            Self::OffWord(word) => {
+                if status.is_success() {
+                    // Set once: a later request already goes out with it.
+                    let _ = proxy.off_word.set(word);
+                }
+            }
+        }
+    }
+}
+
+/// A request sent again with what the engine's refusal calls for.
 struct Resend {
-    fit: tenaz_core::session::OutputFit,
-    /// The request with the lowered limit, and its body.
+    fix: Fix,
+    /// The request as sent again, and its body.
     request: serde_json::Value,
     body: Vec<u8>,
 }
 
 impl Resend {
     /// The resend of `request` of `api` that the engine's `error` calls for.
-    /// `None` when it names no limit that fits, or for a request that is not
-    /// a JSON object.
-    fn of(error: &[u8], request: &serde_json::Value, api: Api) -> Option<Self> {
-        let fit = tenaz_core::session::fitting_output_limit(&String::from_utf8_lossy(error))?;
-        let (request, body) = lowered(request, api, fit.fits)?;
-        Some(Self { fit, request, body })
+    /// `None` when it calls for none, or for a request that is not a JSON
+    /// object.
+    fn of(error: &str, request: &serde_json::Value, api: Api) -> Option<Self> {
+        Self::output_limit(error, request, api).or_else(|| Self::off_word(error, request))
     }
-}
 
-/// `request` of `api` with an output limit of `limit` ([`set_output_limit`]),
-/// and its body. `None` for a request that is not a JSON object.
-fn lowered(
-    request: &serde_json::Value,
-    api: Api,
-    limit: u64,
-) -> Option<(serde_json::Value, Vec<u8>)> {
-    let mut lowered = request.clone();
-    set_output_limit(lowered.as_object_mut()?, api, limit);
-    let body = serde_json::to_vec(&lowered).ok()?;
-    Some((lowered, body))
+    /// With the output limit the engine names as fitting.
+    fn output_limit(error: &str, request: &serde_json::Value, api: Api) -> Option<Self> {
+        let fit = tenaz_core::session::fitting_output_limit(error)?;
+        Self::new(Fix::OutputLimit(fit), request, |object| {
+            set_output_limit(object, api, fit.fits);
+        })
+    }
+
+    /// With the other word for no reasoning, when the engine refused the
+    /// effort and the request is at one of the two words.
+    fn off_word(error: &str, request: &serde_json::Value) -> Option<Self> {
+        if !tenaz_core::effort::refuses_effort(error) {
+            return None;
+        }
+        let sent = request.get(REASONING_EFFORT)?.as_str()?;
+        let word = tenaz_core::effort::other_off_word(sent)?;
+        Self::new(Fix::OffWord(word), request, |object| {
+            set_effort(object, word);
+        })
+    }
+
+    /// `request` changed by `edit`, and its body.
+    fn new(
+        fix: Fix,
+        request: &serde_json::Value,
+        edit: impl FnOnce(&mut JsonObject),
+    ) -> Option<Self> {
+        let mut request = request.clone();
+        edit(request.as_object_mut()?);
+        let body = serde_json::to_vec(&request).ok()?;
+        Some(Self { fix, request, body })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// The part of Sushi's refusal that names the limit that fits.
+    const FITS_13186: &str = "max_tokens 13186 fits (asked 16384); maximum context: 99840 tokens";
+
     fn lowered_to_13186(request: &serde_json::Value, api: Api) -> serde_json::Value {
-        lowered(request, api, 13186).unwrap().0
+        Resend::output_limit(FITS_13186, request, api)
+            .unwrap()
+            .request
     }
 
     #[test]
@@ -213,9 +278,29 @@ mod tests {
 
     #[test]
     fn a_request_that_is_not_an_object_is_not_sent_again() {
+        let refused = serde_json::json!([1]);
+        assert!(Resend::output_limit(FITS_13186, &refused, Api::Completions).is_none());
+    }
+
+    /// A refusal that names both an effort and a limit that fits is sent
+    /// again with that limit only: a request is sent again once.
+    #[test]
+    fn a_limit_that_fits_comes_before_the_word_for_no_reasoning() {
+        let request = serde_json::json!({"reasoning_effort": "off", "max_tokens": 16384});
+        let error = format!("invalid reasoning_effort; {FITS_13186}");
+        let resend = Resend::of(&error, &request, Api::Completions).unwrap();
+        assert!(matches!(resend.fix, Fix::OutputLimit(_)));
         assert_eq!(
-            lowered(&serde_json::json!([1]), Api::Completions, 13186),
-            None
+            resend.request,
+            serde_json::json!({"reasoning_effort": "off", "max_tokens": 13186})
         );
+    }
+
+    /// Only the top-level `reasoning_effort` of a chat completion is
+    /// renamed: the Responses API's `reasoning.effort` is passed on.
+    #[test]
+    fn a_responses_effort_is_not_renamed() {
+        let request = serde_json::json!({"reasoning": {"effort": "off"}});
+        assert!(Resend::off_word("invalid reasoning_effort", &request).is_none());
     }
 }
