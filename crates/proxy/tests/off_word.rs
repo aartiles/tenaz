@@ -146,6 +146,7 @@ async fn an_off_the_engine_refuses_is_sent_again_as_none() {
     );
     let (first, second) = {
         let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 2, "{sent:?}");
         (sent[0].clone(), sent[1].clone())
     };
     let mut renamed = first;

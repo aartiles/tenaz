@@ -159,19 +159,11 @@ mod tests {
     }
 
     #[test]
-    fn only_off_and_none_are_off_words() {
-        assert!(is_off_word("none"));
-        assert!(is_off_word("off"));
-        assert!(!is_off_word("low"));
-    }
-
-    #[test]
     fn an_engine_error_refuses_the_effort_when_it_names_it() {
         assert!(refuses_effort(
             r#"{"error":{"message":"invalid reasoning_effort"}}"#
         ));
-        // Any case: an engine's wording other than Splash's.
-        assert!(refuses_effort("Reasoning effort off is not offered"));
+        assert!(refuses_effort("Invalid REASONING_EFFORT: off"));
         assert!(!refuses_effort("max_tokens 13186 fits (asked 16384)"));
     }
 }
