@@ -32,7 +32,7 @@ impl GitRepo {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new("git");
+        let mut command = tenaz_core::child_env::command("git");
         command
             .current_dir(&self.root)
             .env("GIT_TERMINAL_PROMPT", "0");

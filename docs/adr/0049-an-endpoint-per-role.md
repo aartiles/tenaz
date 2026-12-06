@@ -62,6 +62,20 @@ in the middle of an unattended run.
   through one helper that leaves the variables out of its environment.
   That keeps the key out of the children's environments, not off the
   machine (see Out of scope).
+- The helper is `tenaz_core::child_env`, in core because every crate
+  that starts a process depends on it; it builds commands and starts
+  none. A run holds its guard from the moment it reads `run.json`;
+  no other command, which starts no session, holds one. The
+  ACP library starts the agent itself and can only add variables, so
+  the agent starts through `/usr/bin/env -u NAME --`, which replaces
+  itself with the agent and keeps its pid. Removing the variables from
+  Tenaz's own environment once read would need `unsafe` (`set_var`),
+  which the workspace forbids; a patched ACP library is a fork to keep
+  up; re-executing Tenaz without them would need another way to hand
+  the keys to the proxy. Tenaz's own `sandbox-exec` launcher could
+  remove them too, and fail closed on an agent it cannot find, but it
+  would put one more Tenaz process in front of every agent; `env -u`
+  leaves an agent that is not found unwrapped, where it starts nothing.
 - The proxy sends `Authorization: Bearer <key>` to the endpoint, in place
   of whatever the harness sent. Other schemes (`x-api-key`, `api-key`)
   are not supported.

@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Context as _, bail};
+use tenaz_core::child_env::{KeptOut, keep_out};
 use tenaz_core::effort::EffortDial;
 use tenaz_core::endpoints::{EndpointDial, Endpoints};
 use tenaz_proxy::{Route, Routes};
@@ -47,9 +48,18 @@ impl Dials {
     }
 }
 
+/// Keeps the variables that hold the `endpoints`' keys out of every
+/// process started until the guard is dropped (ADR 0049). The proxy reads
+/// the keys from Tenaz's own environment; a run holds the guard from the
+/// moment it reads `run.json`.
+pub(crate) fn keep_keys_out(endpoints: &Endpoints) -> KeptOut {
+    keep_out(endpoints.declared().values().map(|e| e.key_env.clone()))
+}
+
 /// The proxy's routes to the run's other endpoints, each with its key
-/// read from its variable by `key`; `None` for a run without them. A variable that is not set, or is
-/// empty, is an error that names it, never its value.
+/// read from its variable by `key`; `None` for a run without them. A
+/// variable that is not set, or is empty, is an error that names it,
+/// never its value.
 fn routes(
     endpoints: &Endpoints,
     key: impl Fn(&str) -> Option<String>,
@@ -81,7 +91,7 @@ mod tests {
     use tenaz_core::ledger::HarnessKind;
     use tenaz_core::role::Role;
 
-    use super::{Dials, routes};
+    use super::{Dials, keep_keys_out, routes};
 
     fn cloud() -> Endpoints {
         Endpoints::one(
@@ -117,6 +127,29 @@ mod tests {
             given.and_then(|dial| dial.current()),
             Some("cloud".to_owned())
         );
+    }
+
+    /// While the run holds the guard, no process it starts inherits its
+    /// keys' variables; once it is dropped, the variables are no longer
+    /// left out.
+    #[test]
+    fn an_endpoint_s_key_variable_is_kept_out_while_the_guard_lives() {
+        const KEY: &str = "TENAZ_TEST_DIALS_KEY";
+        let endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            KEY,
+            &[Role::Reviewer],
+        );
+        let left_out = || {
+            tenaz_core::child_env::command("true")
+                .get_envs()
+                .any(|(name, value)| name == KEY && value.is_none())
+        };
+        let guard = keep_keys_out(&endpoints);
+        assert!(left_out());
+        drop(guard);
+        assert!(!left_out());
     }
 
     /// A run with another endpoint reads its key from the variable

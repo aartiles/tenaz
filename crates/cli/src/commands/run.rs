@@ -162,6 +162,8 @@ fn replace<T: Clone>(slot: &mut Option<T>, flag: Option<&T>) {
 pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let project = move_private(initialized(args.project.clone())?)?;
     let mut ledger = project.load_ledger()?;
+    // No process the run starts from here inherits an endpoint's key.
+    let _kept_out = crate::wiring::keep_keys_out(&ledger.config.endpoints);
     if let Some(origin) = &ledger.origin {
         tracing::info!("{}", worktree::describe(origin));
     }

@@ -57,10 +57,8 @@ pub fn agent_version(harness: HarnessKind, bin: &Path) -> std::io::Result<String
 
 /// `git --version`, or `None` when git is not on `PATH`.
 pub fn git() -> Option<String> {
-    let output = std::process::Command::new("git")
-        .arg("--version")
-        .output()
-        .ok()?;
+    let mut git = tenaz_core::child_env::command("git");
+    let output = git.arg("--version").output().ok()?;
     output
         .status
         .success()

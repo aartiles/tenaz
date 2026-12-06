@@ -15,8 +15,8 @@ mod session;
 mod translate;
 
 use std::io;
-use std::path::Path;
-use std::process::Command;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use agent_client_protocol::schema::v1::{HttpHeader, McpServer, McpServerHttp};
@@ -97,9 +97,18 @@ impl AcpHarness {
     ) -> Self {
         let command = command.into();
         let connector: Connector = Arc::new(move |spec: &SessionSpec| {
-            let config = AcpAgentConfig::new(command.clone())
-                .args(args_for(spec))
-                .envs(env.clone());
+            // The library cannot remove an inherited variable: `env -u`
+            // leaves the keys out (ADR 0049). An agent that is not found
+            // is started as it is, to fail as a spawn and start nothing.
+            let wrapper = tenaz_core::child_env::env_wrapper();
+            let found = (!wrapper.is_empty())
+                .then(|| located(&command, &env))
+                .flatten();
+            let (program, args) = match found {
+                Some(found) => tenaz_core::util::wrap_command(&wrapper, &found, args_for(spec)),
+                None => (command.clone(), args_for(spec)),
+            };
+            let config = AcpAgentConfig::new(program).args(args).envs(env.clone());
             let agent = AcpAgent::new(config);
             let agent = match spec.stderr_log.clone() {
                 Some(log) => agent.with_debug(move |line, direction| {
@@ -215,6 +224,26 @@ impl Harness for ConfiguredHarness {
     }
 }
 
+/// The executable `program` names, as a spawn with `env` would find it:
+/// itself when it is a path, else the first of that name on `PATH`.
+fn located(program: &Path, env: &[(String, String)]) -> Option<PathBuf> {
+    let executable = |path: &Path| {
+        path.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if program.components().count() > 1 {
+        return executable(program).then(|| program.to_path_buf());
+    }
+    let path = env
+        .iter()
+        .find(|(name, _)| name == "PATH")
+        .map(|(_, value)| value.into())
+        .or_else(|| std::env::var_os("PATH"))?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(program))
+        .find(|candidate| executable(candidate))
+}
+
 /// The opening of the request in which `harness` asks the engine to
 /// summarize its conversation, for the agents whose request the engine
 /// proxy refuses (ADRs 0022 and 0030); `None` for the others.
@@ -233,7 +262,8 @@ pub fn compaction_prompt(harness: HarnessKind) -> Option<&'static str> {
 /// The first line of `<binary> --version`, trimmed: how every agent Tenaz
 /// drives, Pi included, reports its version.
 pub fn agent_version(binary: &Path) -> io::Result<String> {
-    let output = Command::new(binary).arg("--version").output()?;
+    let mut command = tenaz_core::child_env::command(binary);
+    let output = command.arg("--version").output()?;
     if !output.status.success() {
         return Err(io::Error::other(format!(
             "{} --version exited with {}",

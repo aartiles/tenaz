@@ -38,6 +38,7 @@ use tenaz_mcp::{MediaTools, serve};
 use tenaz_proxy::{OutputLimit, Proxy, ProxyEvent};
 
 use endpoints::Dials;
+pub(crate) use endpoints::keep_keys_out;
 use harness::{HarnessInputs, build_harness, user_caches};
 
 mod endpoints;

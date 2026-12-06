@@ -24,7 +24,8 @@ pub(crate) fn fx_shim(command: &[String]) -> anyhow::Result<ExitCode> {
     let (program, args) = command
         .split_first()
         .context("fx-shim needs the fx binary")?;
-    let mut child = std::process::Command::new(program)
+    let mut fx = tenaz_core::child_env::command(program);
+    let mut child = fx
         .args(args)
         .stdout(std::process::Stdio::piped())
         .spawn()

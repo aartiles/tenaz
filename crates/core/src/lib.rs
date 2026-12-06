@@ -5,6 +5,7 @@
 pub mod backlog;
 pub mod briefing;
 pub mod cache_report;
+pub mod child_env;
 pub mod conflict;
 pub mod doctor;
 pub mod effort;

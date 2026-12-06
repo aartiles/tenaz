@@ -8,6 +8,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- No process a run starts after it reads `run.json` inherits an
+  endpoint key's variable (ADR 0049): every command Tenaz builds leaves
+  the variables out, and an ACP agent, whose launcher can only add
+  variables, starts through `/usr/bin/env -u NAME`. It matters once
+  `tenaz run` accepts endpoints, which it still refuses. The key stays
+  in Tenaz's own environment, where a process of the same user may
+  still read it. Checked with the fake Pi and a shell-script ACP agent;
+  no real agent (fx, OpenCode, Qwen Code, dsh, Pi) has been started
+  this way yet.
 - Tenaz's HTTP client speaks TLS (rustls), so the engine proxy, the
   engine and media adapters, and the engine probe of `tenaz init`,
   `tenaz doctor` and the setup wizard reach an `https://` URL, the first
@@ -55,9 +64,8 @@ uses [Semantic Versioning](https://semver.org/).
   saw those requests. `tenaz status`'s engine line and prompt cache
   share, and a session's `engine` summary in `journal.jsonl`, count the
   engine's requests alone. Tested against a fake second upstream only.
-  Known gaps: the agent and its tools still inherit the key's variable;
-  an endpoint session still counts as one the engine held, which can
-  raise the run's context cap; and an endpoint's errors read to
+  Known gaps: an endpoint session still counts as one the engine held,
+  which can raise the run's context cap; and an endpoint's errors read to
   recovery as the engine's: one not reached, or that answers 502, 503
   or 504 or that it is out of memory, as the local engine down, and one
   that says its context is too long lowers the run's context cap.

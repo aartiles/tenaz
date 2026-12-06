@@ -155,13 +155,18 @@ above), so a 32k context is the practical floor (`contextFloor`).
   machine, is reached directly, never through a proxy.
 - **A role on another endpoint** (ADR 0049). The proxy's routing to an
   endpoint was tested against a fake second upstream only; `tenaz run`
-  still refuses such a run. The agent and its tools inherit the key's
-  variable; an endpoint session still counts as one the engine held,
-  which can raise the run's context cap; and an endpoint's errors read
-  as the engine's: one not reached, or that answers 502, 503 or 504 or
-  that it is out of memory, as the engine down, so recovery would wait
-  for, check or restart the local engine, and one that says its
-  context is too long lowers the run's context cap.
+  still refuses such a run. No process the run starts after reading
+  `run.json` inherits the key's variable (no other command leaves it
+  out); an ACP agent starts through `/usr/bin/env -u NAME`,
+  tested with a shell-script agent only, never fx, OpenCode, Qwen Code
+  or dsh. The key stays in Tenaz's own environment, where a process of
+  the same user may still read it. An endpoint session still counts as
+  one the engine held, which can raise the run's context cap; and an
+  endpoint's errors read as the engine's: one not reached, or that
+  answers 502, 503 or 504 or that it is out of memory, as the engine
+  down, so recovery would wait for, check or restart the local engine,
+  and one that says its context is too long lowers the run's context
+  cap.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is
