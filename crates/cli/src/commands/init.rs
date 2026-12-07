@@ -22,6 +22,7 @@ use super::{
     EngineKind, absolute, pinned_path, pinned_workflows, runner_version, shell_quote, templates,
 };
 use crate::detect::{self, Engine};
+use crate::wiring::endpoint_key;
 use crate::{wizard, worktree};
 
 /// Which harness runs the sessions.
@@ -370,7 +371,7 @@ impl InitPlan {
             keys: &args.endpoint_keys,
             roles: &args.endpoints_for,
         }
-        .parse(&role_picks, |env| std::env::var_os(env).is_some())?;
+        .parse(&role_picks, |env| endpoint_key(env).is_some())?;
         if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
             anyhow::bail!("{why}");
         }

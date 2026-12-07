@@ -6,6 +6,7 @@ mod common;
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
 use std::sync::{Arc, Mutex};
 
 use common::tenaz;
@@ -53,14 +54,13 @@ fn cloud(status: &'static str, body: &'static str) -> (String, Arc<Mutex<Vec<Str
     (format!("http://127.0.0.1:{port}/v1"), seen)
 }
 
-/// A project initialised with the fake harness and `endpoint_args`, and
-/// what `init` printed.
-fn init_project(work: &Path, endpoint_args: &[String]) -> (PathBuf, String) {
+/// `tenaz init`, run by `tenaz`, of a project with the fake harness and
+/// `endpoint_args`: the project and how `init` ended.
+fn init(tenaz: &mut Command, work: &Path, endpoint_args: &[String]) -> (PathBuf, Output) {
     let brief = work.join("brief.md");
     std::fs::write(&brief, "# Fake brief\n\nBuild four trivial files.\n").unwrap();
     let project = work.join("project");
-    let init = tenaz()
-        .env("CLOUD_KEY", KEY)
+    let out = tenaz
         .args(["init", "--project"])
         .arg(&project)
         .arg("--brief")
@@ -70,25 +70,56 @@ fn init_project(work: &Path, endpoint_args: &[String]) -> (PathBuf, String) {
         .args(common::FAST)
         .output()
         .unwrap();
-    assert!(
-        init.status.success(),
-        "{}",
-        String::from_utf8_lossy(&init.stderr)
-    );
-    (project, String::from_utf8_lossy(&init.stdout).into_owned())
+    (project, out)
 }
 
-/// A project whose reviewer plays `frontier` on the endpoint `cloud` at
-/// `url`, its key in `CLOUD_KEY`, and what `init` printed.
-fn init_with_cloud_reviewer(work: &Path, url: &str) -> (PathBuf, String) {
-    let args = [
+/// A project initialised with the fake harness and `endpoint_args`, and
+/// what `init` printed.
+fn init_project(work: &Path, endpoint_args: &[String]) -> (PathBuf, String) {
+    let (project, out) = init(tenaz().env("CLOUD_KEY", KEY), work, endpoint_args);
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (project, String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The flags that give the reviewer, playing `frontier`, to the endpoint
+/// `cloud` at `url`, its key in `CLOUD_KEY`.
+fn cloud_reviewer(url: &str) -> [String; 5] {
+    [
         "--model-for=reviewer=frontier".to_owned(),
         "--context-window-for=reviewer=200000".to_owned(),
         format!("--endpoint=cloud={url}"),
         "--endpoint-key=cloud=CLOUD_KEY".to_owned(),
         "--endpoint-for=reviewer=cloud".to_owned(),
-    ];
-    init_project(work, &args)
+    ]
+}
+
+/// A project whose reviewer plays `frontier` on the endpoint `cloud` at
+/// `url`, its key in `CLOUD_KEY`, and what `init` printed.
+fn init_with_cloud_reviewer(work: &Path, url: &str) -> (PathBuf, String) {
+    init_project(work, &cloud_reviewer(url))
+}
+
+/// `tenaz run` refuses a key's variable that is set but empty, so `init`
+/// refuses it too, rather than pin a run that cannot start.
+#[test]
+fn init_refuses_an_empty_key_variable() {
+    let work = tempfile::tempdir().unwrap();
+    let args = cloud_reviewer("http://127.0.0.1:9/v1");
+    let (project, out) = init(tenaz().env("CLOUD_KEY", ""), work.path(), &args);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success(), "{stderr}");
+    assert!(
+        stderr.contains("--endpoint-key cloud: no variable of that name holds a key"),
+        "{stderr}"
+    );
+    assert!(
+        !project.join(".tenaz/run.json").exists(),
+        "init pinned the run"
+    );
 }
 
 /// `init` gives `tenaz run` as the next step and names the variable the
@@ -126,7 +157,7 @@ fn files_with_key(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-fn run(project: &Path) -> std::process::Output {
+fn run(project: &Path) -> Output {
     tenaz()
         .env("CLOUD_KEY", KEY)
         .args(["run", "--project"])
@@ -173,7 +204,7 @@ fn a_run_with_a_reviewer_on_another_endpoint_completes() {
     // The key is in no file the run wrote, in the project or beside it
     // (run.json, the journal, the run's logs), nor in a commit.
     assert_eq!(files_with_key(work.path()), Vec::<PathBuf>::new());
-    let history = std::process::Command::new("git")
+    let history = Command::new("git")
         .args(["log", "-p", "--all"])
         .current_dir(&project)
         .output()
@@ -257,6 +288,27 @@ fn a_run_starts_no_process_with_the_key_s_variable() {
         .filter(|l| l.starts_with("CLOUD_KEY=") || l.contains(KEY))
         .collect();
     assert_eq!(leaked, Vec::<&str>::new());
+}
+
+/// A key's variable emptied after `init` stops `tenaz run` before it
+/// asks the endpoint anything, naming the variable.
+#[test]
+fn a_run_whose_key_variable_is_empty_stops_before_any_session() {
+    let (url, seen) = cloud("200 OK", r#"{"object":"list","data":[{"id":"frontier"}]}"#);
+    let work = tempfile::tempdir().unwrap();
+    let (project, _) = init_with_cloud_reviewer(work.path(), &url);
+    let ran = tenaz()
+        .env("CLOUD_KEY", "")
+        .args(["run", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("export CLOUD_KEY"), "{stderr}");
+    assert_eq!(*seen.lock().unwrap(), Vec::<String>::new());
+    let journal = std::fs::read_to_string(project.join(".tenaz/journal.jsonl")).unwrap_or_default();
+    assert!(!journal.contains(r#""role":"#), "{journal}");
 }
 
 /// An endpoint that refuses its key stops the run before its first

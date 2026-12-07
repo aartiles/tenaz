@@ -42,6 +42,7 @@ pub(crate) use endpoints::keep_keys_out;
 use harness::{HarnessInputs, build_harness, user_caches};
 
 mod endpoints;
+pub(crate) use endpoints::endpoint_key;
 mod harness;
 
 pub enum EngineChoice {
@@ -327,7 +328,7 @@ pub async fn wire(
         .base_url
         .clone()
         .context("the ledger has no engine base URL")?;
-    let dials = Dials::for_run(engine.proxy, &config.endpoints, env_var)?;
+    let dials = Dials::for_run(engine.proxy, &config.endpoints, endpoint_key)?;
     // When Tenaz's own engine commands ran: a session's sweep spares what
     // they started (ADR 0039). The engine and the swept harness below must
     // share this one record, or a restarted engine is stopped.
@@ -417,11 +418,6 @@ pub async fn wire(
         write_scope: outside_write_scope(project, &ledger.params),
     };
     Ok(Wired { deps, services })
-}
-
-/// The value of the environment variable `name`, if it is set and valid.
-fn env_var(name: &str) -> Option<String> {
-    std::env::var(name).ok()
 }
 
 /// What the engine at `base_url` holds in memory, read on macOS only.

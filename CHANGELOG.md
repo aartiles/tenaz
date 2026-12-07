@@ -87,7 +87,7 @@ uses [Semantic Versioning](https://semver.org/).
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
   `--json`) shows it. Its text output names the role's model by its
   endpoint (`cloud/frontier`). `run.json` keeps the name of the key's
-  environment variable, never the key; the variable must be set when
+  environment variable, never the key; the variable must hold a key when
   `init` runs, and no error repeats a URL or a malformed flag, either of
   which may carry a key. The role needs its own `--model-for` and
   `--context-window-for`, and `init` refuses the flags with

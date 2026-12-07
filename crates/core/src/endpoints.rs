@@ -233,11 +233,11 @@ pub enum EndpointError {
     )]
     BadEnv(String),
     #[error(
-        "--endpoint-key {0}: no variable of that name is set; give the name of the variable that holds the key, not the key"
+        "--endpoint-key {0}: no variable of that name holds a key; give the name of the variable that holds the key, not the key"
     )]
-    NotSet(String),
+    NoKeyInEnv(String),
     #[error("--endpoint {0} needs an --endpoint-key {0}=ENV")]
-    NoKey(String),
+    NoKeyFlag(String),
     #[error("--endpoint {0} serves no role; give it one with --endpoint-for ROLE={0}")]
     Unused(String),
     #[error("--endpoint-for {0} needs a --model-for {0}")]
@@ -248,7 +248,7 @@ pub enum EndpointError {
 
 impl EndpointFlags<'_> {
     /// The endpoints these flags declare, and the roles they serve. Each
-    /// endpoint needs a key in a variable that `is_set`, and at least one
+    /// endpoint needs a key in a variable that `holds_key`, and at least one
     /// role, and each such role a model and a context window of its own
     /// (`picks`), since nothing on another endpoint can be read from the
     /// run's engine. An error repeats no URL and nothing malformed, since
@@ -258,16 +258,16 @@ impl EndpointFlags<'_> {
     pub fn parse(
         self,
         picks: &BTreeMap<Role, RolePick>,
-        is_set: impl Fn(&str) -> bool,
+        holds_key: impl Fn(&str) -> bool,
     ) -> Result<Endpoints, EndpointError> {
         let urls = urls(self.endpoints)?;
-        let mut keys = keys(&urls, self.keys, is_set)?;
+        let mut keys = keys(&urls, self.keys, holds_key)?;
         let by_role = roles(&urls, picks, self.roles)?;
         let mut declared = BTreeMap::new();
         for (name, url) in urls {
             let key_env = keys
                 .remove(&name)
-                .ok_or_else(|| EndpointError::NoKey(name.clone()))?;
+                .ok_or_else(|| EndpointError::NoKeyFlag(name.clone()))?;
             declared.insert(name, Endpoint { url, key_env });
         }
         Endpoints::checked(declared, by_role)
@@ -305,7 +305,7 @@ fn urls(raw: &[String]) -> Result<BTreeMap<String, String>, EndpointError> {
 fn keys(
     urls: &BTreeMap<String, String>,
     raw: &[String],
-    is_set: impl Fn(&str) -> bool,
+    holds_key: impl Fn(&str) -> bool,
 ) -> Result<BTreeMap<String, String>, EndpointError> {
     let mut keys = BTreeMap::new();
     for pair in raw {
@@ -319,8 +319,8 @@ fn keys(
         if !is_env_name(&env) {
             return Err(EndpointError::BadEnv(name));
         }
-        if !is_set(&env) {
-            return Err(EndpointError::NotSet(name));
+        if !holds_key(&env) {
+            return Err(EndpointError::NoKeyInEnv(name));
         }
         if keys.insert(name.clone(), env).is_some() {
             return Err(EndpointError::Twice { flag: KEY, name });
@@ -666,7 +666,7 @@ mod tests {
             &["c=http://h/v1"],
             &["c=UNSET"],
             &[],
-            "--endpoint-key c: no variable of that name is set; give the name of the variable that holds the key, not the key",
+            "--endpoint-key c: no variable of that name holds a key; give the name of the variable that holds the key, not the key",
         ),
         (
             &["c=h/v1?key=sk-1"],

@@ -63,10 +63,17 @@ pub(crate) fn keep_keys_out(endpoints: &Endpoints) -> KeptOut {
     keep_out(endpoints.key_envs())
 }
 
+/// The key in the environment variable `env`: `None` when it is not set,
+/// is empty or is not UTF-8. `init` and `run` both read keys with it, so
+/// `init` pins no run that `run` would refuse.
+pub(crate) fn endpoint_key(env: &str) -> Option<String> {
+    std::env::var(env).ok().filter(|k| !k.is_empty())
+}
+
 /// The proxy's routes to the run's other endpoints, and the check that
 /// asks each for its models, each with its key read from its variable by
-/// `key`; `None` for a run without them. A variable that is not set, or
-/// is empty, is an error that names it, never its value.
+/// `key` (`endpoint_key`); `None` for a run without them. A variable with
+/// no key is an error that names it, never its value.
 fn reached(
     endpoints: &Endpoints,
     key: impl Fn(&str) -> Option<String>,
@@ -77,10 +84,9 @@ fn reached(
     let mut by_name = BTreeMap::new();
     let mut check = HttpEndpointCheck::new();
     for (name, endpoint) in endpoints.declared() {
-        let value = key(&endpoint.key_env).filter(|k| !k.is_empty());
-        let value = value.with_context(|| {
+        let value = key(&endpoint.key_env).with_context(|| {
             format!(
-                "the key of endpoint {name} is not set: export {} before tenaz run (ADR 0049)",
+                "endpoint {name} has no key: export {} before tenaz run (ADR 0049)",
                 endpoint.key_env
             )
         })?;
@@ -172,8 +178,8 @@ mod tests {
     }
 
     /// A run with another endpoint reads its key from the variable
-    /// `run.json` names; one that is not set, or is empty, stops the run
-    /// with an error that names the variable, never a value.
+    /// `run.json` names; one with no key stops the run with an error that
+    /// names the variable, never a value.
     #[test]
     fn an_endpoint_s_key_is_read_from_its_variable() {
         let endpoints = cloud();
@@ -186,13 +192,11 @@ mod tests {
         let (_, check) = read(Some("sk-test")).unwrap().unwrap();
         let check = format!("{check:?}");
         assert!(check.contains(r#"endpoints: ["cloud"]"#), "{check}");
-        for missing in [None, Some("")] {
-            let error = read(missing).unwrap_err().to_string();
-            assert!(
-                error.contains("cloud") && error.contains("export CLOUD_KEY"),
-                "{error}"
-            );
-        }
+        let error = read(None).unwrap_err().to_string();
+        assert!(
+            error.contains("cloud") && error.contains("export CLOUD_KEY"),
+            "{error}"
+        );
         let none = reached(&Endpoints::default(), |_| unreachable!());
         assert!(none.unwrap().is_none());
     }
