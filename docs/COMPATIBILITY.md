@@ -169,17 +169,18 @@ above), so a 32k context is the practical floor (`contextFloor`).
   temperature and fx sent none, so whether a pinned one is refused is
   not tried. Anthropic reported no cached tokens through that API:
   the 25 requests sent 570228 input tokens and got 13072 back, about
-  $0.064 at Haiku 5.5's prices, $0.009 a review. A review request took 2.7 s
-  (median). `requests.jsonl` marks them `endpoint: anthropic` with no
-  engine match, and `tenaz status` counts only the 260 local requests
-  in its engine line. `tenaz status` names the reviewer's model with the
-  run's provider, `sushi/claude-haiku-5-5`, though Anthropic serves it.
-  No request was refused, so a cloud API's rate limit (429) or a context
+  $0.064 at Haiku 5.5's prices, $0.009 a review. A review request took
+  2.7 s (median). `requests.jsonl` marks them `endpoint: anthropic`
+  with no engine match, and `tenaz status` counts only the 260 local
+  requests in its engine line. `tenaz status` named the reviewer's model
+  `sushi/claude-haiku-5-5`; it now names it
+  `anthropic/claude-haiku-5-5`, checked on that run's `run.json`. No
+  request was refused, so a cloud API's rate limit (429) or a context
   too long for the model has not been met: it is rerun with the engine's
-  backoff and retries, as any engine error, and no run has shown
-  whether that is right. The final review ran on the local model, as
-  the run gave the endpoint only `reviewer`; a final review on a cloud
-  API is not tried. The proxy's routing is also tested against a fake
+  backoff and retries, as any engine error, and no run has shown whether
+  that is right. The final review ran on the local model, as the run
+  gave the endpoint only `reviewer`; a final review on a cloud API is
+  not tried. The proxy's routing is also tested against a fake
   second upstream, and `tenaz run` end to end with the fake harness and
   a local stand-in for a cloud API. No process the run starts after
   reading `run.json` inherits the key's variable (no other command

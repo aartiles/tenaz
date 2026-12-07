@@ -80,7 +80,8 @@ uses [Semantic Versioning](https://semver.org/).
 - `tenaz init --endpoint NAME=URL --endpoint-key NAME=ENV --endpoint-for
   ROLE=NAME` pins a role to an endpoint other than the engine, such as a
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
-  `--json`) shows it. `run.json` keeps the name of the key's environment
+  `--json`) shows it. Its text output names the role's model by its
+  endpoint (`cloud/frontier`). `run.json` keeps the name of the key's environment
   variable, never the key; the variable must be set when `init` runs,
   and no error repeats a URL or a malformed flag, either of which may
   carry a key. The role

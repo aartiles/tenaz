@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::endpoints::Endpoints;
-use crate::ledger::{CacheCheck, JournalRecord, Ledger, Phase, SessionRecord};
+use crate::ledger::{CacheCheck, JournalRecord, Ledger, Phase, ServedBy, SessionRecord};
 use crate::memory::{MemorySample, memory_line};
 use crate::metrics::{RequestRecord, engine_line, prompt_cache_percent};
 use crate::project::{MEMORY_SAMPLES, Project, REQUESTS};
@@ -145,10 +145,19 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
         config.harness_version
     )];
     if !config.role_models.is_empty() {
+        // A role on another endpoint is named by that endpoint. The harness
+        // still gets the run's provider for every role, and `--json` keeps
+        // that name.
         let models: Vec<String> = config
             .role_models
             .iter()
-            .map(|(role, m)| format!("{role} {} ({} tokens)", m.model, m.context_window))
+            .map(|(role, m)| {
+                let name = match config.served_by(*role) {
+                    ServedBy::Endpoint(endpoint) => format!("{endpoint}/{}", m.id),
+                    ServedBy::Engine => m.model.clone(),
+                };
+                format!("{role} {name} ({} tokens)", m.context_window)
+            })
             .collect();
         let swapped = if ledger.launch.swap_models {
             "; one loaded at a time (--swap-models)"
@@ -335,6 +344,25 @@ mod tests {
         project_capped(role_models, None)
     }
 
+    /// A text-only model named `provider/id`, as `init` pins it.
+    fn role_model(model: &str, context_window: u64) -> RoleModel {
+        let (_, id) = model.split_once('/').expect("model as provider/id");
+        RoleModel {
+            model: model.into(),
+            id: id.into(),
+            context_window,
+            input: vec!["text".into()],
+        }
+    }
+
+    /// Gives `roles` to the endpoint `cloud` in the project's `run.json`.
+    fn serve_from_cloud(project: &Project, roles: &[Role]) {
+        let mut ledger = project.load_ledger().unwrap();
+        ledger.config.endpoints =
+            Endpoints::one("cloud", "https://api.example.com/v1", "CLOUD_KEY", roles);
+        project.save_ledger(&ledger).unwrap();
+    }
+
     fn project_capped(
         role_models: BTreeMap<Role, RoleModel>,
         context_cap: Option<u64>,
@@ -394,14 +422,7 @@ mod tests {
     #[test]
     fn status_names_the_roles_served_by_another_endpoint_and_its_key_s_variable() {
         let (_work, project) = project_with(BTreeMap::new());
-        let mut ledger = project.load_ledger().unwrap();
-        ledger.config.endpoints = Endpoints::one(
-            "cloud",
-            "https://api.example.com/v1",
-            "CLOUD_KEY",
-            &[Role::Reviewer, Role::FinalReviewer],
-        );
-        project.save_ledger(&ledger).unwrap();
+        serve_from_cloud(&project, &[Role::Reviewer, Role::FinalReviewer]);
         let text = status_text(&project);
         assert!(
             text.contains(
@@ -422,13 +443,29 @@ mod tests {
     }
 
     #[test]
+    fn a_role_model_on_another_endpoint_is_named_by_that_endpoint() {
+        let (_work, project) = project_with(BTreeMap::from([
+            (Role::Builder, role_model("sushi/B", 65536)),
+            (Role::Reviewer, role_model("sushi/frontier", 60000)),
+        ]));
+        serve_from_cloud(&project, &[Role::Reviewer]);
+        let text = status_text(&project);
+        assert!(
+            text.contains(
+                "\nRole models: builder sushi/B (65536 tokens), reviewer cloud/frontier (60000 tokens)\n"
+            ),
+            "{text}"
+        );
+        // The harness's name, which scripts read.
+        assert_eq!(
+            status_json(&project)["role_models"]["reviewer"]["model"],
+            "sushi/frontier"
+        );
+    }
+
+    #[test]
     fn status_names_the_roles_played_by_another_model() {
-        let reviewer = RoleModel {
-            model: "sushi/B".into(),
-            id: "B".into(),
-            context_window: 65536,
-            input: vec!["text".into()],
-        };
+        let reviewer = role_model("sushi/B", 65536);
         let (_work, project) = project_with(BTreeMap::from([(Role::Reviewer, reviewer)]));
         let text = status_text(&project);
         assert!(
@@ -455,12 +492,7 @@ mod tests {
 
     #[test]
     fn status_says_when_the_role_models_are_swapped() {
-        let reviewer = RoleModel {
-            model: "sushi/B".into(),
-            id: "B".into(),
-            context_window: 65536,
-            input: vec!["text".into()],
-        };
+        let reviewer = role_model("sushi/B", 65536);
         let (_work, project) = project_with(BTreeMap::from([(Role::Reviewer, reviewer)]));
         assert_eq!(status_json(&project)["swap_models"], false);
         let mut ledger = project.load_ledger().unwrap();
@@ -478,12 +510,7 @@ mod tests {
 
     #[test]
     fn the_context_budget_is_the_builder_s_model_s() {
-        let builder = RoleModel {
-            model: "sushi/B".into(),
-            id: "B".into(),
-            context_window: 65536,
-            input: vec!["text".into()],
-        };
+        let builder = role_model("sushi/B", 65536);
         let (_work, project) = project_with(BTreeMap::from([(Role::Builder, builder)]));
         let text = status_text(&project);
         assert!(
@@ -519,22 +546,10 @@ mod tests {
     /// (ADR 0049).
     #[test]
     fn no_cap_is_shown_for_a_builder_on_another_endpoint() {
-        let builder = RoleModel {
-            model: "cloud/B".into(),
-            id: "B".into(),
-            context_window: 131_072,
-            input: vec!["text".into()],
-        };
+        let builder = role_model("cloud/B", 131_072);
         let (_work, project) =
             project_capped(BTreeMap::from([(Role::Builder, builder)]), Some(49_190));
-        let mut ledger = project.load_ledger().unwrap();
-        ledger.config.endpoints = Endpoints::one(
-            "cloud",
-            "https://api.example.com/v1",
-            "CLOUD_KEY",
-            &[Role::Builder],
-        );
-        project.save_ledger(&ledger).unwrap();
+        serve_from_cloud(&project, &[Role::Builder]);
         let text = status_text(&project);
         assert!(
             text.contains("\nContext budget: 85196 tokens for the builder\n"),
