@@ -8,6 +8,16 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Before its first session a run asks each of its other endpoints
+  (ADR 0049) for its models, `GET <url>/models` with its key, and stops
+  when one is not reached, refuses its key, answers with an error or no
+  list, or does not list the model of a role it serves. The error names
+  the endpoint and the variable that holds its key, never the key or
+  the URL. When a session on an endpoint and the one before it end
+  before their harness sends a request, the run asks that endpoint, not
+  the local engine, whether to blame the harness. It matters once
+  `tenaz run` accepts endpoints, which it still refuses. Tested with
+  the scripted harness and against a local fake endpoint only.
 - The engine check, the lease and model swapping cover only the models
   the run's engine serves (ADR 0049): a role on another endpoint plays
   a model the engine neither has to list nor load. The check before the
@@ -29,10 +39,7 @@ uses [Semantic Versioning](https://semver.org/).
   its session's retries run out the run blocks as
   `endpoint unavailable: NAME: ...`. It matters once `tenaz run` accepts
   endpoints, which it still refuses. Tested with the scripted harness
-  only. Known gap: after two sessions in a row on an endpoint whose
-  harness ended before it reached the endpoint, the run checks, and
-  with a lease loads, the local engine to decide whether to blame the
-  harness.
+  only.
 - A session whose role is served by another endpoint (ADR 0049) is not
   held back by the run's context cap, does not count toward raising it
   and does not lift it: the cap is what the run's engine holds. The
@@ -72,9 +79,8 @@ uses [Semantic Versioning](https://semver.org/).
   proxy would not send the key to: plain `http://` to another machine,
   or one with user info, a query or a fragment. A key with characters
   an HTTP header cannot carry is found only by `tenaz run`. `tenaz run`
-  does not start such a run yet: it does not yet check that each
-  endpoint answers and accepts its key before the first session. See
-  ADR 0049.
+  does not start such a run yet: no run has tried a real cloud
+  endpoint. See ADR 0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness

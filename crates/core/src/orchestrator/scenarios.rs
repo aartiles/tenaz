@@ -112,6 +112,7 @@ fn deps(
         effort: None,
         cache_report: None,
         endpoint: None,
+        endpoint_check: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
 }

@@ -2,6 +2,7 @@
 //! session by session, through the ports.
 
 mod bootstrap;
+mod endpoint_check;
 mod init;
 mod phases;
 mod preflight;
@@ -68,6 +69,9 @@ pub struct Deps {
     /// Where the engine proxy sends the session's requests (ADR 0049);
     /// `None` without a proxy or without other endpoints.
     pub endpoint: Option<crate::endpoints::EndpointDial>,
+    /// Asks the run's other endpoints for their models with their keys
+    /// (ADR 0049); `None` checks none.
+    pub endpoint_check: Option<Arc<dyn crate::ports::EndpointCheck>>,
     /// Where sessions may write, checked in a run without the sandbox
     /// (ADR 0008); `None` checks nothing.
     pub write_scope: Option<crate::write_scope::WriteScope>,
@@ -303,6 +307,13 @@ impl Runner {
             None => None,
         };
         self.serving_after(load_error).await
+    }
+
+    /// Before the first session of a `tenaz run`: the engine serves the
+    /// run's models, and each other endpoint those of its roles (ADR 0049).
+    async fn servers_ready(&self) -> Result<(), RunError> {
+        self.engine_ready().await?;
+        self.endpoints_ready().await
     }
 
     /// As `engine_serving`, before the first session of a `tenaz run`: a
@@ -553,7 +564,7 @@ impl Runner {
             }
             return Ok(());
         }
-        self.engine_ready().await?;
+        self.servers_ready().await?;
         if !self.ensure_preflight(options.allow_weak_engine).await? {
             return Ok(());
         }

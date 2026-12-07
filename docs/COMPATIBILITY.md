@@ -163,13 +163,14 @@ above), so a 32k context is the practical floor (`contextFloor`).
   the same user may still read it. An endpoint's errors are rerun with
   the engine's backoff and retries, whatever they are: a cloud API's
   rate limit (429) or a context too long for the model is rerun as it
-  is, and no run has shown whether that is right. After two such
-  sessions in a row whose harness ended before it reached the endpoint,
-  the run checks, and with a lease loads, the local engine to decide
-  whether to blame the harness. The engine check and the lease leave
-  out such a role's model, and a swapping run leaves the engine's model
-  loaded for its session: tested with fake engines only, not with Sushi
-  or mlx-serve.
+  is, and no run has shown whether that is right. The check before the
+  first session asks `GET <url>/models` with the key and wants the
+  role's model id in the list: tested against a local fake endpoint
+  only. A cloud API that does not list models there, or lists them by
+  another id than the one the role was given, stops the run. The engine
+  check and the lease leave out such a role's model, and a swapping run
+  leaves the engine's model loaded for its session: tested with fake
+  engines only, not with Sushi or mlx-serve.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

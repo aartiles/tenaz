@@ -109,8 +109,7 @@ impl Runner {
                 self.note_engine_held(&result.record)?;
             }
             let step = recovery.next(&result.metrics, role, &self.params);
-            self.check_harness(&label, &result.metrics, &recovery)
-                .await?;
+            self.check_harness(&result, &recovery).await?;
             match step {
                 Step::Done => {
                     self.clear_continuation()?;
@@ -141,21 +140,32 @@ impl Runner {
     }
 
     /// Stops the run when `recovery` suspects the harness, which ended
-    /// `label` before it reached the engine as `metrics` say, and the
-    /// engine serves (ADR 0037).
+    /// the session of `result` before it reached the engine, or the
+    /// endpoint that serves its role, and that engine or endpoint serves
+    /// (ADR 0037, ADR 0049).
     async fn check_harness(
         &self,
-        label: &str,
-        metrics: &SessionMetrics,
+        result: &SessionResult,
         recovery: &Recovery,
     ) -> Result<(), RunError> {
-        let Some(exit) = metrics.exit_before_engine() else {
+        let Some(exit) = result.metrics.exit_before_engine() else {
             return Ok(());
         };
-        if recovery.harness_suspect() && self.engine_serving().await.is_ok() {
-            return Err(harness_failed(label, exit));
+        if !recovery.harness_suspect() {
+            return Ok(());
         }
-        Ok(())
+        let role = result.record.role;
+        let (serving, served_by) = match self.ledger.config.endpoints.for_role(role) {
+            None => (self.engine_serving().await, ServedBy::Engine),
+            Some((name, endpoint)) => (
+                self.endpoint_serving(name, endpoint).await,
+                ServedBy::Endpoint(name),
+            ),
+        };
+        match serving {
+            Ok(()) => Err(harness_failed(&result.record.label, exit, served_by)),
+            Err(_) => Ok(()),
+        }
     }
 
     /// A builder's `prompt`, with what earlier builder sessions of its task
@@ -497,12 +507,20 @@ impl Runner {
 }
 
 /// The error that ends the run when the harness of `label`, and of the
-/// session before it, ended before it reached an engine that serves, the
-/// last time with `exit`.
-fn harness_failed(label: &str, exit: &str) -> RunError {
+/// session before it, ended before it reached what it is `served_by`,
+/// which serves, the last time with `exit`.
+fn harness_failed(label: &str, exit: &str, served_by: ServedBy<'_>) -> RunError {
     let exit = exit.replace('\n', " ");
+    let reached = match served_by {
+        ServedBy::Engine => {
+            "sent the engine a request, while the engine serves the run's models".to_owned()
+        }
+        ServedBy::Endpoint(name) => {
+            format!("sent the endpoint {name} a request, while that endpoint serves")
+        }
+    };
     RunError::HarnessFailed(format!(
-        "{label} and the session before it ended before the harness sent the engine a request, while the engine serves the run's models; {exit}"
+        "{label} and the session before it ended before the harness {reached}; {exit}"
     ))
 }
 

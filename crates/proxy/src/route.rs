@@ -5,7 +5,6 @@
 //! none goes to the engine, as the harness sent it.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 use std::sync::{Arc, OnceLock};
 
 use reqwest::Url;
@@ -163,12 +162,13 @@ impl Route {
         let Kind::Endpoint { name, .. } = &self.kind else {
             return tenaz_core::session::engine_unreachable_text(error);
         };
-        let error = error.without_url();
-        let mut text = format!("endpoint {name}: {error}");
-        for cause in std::iter::successors(std::error::Error::source(&error), |e| e.source()) {
-            let _ = write!(text, ": {cause}");
-        }
-        tenaz_core::session::engine_unreachable_text(text)
+        let error = tenaz_core::session::with_causes(&error.without_url());
+        tenaz_core::session::engine_unreachable_text(format!("endpoint {name}: {error}"))
+    }
+
+    /// Its base URL, without a trailing `/`, as [`Route::new`] judged it.
+    pub fn base(&self) -> &str {
+        &self.base
     }
 
     /// An endpoint's key goes over plain `http://`, which [`Route::new`]

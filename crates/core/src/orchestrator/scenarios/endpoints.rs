@@ -10,19 +10,21 @@ use std::time::Duration;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use super::{deps, fake_project, try_run};
+use super::{deps, fake_project, no_session, try_run};
 use crate::endpoints::{EndpointDial, Endpoints};
 use crate::ledger::JournalRecord;
 use crate::metrics::EngineCounters;
 use crate::metrics::RequestRecord;
 use crate::orchestrator::{Deps, RunError, RunOptions};
 use crate::ports::{
-    EngineAdapter, EngineError, EngineMetricsSource, Harness, HarnessError, HarnessInfo,
-    ModelState, PermissionDecision, Session, SessionExit, SessionSpec,
+    EndpointCheckError, EngineAdapter, EngineError, EngineMetricsSource, Harness, HarnessError,
+    HarnessInfo, ModelState, PermissionDecision, Session, SessionExit, SessionSpec,
 };
 use crate::role::Role;
 use crate::session::{SessionEvent, StopReason, Usage};
-use crate::testing::{ScriptedHarness, SnapshotVcs, VirtualClock};
+use crate::testing::{
+    ListedEndpoints, ScriptedHarness, ScriptedUnstartable, SnapshotVcs, VirtualClock,
+};
 
 /// What the dial named, by session label.
 type Readings = Arc<Mutex<Vec<(String, Option<String>)>>>;
@@ -216,15 +218,24 @@ async fn played(
     vcs: Arc<SnapshotVcs>,
     harness: Arc<Recording>,
 ) -> Result<(), RunError> {
-    played_on(project, vcs, harness, None).await
+    played_on(project, vcs, harness, Fakes::default()).await
 }
 
-/// [`played`], with `engine` asked whether it serves the run's models.
+/// What a run of these scenarios asks besides its harness.
+#[derive(Default)]
+struct Fakes {
+    /// Asked whether it serves the run's models.
+    engine: Option<Arc<dyn EngineAdapter>>,
+    /// Asked for the models of the endpoint `cloud`.
+    check: Option<Arc<ListedEndpoints>>,
+}
+
+/// [`played`], with the engine and the endpoint check of `fakes`.
 async fn played_on(
     project: &crate::project::Project,
     vcs: Arc<SnapshotVcs>,
     harness: Arc<Recording>,
-    engine: Option<Arc<dyn EngineAdapter>>,
+    fakes: Fakes,
 ) -> Result<(), RunError> {
     let mut ledger = project.load_ledger().unwrap();
     ledger.config.endpoints = Endpoints::one(
@@ -237,7 +248,10 @@ async fn played_on(
     let deps = Deps {
         endpoint: Some(harness.dial.clone()),
         engine_metrics: Some(Arc::new(Counters)),
-        engine,
+        engine: fakes.engine,
+        endpoint_check: fakes
+            .check
+            .map(|c| c as Arc<dyn crate::ports::EndpointCheck>),
         ..deps(project, vcs, harness.clone(), Arc::new(VirtualClock::new()))
     };
     try_run(
@@ -256,8 +270,13 @@ fn recording(cloud: Cloud) -> Arc<Recording> {
 
 /// The scripted harness, with `role` on `cloud`.
 fn recording_for(role: Role, cloud: Cloud) -> Arc<Recording> {
+    recording_over(ScriptedHarness::default(), role, cloud)
+}
+
+/// `scripted`, with `role` on `cloud`.
+fn recording_over(scripted: ScriptedHarness, role: Role, cloud: Cloud) -> Arc<Recording> {
     Arc::new(Recording {
-        scripted: ScriptedHarness::default(),
+        scripted,
         role,
         cloud,
         dial: EndpointDial::new(),
@@ -418,7 +437,11 @@ async fn an_endpoint_s_errors_are_its_own_not_the_engine_s() {
     let (project, vcs) = fake_project(work.path(), &[]);
     let engine = Arc::new(Probed::default());
     let harness = recording(Cloud::Errs);
-    let ended = played_on(&project, vcs, harness, Some(engine.clone())).await;
+    let fakes = Fakes {
+        engine: Some(engine.clone()),
+        ..Fakes::default()
+    };
+    let ended = played_on(&project, vcs, harness, fakes).await;
     assert!(ended.is_ok(), "{ended:?}");
 
     let journal: Vec<JournalRecord> = project.journal().into_iter().map(|e| e.record).collect();
@@ -505,4 +528,114 @@ async fn a_builder_whose_endpoint_fails_keeps_its_attempt() {
         !attempts.is_empty() && attempts.iter().all(|a| *a == 0),
         "{attempts:?}"
     );
+}
+
+/// Before the first session the run asks each endpoint for its models,
+/// with its key, once; one that lists the model of its role lets the run
+/// go on.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_serves_is_asked_once_before_the_first_session() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let check = Arc::new(ListedEndpoints::default().listing("cloud", &["fake"]));
+    let fakes = Fakes {
+        check: Some(check.clone()),
+        ..Fakes::default()
+    };
+    let ended = played_on(&project, vcs, recording(Cloud::Works), fakes).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(check.asked(), ["cloud"]);
+}
+
+/// An endpoint that refuses its key stops the run before any session,
+/// naming the endpoint and the key's variable.
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_that_refuses_its_key_stops_the_run_before_any_session() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let refused = EndpointCheckError::KeyRefused(401);
+    let check = ListedEndpoints::default().failing("cloud", refused);
+    let fakes = Fakes {
+        check: Some(Arc::new(check)),
+        ..Fakes::default()
+    };
+    let ended = played_on(&project, vcs, recording(Cloud::Works), fakes).await;
+    let Err(RunError::Precondition(why)) = ended else {
+        panic!("not refused: {ended:?}");
+    };
+    assert_eq!(
+        why,
+        "the endpoint cloud refused its key (401). Check its URL and the key in CLOUD_KEY, then run again"
+    );
+    assert!(no_session(&project));
+}
+
+/// A builder on an endpoint whose harness keeps ending before it sends a
+/// request is blamed once its endpoint still serves: the run asks the
+/// endpoint, not the engine (ADR 0037, ADR 0049).
+#[tokio::test(start_paused = true)]
+async fn a_harness_that_never_reaches_its_endpoint_is_blamed_while_it_serves() {
+    let check = Arc::new(ListedEndpoints::default().listing("cloud", &["fake"]));
+    let engine = Arc::new(Probed::default());
+    let reason = unstartable_builder_on_cloud(&check, &engine).await;
+    assert!(reason.starts_with("harness failed: "), "{reason}");
+    assert!(
+        reason.contains(
+            "before the harness sent the endpoint cloud a request, while that endpoint serves"
+        ),
+        "{reason}"
+    );
+    // Once before the first session, once to decide to blame the harness.
+    assert_eq!(check.asked(), ["cloud", "cloud"]);
+    assert_eq!(engine.checks.load(Ordering::SeqCst), 1);
+}
+
+/// The harness is not blamed while its endpoint fails: the endpoint is.
+#[tokio::test(start_paused = true)]
+async fn a_harness_is_not_blamed_while_its_endpoint_fails() {
+    let down = EndpointCheckError::Unreachable("connection refused".into());
+    let check = ListedEndpoints::default()
+        .listing("cloud", &["fake"])
+        .failing("cloud", down);
+    let check = Arc::new(check);
+    let engine = Arc::new(Probed::default());
+    let reason = unstartable_builder_on_cloud(&check, &engine).await;
+    assert!(
+        reason.starts_with("endpoint unavailable: cloud: "),
+        "{reason}"
+    );
+    let asked = check.asked();
+    assert!(asked.len() >= 2, "{asked:?}");
+    // The engine is asked before the first session only, never to blame.
+    assert_eq!(engine.checks.load(Ordering::SeqCst), 1);
+}
+
+/// The blocked reason of a run whose builder, on `cloud`, never starts on
+/// T001, with the endpoint `check` and the `engine`.
+async fn unstartable_builder_on_cloud(
+    check: &Arc<ListedEndpoints>,
+    engine: &Arc<Probed>,
+) -> String {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &["maxAttempts=1"]);
+    let scripted = ScriptedHarness {
+        unstartable: Some(ScriptedUnstartable {
+            task: "T001".into(),
+            times: u32::MAX,
+            engine_down: None,
+        }),
+        ..Default::default()
+    };
+    let harness = recording_over(scripted, Role::Builder, Cloud::Works);
+    let fakes = Fakes {
+        engine: Some(engine.clone()),
+        check: Some(check.clone()),
+    };
+    let ended = played_on(&project, vcs, harness, fakes).await;
+    assert!(ended.is_ok(), "{ended:?}");
+    project
+        .load_ledger()
+        .unwrap()
+        .blocked_reason
+        .unwrap_or_default()
 }

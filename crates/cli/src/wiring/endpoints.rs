@@ -2,20 +2,25 @@
 //! reads, and the proxy's routes to the run's other endpoints (ADR 0049).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
+use tenaz_adapters::endpoint_check::HttpEndpointCheck;
 use tenaz_core::child_env::{KeptOut, keep_out};
 use tenaz_core::effort::EffortDial;
 use tenaz_core::endpoints::{EndpointDial, Endpoints};
+use tenaz_core::ports::EndpointCheck;
 use tenaz_proxy::{Route, Routes};
 
 /// The dials the orchestrator sets for each session and the engine proxy
 /// reads: its effort (ADR 0042), and, through the proxy's routes to the
 /// run's other endpoints, its endpoint (ADR 0049). None without a proxy.
+/// With them, the check that asks each endpoint for its models.
 #[derive(Default)]
 pub(super) struct Dials {
     pub(super) effort: Option<EffortDial>,
     pub(super) routes: Option<Routes>,
+    pub(super) check: Option<Arc<dyn EndpointCheck>>,
 }
 
 impl Dials {
@@ -35,9 +40,11 @@ impl Dials {
         if !proxy {
             return Ok(Self::default());
         }
+        let (routes, check) = reached(endpoints, key)?.unzip();
         Ok(Self {
             effort: Some(EffortDial::new()),
-            routes: routes(endpoints, key)?,
+            routes,
+            check: check.map(|c| Arc::new(c) as Arc<dyn EndpointCheck>),
         })
     }
 
@@ -56,18 +63,19 @@ pub(crate) fn keep_keys_out(endpoints: &Endpoints) -> KeptOut {
     keep_out(endpoints.declared().values().map(|e| e.key_env.clone()))
 }
 
-/// The proxy's routes to the run's other endpoints, each with its key
-/// read from its variable by `key`; `None` for a run without them. A
-/// variable that is not set, or is empty, is an error that names it,
-/// never its value.
-fn routes(
+/// The proxy's routes to the run's other endpoints, and the check that
+/// asks each for its models, each with its key read from its variable by
+/// `key`; `None` for a run without them. A variable that is not set, or
+/// is empty, is an error that names it, never its value.
+fn reached(
     endpoints: &Endpoints,
     key: impl Fn(&str) -> Option<String>,
-) -> anyhow::Result<Option<Routes>> {
+) -> anyhow::Result<Option<(Routes, HttpEndpointCheck)>> {
     if endpoints.is_empty() {
         return Ok(None);
     }
     let mut by_name = BTreeMap::new();
+    let mut check = HttpEndpointCheck::new();
     for (name, endpoint) in endpoints.declared() {
         let value = key(&endpoint.key_env).filter(|k| !k.is_empty());
         let value = value.with_context(|| {
@@ -76,9 +84,12 @@ fn routes(
                 endpoint.key_env
             )
         })?;
-        by_name.insert(name.clone(), Route::new(name, &endpoint.url, &value)?);
+        // The check asks the URL the route judged, never the raw one.
+        let route = Route::new(name, &endpoint.url, &value)?;
+        check = check.with(name, route.base(), &value);
+        by_name.insert(name.clone(), route);
     }
-    Ok(Some(Routes::new(by_name)))
+    Ok(Some((Routes::new(by_name), check)))
 }
 
 #[cfg(test)]
@@ -91,7 +102,7 @@ mod tests {
     use tenaz_core::ledger::HarnessKind;
     use tenaz_core::role::Role;
 
-    use super::{Dials, keep_keys_out, routes};
+    use super::{Dials, keep_keys_out, reached};
 
     fn cloud() -> Endpoints {
         Endpoints::one(
@@ -120,6 +131,7 @@ mod tests {
         dials.effort.as_ref().unwrap().set(high.clone());
         let read = proxy.effort.as_ref().and_then(EffortDial::current);
         assert_eq!(read, high);
+        assert!(dials.check.is_some());
         let named = dials.endpoint().unwrap();
         let given = proxy.endpoints.as_ref().map(tenaz_proxy::Routes::dial);
         named.set(Some("cloud".to_owned()));
@@ -159,12 +171,14 @@ mod tests {
     fn an_endpoint_s_key_is_read_from_its_variable() {
         let endpoints = cloud();
         let read = |value: Option<&str>| {
-            routes(&endpoints, |env| {
+            reached(&endpoints, |env| {
                 assert_eq!(env, "CLOUD_KEY");
                 value.map(str::to_owned)
             })
         };
-        assert!(read(Some("sk-test")).unwrap().is_some());
+        let (_, check) = read(Some("sk-test")).unwrap().unwrap();
+        let check = format!("{check:?}");
+        assert!(check.contains(r#"endpoints: ["cloud"]"#), "{check}");
         for missing in [None, Some("")] {
             let error = read(missing).unwrap_err().to_string();
             assert!(
@@ -172,14 +186,14 @@ mod tests {
                 "{error}"
             );
         }
-        let none = routes(&Endpoints::default(), |_| unreachable!());
+        let none = reached(&Endpoints::default(), |_| unreachable!());
         assert!(none.unwrap().is_none());
     }
 
     /// A key a header cannot carry stops the run without being repeated.
     #[test]
     fn a_key_a_header_cannot_carry_is_refused_unrepeated() {
-        let error = routes(&cloud(), |_| Some("sk-a\nb".to_owned()))
+        let error = reached(&cloud(), |_| Some("sk-a\nb".to_owned()))
             .unwrap_err()
             .to_string();
         assert!(
@@ -200,6 +214,6 @@ mod tests {
             .to_string();
         assert!(error.contains("proxy"), "{error}");
         let none = Dials::for_run(false, &Endpoints::default(), key).unwrap();
-        assert!(none.effort.is_none() && none.routes.is_none());
+        assert!(none.effort.is_none() && none.routes.is_none() && none.check.is_none());
     }
 }
