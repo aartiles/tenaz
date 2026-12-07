@@ -184,11 +184,11 @@ adapter's integration tests spawn it.
   which, from the moment `tenaz run` reads `run.json`, leaves out the
   variables that hold the run's endpoint keys (ADR 0049);
   `scripts/check-architecture.sh` refuses `Command::new` anywhere else
-  in `crates/*/src` but the adapters' `testing.rs`. An ACP agent, whose
-  launcher can only add variables, starts through
-  `child_env::env_wrapper` (`/usr/bin/env -u NAME --`). It is the one
-  piece of core that touches processes, with process-wide state: it
-  builds commands and starts none, and every crate that starts one
-  depends on core.
+  in `crates/*/src` but `child_env.rs` itself and the adapters'
+  `testing.rs`. An ACP agent, whose launcher can only add variables,
+  starts through `child_env::env_wrapper` (`/usr/bin/env -u NAME --`).
+  It is the one piece of core that touches processes, with process-wide
+  state: it builds commands and starts none, and every crate that
+  starts one depends on core.
 - Field names in `run.json` and the journal are kept stable across
   versions, so scripts that read them keep working.
