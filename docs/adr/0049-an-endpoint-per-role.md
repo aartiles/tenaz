@@ -105,8 +105,9 @@ in the middle of an unattended run.
   temperature, the default output limit, the effort levels, and with Pi
   the run provider's compat (the user's, or Tenaz's default:
   `max_tokens`, no developer role). Some APIs
-  refuse `max_tokens` or a temperature for their reasoning models. This
-  is an untried risk.
+  refuse `max_tokens` or a temperature for their reasoning models.
+  Anthropic accepted `max_tokens` and the effort in the first real run,
+  which pinned no temperature; a pinned one is untried.
 - A session on another endpoint is not capped by `context_cap`, does not
   raise or lower it, and does not count toward raising it. The largest
   budget the cap aims at counts only models on the run's engine.
@@ -182,8 +183,8 @@ B, built in steps:
 - A frontier agent taking a review session through files while the run
   waits. It makes the run wait for something outside it.
 - Retries that differ per endpoint. A cloud API's rate limit gets
-  whatever an engine error gets today; whether that is right is found in
-  the first real run.
+  whatever an engine error gets today. The first real run met no rate
+  limit, so whether that is right is still open.
 
 ## Consequences
 
@@ -203,5 +204,6 @@ B, built in steps:
 - `run.json` files without endpoints load as before: every role is
   served by the run's engine. `journal.jsonl` and `requests.jsonl` gain
   a field and lose none.
-- Built through step 3, and `tenaz run` accepts endpoints. Nothing here
-  has been run against a cloud API yet: that is step 4.
+- Built through step 4. On 2026-12-07 a run reviewed with Haiku 5.5 on
+  Anthropic's API while Qwen3.8-Flash-Next built on Sushi; its results
+  are in `docs/COMPATIBILITY.md`.

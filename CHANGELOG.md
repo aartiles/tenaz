@@ -15,8 +15,10 @@ uses [Semantic Versioning](https://semver.org/).
   fake harness, which sends no requests, and a local stand-in for a
   cloud API: the run checked the endpoint and journaled its sessions,
   and a session's routing is tested in the proxy's own tests against a
-  fake upstream. No session has sent a request to a real cloud API
-  yet (see `docs/COMPATIBILITY.md`).
+  fake upstream. A real run on 2026-12-07 reviewed with Haiku 5.5 on
+  Anthropic's API while Qwen3.8-Flash-Next built on Sushi with fx: 7
+  reviews, 25 requests, none refused, about $0.064 (see
+  `docs/COMPATIBILITY.md`). No rate limit was met.
 - Before its first session a run asks each of its other endpoints
   (ADR 0049) for its models, `GET <url>/models` with its key and the
   `anthropic-version` header Anthropic's API needs there, and stops
@@ -60,9 +62,9 @@ uses [Semantic Versioning](https://semver.org/).
   the variables out, and an ACP agent, whose launcher can only add
   variables, starts through `/usr/bin/env -u NAME`. The key stays
   in Tenaz's own environment, where a process of the same user may
-  still read it. Checked with the fake Pi and a shell-script ACP agent;
-  no real agent (fx, OpenCode, Qwen Code, dsh, Pi) has been started
-  this way yet.
+  still read it. Checked with the fake Pi and a shell-script ACP agent.
+  fx started this way in a real run on 2026-12-07, its environment not
+  inspected; OpenCode, Qwen Code, dsh and Pi have not been tried.
 - Tenaz's HTTP client speaks TLS (rustls), so the engine proxy, the
   engine and media adapters, and the engine probe of `tenaz init`,
   `tenaz doctor` and the setup wizard reach an `https://` URL, the first
@@ -73,7 +75,8 @@ uses [Semantic Versioning](https://semver.org/).
   `https://` server unless `SSL_CERT_FILE` or `SSL_CERT_DIR` names
   certificates. `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are honoured as
   before, and now `HTTPS_PROXY` for `https://` URLs; the system's proxy
-  settings are not. Not yet tried against a real HTTPS server.
+  settings are not. Tried against Anthropic's API on macOS on
+  2026-12-07 (see `docs/COMPATIBILITY.md`); not on Linux.
 - `tenaz init --endpoint NAME=URL --endpoint-key NAME=ENV --endpoint-for
   ROLE=NAME` pins a role to an endpoint other than the engine, such as a
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in

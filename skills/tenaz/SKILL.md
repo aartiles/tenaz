@@ -92,9 +92,9 @@ cloud=CLOUD_KEY --endpoint-for reviewer=cloud`, with the role's own
 both `init` and `run`; `run.json` keeps its name, never the key. Before
 the first session `tenaz run` checks that the endpoint answers with the
 key and lists the role's model. The project's code goes to that API,
-and it charges for every session: ask the user before using it. The
-check has passed against Anthropic's API; no session has sent a request
-to a real cloud API yet (ADR 0049).
+and it charges for every session: ask the user before using it. One
+run has reviewed with Haiku 5.5 on Anthropic's API; no other cloud API
+has been tried (ADR 0049).
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role

@@ -449,9 +449,10 @@ the models the engine serves. The project's code and prompts leave the
 machine for such a role, and a cloud API charges for every session.
 Before the first session `tenaz run` asks each endpoint for its models
 with its key, and stops when one is not reached, refuses the key or
-does not list its role's model. The check has passed against
-Anthropic's API; no session has sent a request to a real cloud API
-yet. See [ADR 0049](docs/adr/0049-an-endpoint-per-role.md).
+does not list its role's model. One run has reviewed with Haiku 5.5
+on Anthropic's API while a local model built; no other cloud API has
+been tried. See [COMPATIBILITY](docs/COMPATIBILITY.md) and
+[ADR 0049](docs/adr/0049-an-endpoint-per-role.md).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and
