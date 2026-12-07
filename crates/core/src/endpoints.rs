@@ -3,7 +3,7 @@
 //! `--endpoint-for ROLE=NAME` pairs `init` checks and pins in `run.json`
 //! (ADR 0049). A role without an entry is served by the run's engine.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
@@ -160,6 +160,12 @@ impl Endpoints {
     /// The endpoints by name.
     pub fn declared(&self) -> &BTreeMap<String, Endpoint> {
         &self.declared
+    }
+
+    /// The environment variables the endpoints' keys are read from, each
+    /// once: two endpoints may share one.
+    pub fn key_envs(&self) -> BTreeSet<&str> {
+        self.declared.values().map(|e| e.key_env.as_str()).collect()
     }
 
     /// The name of the endpoint each role on one is served by.
@@ -408,6 +414,31 @@ impl Endpoints {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Each variable is named once, also when two endpoints share it.
+    #[test]
+    fn the_key_variables_are_named_once_each() {
+        let endpoint = |key_env: &str| Endpoint {
+            url: "https://api.example.com/v1".into(),
+            key_env: key_env.into(),
+        };
+        let declared = BTreeMap::from([
+            ("a".to_owned(), endpoint("SHARED_KEY")),
+            ("b".to_owned(), endpoint("SHARED_KEY")),
+            ("c".to_owned(), endpoint("OTHER_KEY")),
+        ]);
+        let by_role = BTreeMap::from([
+            (Role::Reviewer, "a".to_owned()),
+            (Role::Builder, "b".to_owned()),
+            (Role::Replan, "c".to_owned()),
+        ]);
+        let endpoints = Endpoints::checked(declared, by_role).unwrap();
+        assert_eq!(
+            endpoints.key_envs().into_iter().collect::<Vec<_>>(),
+            ["OTHER_KEY", "SHARED_KEY"]
+        );
+        assert!(Endpoints::default().key_envs().is_empty());
+    }
 
     /// A named endpoint stays on the dial until its guard is dropped,
     /// also when what held the guard panicked.

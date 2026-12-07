@@ -53,9 +53,9 @@ fn cloud(status: &'static str, body: &'static str) -> (String, Arc<Mutex<Vec<Str
     (format!("http://127.0.0.1:{port}/v1"), seen)
 }
 
-/// A project whose reviewer plays `frontier` on the endpoint `cloud` at
-/// `url`, its key in `CLOUD_KEY`.
-fn init_with_cloud_reviewer(work: &Path, url: &str) -> PathBuf {
+/// A project initialised with the fake harness and `endpoint_args`, and
+/// what `init` printed.
+fn init_project(work: &Path, endpoint_args: &[String]) -> (PathBuf, String) {
     let brief = work.join("brief.md");
     std::fs::write(&brief, "# Fake brief\n\nBuild four trivial files.\n").unwrap();
     let project = work.join("project");
@@ -66,12 +66,7 @@ fn init_with_cloud_reviewer(work: &Path, url: &str) -> PathBuf {
         .arg("--brief")
         .arg(&brief)
         .args(["--harness", "fake", "--model", "fake", "--provider", "fake"])
-        .args(["--model-for", "reviewer=frontier"])
-        .args(["--context-window-for", "reviewer=200000"])
-        .arg("--endpoint")
-        .arg(format!("cloud={url}"))
-        .args(["--endpoint-key", "cloud=CLOUD_KEY"])
-        .args(["--endpoint-for", "reviewer=cloud"])
+        .args(endpoint_args)
         .args(common::FAST)
         .output()
         .unwrap();
@@ -80,7 +75,37 @@ fn init_with_cloud_reviewer(work: &Path, url: &str) -> PathBuf {
         "{}",
         String::from_utf8_lossy(&init.stderr)
     );
-    project
+    (project, String::from_utf8_lossy(&init.stdout).into_owned())
+}
+
+/// A project whose reviewer plays `frontier` on the endpoint `cloud` at
+/// `url`, its key in `CLOUD_KEY`, and what `init` printed.
+fn init_with_cloud_reviewer(work: &Path, url: &str) -> (PathBuf, String) {
+    let args = [
+        "--model-for=reviewer=frontier".to_owned(),
+        "--context-window-for=reviewer=200000".to_owned(),
+        format!("--endpoint=cloud={url}"),
+        "--endpoint-key=cloud=CLOUD_KEY".to_owned(),
+        "--endpoint-for=reviewer=cloud".to_owned(),
+    ];
+    init_project(work, &args)
+}
+
+/// `init` gives `tenaz run` as the next step and names the variable the
+/// run reads the endpoint's key from; with no endpoint, it names none.
+#[test]
+fn init_gives_run_as_next_step_and_names_the_keys_variables() {
+    let work = tempfile::tempdir().unwrap();
+    let (_, said) = init_with_cloud_reviewer(work.path(), "http://127.0.0.1:9/v1");
+    assert!(said.contains("Next: tenaz run --project"), "{said}");
+    assert!(
+        said.contains("reads the endpoints' keys from $CLOUD_KEY"),
+        "{said}"
+    );
+    let plain = tempfile::tempdir().unwrap();
+    let (_, said) = init_project(plain.path(), &[]);
+    assert!(said.contains("Next: tenaz run --project"), "{said}");
+    assert!(!said.contains("endpoints' keys"), "{said}");
 }
 
 fn run(project: &Path) -> std::process::Output {
@@ -100,7 +125,7 @@ fn run(project: &Path) -> std::process::Output {
 fn a_run_with_a_reviewer_on_another_endpoint_completes() {
     let (url, seen) = cloud("200 OK", r#"{"object":"list","data":[{"id":"frontier"}]}"#);
     let work = tempfile::tempdir().unwrap();
-    let project = init_with_cloud_reviewer(work.path(), &url);
+    let (project, _) = init_with_cloud_reviewer(work.path(), &url);
     let ran = run(&project);
     let stderr = String::from_utf8_lossy(&ran.stderr);
     assert!(ran.status.success(), "{stderr}");
@@ -135,7 +160,7 @@ fn a_run_with_a_reviewer_on_another_endpoint_completes() {
 fn a_run_whose_endpoint_refuses_its_key_stops_before_any_session() {
     let (url, _) = cloud("401 Unauthorized", r#"{"error":"bad key"}"#);
     let work = tempfile::tempdir().unwrap();
-    let project = init_with_cloud_reviewer(work.path(), &url);
+    let (project, _) = init_with_cloud_reviewer(work.path(), &url);
     let ran = run(&project);
     let stderr = String::from_utf8_lossy(&ran.stderr);
     // An error, 1, not a run that stopped short (3, 4 or 5 in
@@ -157,7 +182,7 @@ fn a_run_whose_endpoint_refuses_its_key_stops_before_any_session() {
 #[test]
 fn no_proxy_is_refused_and_not_saved() {
     let work = tempfile::tempdir().unwrap();
-    let project = init_with_cloud_reviewer(work.path(), "http://127.0.0.1:9/v1");
+    let (project, _) = init_with_cloud_reviewer(work.path(), "http://127.0.0.1:9/v1");
     let pinned = project.join(".tenaz/run.json");
     let before = std::fs::read(&pinned).unwrap();
     let ran = tenaz()

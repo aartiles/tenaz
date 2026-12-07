@@ -60,7 +60,7 @@ impl Dials {
 /// the keys from Tenaz's own environment; a run holds the guard from the
 /// moment it reads `run.json`.
 pub(crate) fn keep_keys_out(endpoints: &Endpoints) -> KeptOut {
-    keep_out(endpoints.declared().values().map(|e| e.key_env.clone()))
+    keep_out(endpoints.key_envs())
 }
 
 /// The proxy's routes to the run's other endpoints, and the check that

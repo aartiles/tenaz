@@ -573,15 +573,16 @@ fn init_at(
         ledger.config.harness,
         ledger.config.harness_version
     );
-    if ledger.config.endpoints.is_empty() {
+    println!(
+        "Next: tenaz run --project {}",
+        shell_quote(&project.root().display().to_string())
+    );
+    let keys = ledger.config.endpoints.key_envs();
+    if !keys.is_empty() {
+        let keys: Vec<String> = keys.iter().map(|k| format!("${k}")).collect();
         println!(
-            "Next: tenaz run --project {}",
-            shell_quote(&project.root().display().to_string())
-        );
-    } else {
-        println!(
-            "This run gives roles to another endpoint, which tenaz run cannot start yet (ADR 0049); \
-             to run without them, remove .tenaz/ and run tenaz init again without the --endpoint flags."
+            "tenaz run reads the endpoints' keys from {} (ADR 0049).",
+            keys.join(", ")
         );
     }
     Ok(())
