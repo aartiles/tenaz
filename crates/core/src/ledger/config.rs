@@ -86,11 +86,13 @@ impl ModelConfig {
         }
     }
 
-    /// The ids of the models the run's sessions play, the run's first,
-    /// each once.
-    pub fn model_ids(&self) -> Vec<String> {
+    /// The ids of the models the run's engine serves, the run's first,
+    /// each once: what the lease loads and swaps, and what the engine
+    /// check asks for. A role on another endpoint plays a model the engine
+    /// does not hold (ADR 0049).
+    pub fn engine_model_ids(&self) -> Vec<String> {
         let mut ids = vec![self.id.clone()];
-        for model in self.role_models.values() {
+        for model in self.engine_role_models() {
             if !ids.contains(&model.id) {
                 ids.push(model.id.clone());
             }
@@ -110,6 +112,12 @@ impl ModelConfig {
     /// (ADR 0049).
     pub fn engine_serves(&self, role: Role) -> bool {
         self.served_by(role) == ServedBy::Engine
+    }
+
+    /// Whether the run's engine serves more than one model: then the run
+    /// can swap them (ADR 0015), as the lease's own check says.
+    pub fn engine_serves_several_models(&self) -> bool {
+        self.engine_model_ids().len() > 1
     }
 
     /// The models of the roles the run's engine serves.
@@ -216,6 +224,42 @@ mod tests {
             .role_models
             .insert(Role::Split, role_model("m", 65536));
         // The roles in their order after the run's: bootstrap before reviewer.
-        assert_eq!(config.model_ids(), ["m", "b", "r"]);
+        assert_eq!(config.engine_model_ids(), ["m", "b", "r"]);
+    }
+
+    /// The lease loads and swaps what the engine serves: a model on
+    /// another endpoint is not one of them, unless an engine role plays
+    /// it too.
+    #[test]
+    fn the_engine_s_models_leave_out_those_on_another_endpoint() {
+        let mut config = config();
+        config
+            .role_models
+            .insert(Role::Builder, role_model("b", 65536));
+        config
+            .role_models
+            .insert(Role::Reviewer, role_model("r", 65536));
+        on_cloud(&mut config, Role::Reviewer);
+        assert_eq!(config.engine_model_ids(), ["m", "b"]);
+        config
+            .role_models
+            .insert(Role::Split, role_model("r", 65536));
+        assert_eq!(config.engine_model_ids(), ["m", "b", "r"]);
+    }
+
+    #[test]
+    fn a_run_whose_role_models_are_all_on_endpoints_has_none_to_swap() {
+        let mut config = config();
+        config
+            .role_models
+            .insert(Role::Reviewer, role_model("r", 65536));
+        assert!(config.engine_serves_several_models());
+        on_cloud(&mut config, Role::Reviewer);
+        assert!(!config.engine_serves_several_models());
+    }
+
+    /// Gives `role` to the endpoint `cloud`.
+    fn on_cloud(config: &mut ModelConfig, role: Role) {
+        config.endpoints = Endpoints::one("cloud", "https://api.example.com/v1", "KEY", &[role]);
     }
 }

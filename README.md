@@ -443,7 +443,9 @@ or a loopback address, not a `.localhost` name), with no user
 info, query or fragment: `init` refuses any other, so the key never
 crosses the network unencrypted. `run.json`
 keeps the variable's name, never the key, and `tenaz status` shows the
-roles and their endpoints. The project's code and prompts leave the
+roles and their endpoints. Such a role's model is never loaded,
+unloaded or swapped for on the engine, and `--swap-models` counts only
+the models the engine serves. The project's code and prompts leave the
 machine for such a role, and a cloud API charges for every session.
 This is the first step of
 [ADR 0049](docs/adr/0049-an-endpoint-per-role.md): `tenaz run` does not

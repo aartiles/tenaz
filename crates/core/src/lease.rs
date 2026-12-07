@@ -178,7 +178,9 @@ impl std::fmt::Debug for LeaseManager {
 
 impl LeaseManager {
     /// A lease over `llm_models`, the LLMs on `llm` the sessions play,
-    /// all resident unless the lease swaps them (`with_swap`).
+    /// all resident unless the lease swaps them (`with_swap`). A run gives
+    /// it the models its engine serves (`ModelConfig::engine_model_ids`),
+    /// never one a role on another endpoint plays (ADR 0049).
     pub fn new(
         llm: Arc<dyn EngineAdapter>,
         llm_models: Vec<String>,

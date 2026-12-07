@@ -135,8 +135,8 @@ impl RunArgs {
                 "this run gives roles to another endpoint (--endpoint-for), which this Tenaz cannot run yet (ADR 0049); to run without them, remove .tenaz/ and run tenaz init again without the --endpoint flags"
             );
         }
-        let role_models = !ledger.config.role_models.is_empty();
-        if let Some(why) = swap_refusal(launch.engine, launch.swap_models, role_models) {
+        let engine_role_models = ledger.config.engine_serves_several_models();
+        if let Some(why) = swap_refusal(launch.engine, launch.swap_models, engine_role_models) {
             anyhow::bail!("{why}; tenaz run --no-swap-models turns swapping off");
         }
         check_servers(&launch.mcp_servers, ledger.config.harness).map_err(|why| {

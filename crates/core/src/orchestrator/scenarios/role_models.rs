@@ -697,6 +697,8 @@ struct OnEngine {
     engine: Listing,
     /// Through a lease, as every run on a real engine does.
     lease: bool,
+    /// The reviewer is on the endpoint `cloud` (ADR 0049).
+    cloud: bool,
 }
 
 impl OnEngine {
@@ -710,6 +712,7 @@ impl OnEngine {
                 down: false,
             },
             lease,
+            cloud: false,
         }
     }
 }
@@ -725,6 +728,14 @@ async fn run_on(on: OnEngine) -> (tempfile::TempDir, Project, Result<(), RunErro
             .role_models
             .insert(Role::Reviewer, role_model("critic", 65536));
     }
+    if on.cloud {
+        ledger.config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[Role::Reviewer],
+        );
+    }
     project.save_ledger(&ledger).unwrap();
     let mut deps = deps(
         &project,
@@ -734,7 +745,7 @@ async fn run_on(on: OnEngine) -> (tempfile::TempDir, Project, Result<(), RunErro
     );
     let engine = Arc::new(on.engine);
     if on.lease {
-        let ids = ledger.config.model_ids();
+        let ids = ledger.config.engine_model_ids();
         let lease = LeaseManager::new(engine.clone(), ids, Gate::new(), Arc::new(|_| {}));
         deps.lease = Some(Arc::new(lease));
     }
@@ -792,6 +803,43 @@ async fn the_missing_models_are_named_from_the_engine_s_list() {
     assert!(no_session(&project));
 }
 
+/// The engine check asks only for the models the engine serves: a role
+/// on another endpoint plays a model the engine neither lists as loaded
+/// nor can load, with a lease or without (ADR 0049).
+#[tokio::test(start_paused = true)]
+async fn the_engine_check_leaves_out_a_model_on_another_endpoint() {
+    for lease in [true, false] {
+        let on = OnEngine {
+            cloud: true,
+            ..OnEngine::critic(false, lease)
+        };
+        let (_work, project, result) = run_on(on).await;
+        assert!(result.is_ok(), "lease {lease}: {result:?}");
+        assert!(!no_session(&project), "lease {lease}");
+    }
+}
+
+/// A run whose only role model is on another endpoint has one model on
+/// its engine: its refusal says nothing of loading several at once.
+#[tokio::test(start_paused = true)]
+async fn a_refusal_counts_only_the_engine_s_models() {
+    let on = OnEngine {
+        cloud: true,
+        engine: Listing {
+            run_loaded: false,
+            critic_loaded: false,
+            down: false,
+        },
+        ..OnEngine::critic(false, false)
+    };
+    let (_work, _project, result) = run_on(on).await;
+    let message = refusal(result);
+    assert!(
+        message.ends_with(". Start the inference server first."),
+        "{message}"
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_run_starts_when_every_role_s_model_is_loaded() {
     let (_work, project, result) = run_on(OnEngine::critic(true, true)).await;
@@ -811,6 +859,7 @@ async fn one_model_s_refusal_says_only_what_is_missing() {
             down,
         },
         lease: false,
+        cloud: false,
     };
     let (_work, _project, result) = run_on(alone(false, false)).await;
     let message = refusal(result);

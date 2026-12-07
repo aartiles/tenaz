@@ -74,7 +74,7 @@ fn lease_over(
             },
         );
     });
-    LeaseManager::new(adapter, config.model_ids(), gate.clone(), observer)
+    LeaseManager::new(adapter, config.engine_model_ids(), gate.clone(), observer)
 }
 
 /// `lease`, keeping one model loaded at a time when `swap` asks; an engine

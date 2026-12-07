@@ -353,7 +353,7 @@ impl Runner {
         };
         let ids = match &self.deps.lease {
             Some(lease) => lease.resident_models().await,
-            None => self.ledger.config.model_ids(),
+            None => self.ledger.config.engine_model_ids(),
         };
         let listed = engine.models().await.map_err(|e| {
             RunError::Precondition(format!(
@@ -376,7 +376,7 @@ impl Runner {
             .unwrap_or_default();
         let advice = if self.swaps() {
             "The run swaps its models: each must load on its own."
-        } else if self.ledger.config.model_ids().len() > 1 {
+        } else if self.ledger.config.engine_serves_several_models() {
             "Start the inference server first, with every model of the run loaded at once."
         } else {
             "Start the inference server first."

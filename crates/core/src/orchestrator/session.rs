@@ -94,7 +94,11 @@ impl Runner {
         loop {
             let text = self.with_reverted_note(role, session_prompt(prompt, &recovery));
             self.check_prompt_fits(role, &text, ctx)?;
-            self.swap_for(role, last.as_deref(), ctx).await?;
+            // A role on another endpoint swaps nothing: the engine keeps
+            // the model it holds (ADR 0049).
+            if served_by == ServedBy::Engine {
+                self.swap_for(role, last.as_deref(), ctx).await?;
+            }
             let result = self.session_once(role, &text, ctx).await?;
             let label = result.record.label.clone();
             last = Some(label.clone());
@@ -266,8 +270,9 @@ impl Runner {
     async fn serve(&self, lease: &LeaseManager, role: Role, model: &str) -> Result<(), RunError> {
         let error = match lease.serve_only(model).await {
             Ok(()) => return Ok(()),
-            // Cannot happen while the lease is built from the run's models;
-            // the wait below would serve another model.
+            // Cannot happen: the lease holds every model the engine serves
+            // (`ModelConfig::engine_model_ids`), and no role on another
+            // endpoint swaps. The wait below would serve another model.
             Err(LeaseError::UnknownLlm(id)) => {
                 return Err(RunError::Precondition(format!(
                     "the {role} session's model {id} is not one the lease swaps"

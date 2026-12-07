@@ -9,6 +9,7 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use super::{StopOnEngineWait, deps, fake_project};
+use crate::endpoints::Endpoints;
 use crate::lease::{Gate, LeaseManager};
 use crate::ledger::{JournalRecord, Phase};
 use crate::orchestrator::{RunError, RunOptions, Runner};
@@ -199,6 +200,9 @@ struct Plan {
     drop_at: Option<usize>,
     /// A paused session's continuation is owed when the run starts.
     owed: bool,
+    /// A role that plays `cloud-model` on the endpoint `cloud`, which the
+    /// engine does not list (ADR 0049).
+    cloud: Option<Role>,
 }
 
 impl Plan {
@@ -208,6 +212,7 @@ impl Plan {
             scripted: ScriptedHarness::default(),
             drop_at: None,
             owed: false,
+            cloud: None,
         }
     }
 }
@@ -235,6 +240,17 @@ impl Swapped {
             input: vec!["text".into()],
         };
         ledger.config.role_models.insert(plan.role, critic);
+        if let Some(role) = plan.cloud {
+            let cloud = RoleModel {
+                model: "cloud/cloud-model".into(),
+                id: "cloud-model".into(),
+                context_window: 65536,
+                input: vec!["text".into()],
+            };
+            ledger.config.role_models.insert(role, cloud);
+            ledger.config.endpoints =
+                Endpoints::one("cloud", "https://api.example.com/v1", "CLOUD_KEY", &[role]);
+        }
         ledger.pending_continuation = plan.owed;
         project.save_ledger(&ledger).unwrap();
         let harness = Arc::new(Watching {
@@ -258,7 +274,13 @@ impl Swapped {
     /// Runs the project again, as `tenaz run` after a pause.
     async fn again(&mut self, clock: Arc<dyn Clock>, stop: CancellationToken) {
         let mut deps = deps(&self.project, self.vcs.clone(), self.harness.clone(), clock);
-        let ids = self.project.load_ledger().unwrap().config.model_ids();
+        // As `tenaz run` builds it: of the models the engine serves.
+        let ids = self
+            .project
+            .load_ledger()
+            .unwrap()
+            .config
+            .engine_model_ids();
         let lease = LeaseManager::new(self.engine.clone(), ids, Gate::new(), Arc::new(|_| {}));
         deps.lease = Some(Arc::new(lease.with_swap().unwrap()));
         deps.engine = Some(self.engine.clone());
@@ -358,6 +380,38 @@ async fn a_swap_the_engine_never_takes_blocks_the_run() {
         "{log}"
     );
     assert!(!run.opened_on("critic"), "{:?}", run.opened());
+}
+
+/// A role on another endpoint swaps nothing: the engine is never asked
+/// for its model, its session opens with the model the engine holds, and
+/// the run swaps between its own models as before.
+#[tokio::test(start_paused = true)]
+async fn a_role_on_another_endpoint_swaps_no_model() {
+    let plan = Plan {
+        cloud: Some(Role::Builder),
+        ..Plan::critic_as(Role::Reviewer)
+    };
+    let clock = Arc::new(VirtualClock::new());
+    let run = Swapped::run_with(OneAtATime::loading(), plan, clock, CancellationToken::new()).await;
+    let log = run.log();
+    assert!(run.result.is_ok(), "{:?}\n{log}", run.result);
+    let ledger = run.project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::Complete, "{log}");
+    let asked: Vec<String> = run.engine.log();
+    assert!(
+        !asked.iter().any(|line| line.contains("cloud-model")),
+        "{asked:?}"
+    );
+    let opened = run.opened();
+    assert!(run.opened_on("cloud-model"), "{opened:?}");
+    // Each builder session opens with what the engine held for the
+    // session before it.
+    for pair in opened.windows(2) {
+        if pair[1].model == "cloud-model" {
+            assert_eq!(pair[1].loaded, pair[0].loaded, "{pair:?}");
+        }
+    }
+    assert!(run.opened_on("critic"), "{opened:?}");
 }
 
 /// A builder whose swap never works gets its attempt back: the session

@@ -408,6 +408,31 @@ fn a_plan_keeps_the_endpoints() {
     );
 }
 
+/// A model on another endpoint is not the engine's to swap: with no
+/// other role model, the engine has one model and nothing to swap.
+#[test]
+fn swapping_is_refused_when_every_role_model_is_on_an_endpoint() {
+    let mut swapping = CLOUD_REVIEWER.to_vec();
+    swapping.push("--swap-models");
+    let error = plan_error(&swapping);
+    assert!(error.contains("for a role the engine serves"), "{error}");
+}
+
+/// With a role model the engine serves too, there is a model to swap to.
+#[test]
+fn swapping_is_accepted_with_a_role_model_the_engine_serves() {
+    let mut swapping = CLOUD_REVIEWER.to_vec();
+    swapping.extend([
+        "--model-for",
+        "builder=b",
+        "--context-window-for",
+        "builder=65536",
+        "--swap-models",
+    ]);
+    let planned = InitPlan::from_args(init_args(&with(&swapping)), None, None);
+    assert!(planned.is_ok(), "{:?}", planned.err());
+}
+
 #[test]
 fn the_command_line_gives_the_endpoints_back_after_the_role_models() {
     assert_eq!(

@@ -233,15 +233,20 @@ pub struct Launch {
     pub swap_models: bool,
 }
 
-/// Why a run on `engine`, with (`role_models`) or without a model map,
-/// cannot `swap` its models (ADR 0015); `None` when it can, or does not
-/// ask to.
-pub fn swap_refusal(engine: EngineApi, swap: bool, role_models: bool) -> Option<&'static str> {
+/// Why a run on `engine` cannot `swap` its models (ADR 0015), when its
+/// engine serves a role with its own model (`engine_role_models`) or does
+/// not; `None` when it can, or does not ask to. A role on another endpoint
+/// (ADR 0049) gives the engine no model to swap.
+pub fn swap_refusal(
+    engine: EngineApi,
+    swap: bool,
+    engine_role_models: bool,
+) -> Option<&'static str> {
     if !swap {
         None
-    } else if !role_models {
+    } else if !engine_role_models {
         Some(
-            "--swap-models needs a --model-for map, set at tenaz init: a run with one model has nothing to swap",
+            "--swap-models needs a --model-for map for a role the engine serves, set at tenaz init: a run with one model on its engine has nothing to swap",
         )
     } else if engine == EngineApi::Generic {
         Some(

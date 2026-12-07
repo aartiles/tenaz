@@ -8,6 +8,16 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- The engine check, the lease and model swapping cover only the models
+  the run's engine serves (ADR 0049): a role on another endpoint plays
+  a model the engine neither has to list nor load. The check before the
+  first session and after an engine error leave it out, a media or
+  heavy job does not unload or reload it, and a swapping run leaves
+  the engine's model as it is for that role's session. `tenaz init
+  --swap-models` now refuses a run whose role models are all on
+  endpoints, as one with a single model on its engine. The rest matters
+  once `tenaz run` accepts endpoints, which it still refuses. Tested
+  with the scripted harness and fake engines only.
 - An error from another endpoint (ADR 0049) reads to recovery as that
   endpoint's, not the engine's. Any error (one not reached, a 5xx, a
   429, out of memory) is rerun with the engine's backoff and retries,
@@ -62,8 +72,9 @@ uses [Semantic Versioning](https://semver.org/).
   proxy would not send the key to: plain `http://` to another machine,
   or one with user info, a query or a fragment. A key with characters
   an HTTP header cannot carry is found only by `tenaz run`. `tenaz run`
-  does not start such a run yet: the engine check and the lease still
-  treat the role's model as one on the engine. See ADR 0049.
+  does not start such a run yet: it does not yet check that each
+  endpoint answers and accepts its key before the first session. See
+  ADR 0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness

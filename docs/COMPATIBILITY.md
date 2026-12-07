@@ -166,7 +166,10 @@ above), so a 32k context is the practical floor (`contextFloor`).
   is, and no run has shown whether that is right. After two such
   sessions in a row whose harness ended before it reached the endpoint,
   the run checks, and with a lease loads, the local engine to decide
-  whether to blame the harness.
+  whether to blame the harness. The engine check and the lease leave
+  out such a role's model, and a swapping run leaves the engine's model
+  loaded for its session: tested with fake engines only, not with Sushi
+  or mlx-serve.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

@@ -383,7 +383,12 @@ impl InitPlan {
             .clone()
             .unwrap_or_else(|| default_provider(engine, args.base_url.as_deref()));
         let api = engine_api(&args, engine);
-        if let Some(why) = swap_refusal(api, args.swap_models, !role_picks.is_empty()) {
+        // No pick repeats the run's model (`RoleFlags::picks`): the engine
+        // serves several models when it serves any role with a pick.
+        let engine_role_models = role_picks
+            .keys()
+            .any(|role| endpoints.for_role(*role).is_none());
+        if let Some(why) = swap_refusal(api, args.swap_models, engine_role_models) {
             anyhow::bail!("{why}");
         }
         let mcp_servers = mcp_servers_for(&args.mcp_servers, harness)?;
