@@ -15,17 +15,20 @@ uses [Semantic Versioning](https://semver.org/).
   fake harness, which sends no requests, and a local stand-in for a
   cloud API: the run checked the endpoint and journaled its sessions,
   and a session's routing is tested in the proxy's own tests against a
-  fake upstream. No run has reached a real cloud API yet (see
-  `docs/COMPATIBILITY.md`).
+  fake upstream. No session has sent a request to a real cloud API
+  yet (see `docs/COMPATIBILITY.md`).
 - Before its first session a run asks each of its other endpoints
-  (ADR 0049) for its models, `GET <url>/models` with its key, and stops
+  (ADR 0049) for its models, `GET <url>/models` with its key and the
+  `anthropic-version` header Anthropic's API needs there, and stops
   when one is not reached, refuses its key, answers with an error or no
   list, or does not list the model of a role it serves. The error names
   the endpoint and the variable that holds its key, never the key or
   the URL. When a session on an endpoint and the one before it end
   before their harness sends a request, the run asks that endpoint, not
   the local engine, whether to blame the harness. Tested with
-  the scripted harness and against a local fake endpoint only.
+  the scripted harness and against a local fake endpoint; the model
+  check passed against Anthropic's API on 2026-12-07 (see
+  `docs/COMPATIBILITY.md`).
 - The engine check, the lease and model swapping cover only the models
   the run's engine serves (ADR 0049): a role on another endpoint plays
   a model the engine neither has to list nor load. The check before the

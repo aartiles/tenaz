@@ -116,7 +116,11 @@ in the middle of an unattended run.
   is, and `init` and `run` count only local models when they decide
   whether a run can swap. Before the first session Tenaz asks each endpoint to list
   its models, with its key, through a new port with a fake, and stops the
-  run when one does not list its role's model.
+  run when one does not list its role's model. That request also carries
+  `anthropic-version`, which Anthropic's model list needs, and it goes to
+  every endpoint rather than to Anthropic's host alone: a host test
+  would single out one vendor, and a server is expected to ignore a
+  header it does not know.
 
 ### C. Give each harness the cloud provider directly
 

@@ -1,6 +1,12 @@
 //! Asks another endpoint (ADR 0049) for its models: `GET <url>/models`
 //! with `Authorization: Bearer <key>`, as an OpenAI-compatible API lists
 //! them. An error keeps out the key and the URL.
+//!
+//! Anthropic's OpenAI-compatible API answers that request 400 without an
+//! `anthropic-version` header, though its chat completions need none. The
+//! header is sent to every endpoint, expecting an OpenAI-compatible server
+//! to ignore a header it does not know (not checked: see
+//! `docs/COMPATIBILITY.md`).
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -12,6 +18,9 @@ use tenaz_core::session::with_causes;
 
 /// How long an endpoint has to answer.
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The API version Anthropic's model list needs a request to name.
+const ANTHROPIC_VERSION: &str = "2023-06-01";
 
 #[derive(Deserialize)]
 struct ModelList {
@@ -83,6 +92,7 @@ impl EndpointCheck for HttpEndpointCheck {
             .client
             .get(format!("{}/models", reached.url))
             .bearer_auth(&reached.key)
+            .header("anthropic-version", ANTHROPIC_VERSION)
             .timeout(TIMEOUT)
             .send()
             .await
@@ -114,21 +124,28 @@ mod tests {
 
     const KEY: &str = "sk-test-secret";
 
+    /// Each request's `authorization` and `anthropic-version`, as sent.
+    type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
     /// An endpoint on a free local port that answers `GET /v1/models`
-    /// with `status` and `body`, keeping each request's authorization.
-    async fn endpoint(status: StatusCode, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    /// with `status` and `body`, keeping each request's `authorization`
+    /// and `anthropic-version` headers.
+    async fn endpoint(status: StatusCode, body: &'static str) -> (String, Seen) {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let app = axum::Router::new().route(
             "/v1/models",
             axum::routing::get({
                 let seen = seen.clone();
                 move |headers: HeaderMap| async move {
-                    let auth = headers
-                        .get("authorization")
-                        .and_then(|v| v.to_str().ok())
-                        .unwrap_or_default()
-                        .to_owned();
-                    seen.lock().unwrap().push(auth);
+                    let header = |name: &str| {
+                        headers
+                            .get(name)
+                            .and_then(|v| v.to_str().ok())
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    let asked = (header("authorization"), header("anthropic-version"));
+                    seen.lock().unwrap().push(asked);
                     (status, body).into_response()
                 }
             }),
@@ -143,13 +160,18 @@ mod tests {
         HttpEndpointCheck::new().with("cloud", url, KEY)
     }
 
+    /// It is asked with its key, and with the API version Anthropic's
+    /// model list needs.
     #[tokio::test]
-    async fn an_endpoint_lists_its_models_when_asked_with_its_key() {
+    async fn an_endpoint_lists_its_models_when_asked_with_its_key_and_api_version() {
         let body = r#"{"object":"list","data":[{"id":"frontier"},{"id":"other"}]}"#;
         let (url, seen) = endpoint(StatusCode::OK, body).await;
-        let models = check(&url).models("cloud").await.unwrap();
-        assert_eq!(models, ["frontier", "other"]);
-        assert_eq!(*seen.lock().unwrap(), [format!("Bearer {KEY}")]);
+        let models = check(&url).models("cloud").await;
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [(format!("Bearer {KEY}"), "2023-06-01".to_owned())]
+        );
+        assert_eq!(models.unwrap(), ["frontier", "other"]);
     }
 
     /// A refused key is told apart from another error status.

@@ -144,9 +144,10 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
-- **HTTPS** (ADR 0049). Tenaz's HTTP client speaks TLS, but no run has
-  reached a real `https://` server yet: only a local listener was checked
-  to get a TLS handshake. Certificates are checked against the system's:
+- **HTTPS** (ADR 0049). Tenaz's HTTP client speaks TLS. The endpoint
+  check reached Anthropic's API over `https://` on 2026-12-07, on macOS;
+  no session's request has, and no Linux system has been tried.
+  Certificates are checked against the system's:
   the keychain on macOS, the CA bundle on Linux, where `SSL_CERT_FILE`
   and `SSL_CERT_DIR` take its place. On a Linux system with no CA bundle
   every `https://` server is refused. `HTTP_PROXY`, `HTTPS_PROXY`,
@@ -157,19 +158,27 @@ above), so a 32k context is the practical floor (`contextFloor`).
   endpoint was tested against a fake second upstream only. `tenaz run`
   was tested end to end with the fake harness and a local stand-in for
   a cloud API, but the fake harness sends no requests: no session's
-  request has gone through the run's proxy to an endpoint, and no run
-  has reached a real cloud API yet. No process the run starts after reading
-  `run.json` inherits the key's variable (no other command leaves it
-  out); an ACP agent starts through `/usr/bin/env -u NAME`,
-  tested with a shell-script agent only, never fx, OpenCode, Qwen Code
-  or dsh. The key stays in Tenaz's own environment, where a process of
+  request has gone through the run's proxy to an endpoint, and no
+  session has sent a request to a real cloud API yet. No process the
+  run starts after reading `run.json` inherits the key's variable (no
+  other command leaves it out); an ACP agent starts through
+  `/usr/bin/env -u NAME`, tested with a shell-script agent only, never
+  fx, OpenCode, Qwen Code or dsh. The key stays in Tenaz's own environment, where a process of
   the same user may still read it. An endpoint's errors are rerun with
   the engine's backoff and retries, whatever they are: a cloud API's
   rate limit (429) or a context too long for the model is rerun as it
   is, and no run has shown whether that is right. The check before the
   first session asks `GET <url>/models` with the key and wants the
-  role's model id in the list: tested against a local fake endpoint
-  only. A cloud API that does not list models there, or lists them by
+  role's model id in the list. Anthropic's OpenAI-compatible API
+  (`https://api.anthropic.com/v1`) answers that request 400 without an
+  `anthropic-version` header, so the check sends one to every endpoint.
+  On 2026-12-07 `curl` showed the 400 and, with the header, a list with
+  `claude-haiku-5-5` in it, and a `POST /chat/completions` with the
+  Bearer key and no such header answered 200. `tenaz run` then passed
+  the check against Anthropic, with that model as the reviewer's, and
+  started its first session on the local engine. No other cloud API has
+  been tried, and whether every OpenAI-compatible server ignores the
+  header is not checked. A cloud API that does not list models there, or lists them by
   another id than the one the role was given, stops the run. The engine
   check and the lease leave out such a role's model, and a swapping run
   leaves the engine's model loaded for its session: tested with fake
