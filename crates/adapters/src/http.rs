@@ -11,6 +11,15 @@ pub fn client() -> reqwest::Client {
     build(reqwest::Client::builder)
 }
 
+/// A client that reaches a server directly, never through an HTTP proxy
+/// from the environment, for a key sent in the clear to this machine. It
+/// trusts no certificate, so building it cannot fail and an `https://`
+/// server is refused at the handshake. The engine proxy builds the same
+/// client (`direct_client` in `tenaz-proxy`); change both together.
+pub fn direct_client() -> reqwest::Client {
+    without_system_roots(reqwest::Client::builder().no_proxy())
+}
+
 /// A client for a local engine endpoint.
 pub fn local_client() -> reqwest::Client {
     build(local)

@@ -173,7 +173,7 @@ impl Route {
 
     /// An endpoint's key goes over plain `http://`, which [`Route::new`]
     /// allows only to this machine.
-    pub(crate) fn sends_key_in_clear(&self) -> bool {
+    pub fn sends_key_in_clear(&self) -> bool {
         matches!(self.kind, Kind::Endpoint { in_clear: true, .. })
     }
 

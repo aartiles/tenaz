@@ -429,6 +429,8 @@ fn name_off_as(to: &Route, request: &mut JsonObject) -> bool {
 
 /// A client that reaches a server directly, never through an HTTP proxy.
 /// It speaks no TLS, so building it loads no certificate and cannot fail.
+/// The endpoint check builds the same client
+/// (`tenaz_adapters::http::direct_client`); change both together.
 fn direct_client() -> reqwest::Client {
     reqwest::Client::builder()
         .no_proxy()

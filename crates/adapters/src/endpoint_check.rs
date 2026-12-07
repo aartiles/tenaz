@@ -32,15 +32,36 @@ struct ModelItem {
     id: String,
 }
 
-/// An endpoint's base URL and its key.
+/// How to reach an endpoint: its base URL, its key, and whether the key
+/// goes in the clear to this machine (`Route::sends_key_in_clear`): then
+/// it is asked directly, never through the environment's HTTP proxy.
+#[derive(Clone, Copy)]
+pub struct Access<'a> {
+    pub url: &'a str,
+    pub key: &'a str,
+    pub in_clear: bool,
+}
+
+impl std::fmt::Debug for Access<'_> {
+    /// Never the URL or the key.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Access")
+            .field("in_clear", &self.in_clear)
+            .finish_non_exhaustive()
+    }
+}
+
+/// An endpoint's base URL and key, and the client that asks it.
 struct Reached {
     url: String,
     key: String,
+    client: reqwest::Client,
 }
 
 /// The run's other endpoints, by name, each with its URL and key.
 pub struct HttpEndpointCheck {
     client: reqwest::Client,
+    direct: reqwest::Client,
     endpoints: BTreeMap<String, Reached>,
 }
 
@@ -57,18 +78,24 @@ impl HttpEndpointCheck {
     pub fn new() -> Self {
         Self {
             client: crate::http::client(),
+            direct: crate::http::direct_client(),
             endpoints: BTreeMap::new(),
         }
     }
 
-    /// With the endpoint `name` at `url`, asked with `key`. The caller
-    /// judges `url` first, as `tenaz_proxy::Route::new` does: this sends
-    /// the key wherever `url` points.
+    /// With the endpoint `name`, reached as `access` says. The caller
+    /// judges the URL first, as `tenaz_proxy::Route::new` does: this sends
+    /// the key wherever the URL points.
     #[must_use]
-    pub fn with(mut self, name: &str, url: &str, key: &str) -> Self {
+    pub fn with(mut self, name: &str, access: Access<'_>) -> Self {
         let reached = Reached {
-            url: url.trim_end_matches('/').to_owned(),
-            key: key.to_owned(),
+            url: access.url.trim_end_matches('/').to_owned(),
+            key: access.key.to_owned(),
+            client: if access.in_clear {
+                self.direct.clone()
+            } else {
+                self.client.clone()
+            },
         };
         self.endpoints.insert(name.to_owned(), reached);
         self
@@ -88,7 +115,7 @@ impl EndpointCheck for HttpEndpointCheck {
             .endpoints
             .get(name)
             .ok_or_else(|| EndpointCheckError::Unreachable("not one of the run's".into()))?;
-        let response = self
+        let response = reached
             .client
             .get(format!("{}/models", reached.url))
             .bearer_auth(&reached.key)
@@ -157,7 +184,14 @@ mod tests {
     }
 
     fn check(url: &str) -> HttpEndpointCheck {
-        HttpEndpointCheck::new().with("cloud", url, KEY)
+        HttpEndpointCheck::new().with(
+            "cloud",
+            Access {
+                url,
+                key: KEY,
+                in_clear: url.starts_with("http://"),
+            },
+        )
     }
 
     /// It is asked with its key, and with the API version Anthropic's

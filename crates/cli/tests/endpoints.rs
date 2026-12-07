@@ -154,6 +154,46 @@ fn a_run_with_a_reviewer_on_another_endpoint_completes() {
     }
 }
 
+/// The key goes in the clear to an endpoint on this machine, so the check
+/// before the first session reaches it directly, never through the HTTP
+/// proxy the environment names, which would see the key.
+#[test]
+fn a_plain_http_endpoint_is_checked_directly_not_through_http_proxy() {
+    // It lists no model, so the run stops at the check.
+    let (url, seen) = cloud("200 OK", r#"{"object":"list","data":[]}"#);
+    // A forward proxy, as the environment names it: an origin. It
+    // answers every request 502. reqwest reads these variables.
+    let (proxy, proxied) = cloud("502 Bad Gateway", r#"{"error":"proxy"}"#);
+    let proxy = proxy.trim_end_matches("/v1");
+    let work = tempfile::tempdir().unwrap();
+    let (project, _) = init_with_cloud_reviewer(work.path(), &url);
+    let ran = tenaz()
+        .env("CLOUD_KEY", KEY)
+        .env("HTTP_PROXY", proxy)
+        .env("http_proxy", proxy)
+        .env("ALL_PROXY", proxy)
+        .env("all_proxy", proxy)
+        .env_remove("NO_PROXY")
+        .env_remove("no_proxy")
+        .args(["run", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    let proxied = proxied.lock().unwrap();
+    assert!(
+        !proxied.iter().any(|request| request.contains(KEY)),
+        "{proxied:?}\n{stderr}"
+    );
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [format!(
+            "GET /v1/models HTTP/1.1 | authorization: Bearer {KEY}"
+        )],
+        "{stderr}"
+    );
+}
+
 /// An endpoint that refuses its key stops the run before its first
 /// session, naming the key's variable, never the key or the URL.
 #[test]

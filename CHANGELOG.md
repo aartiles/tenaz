@@ -25,7 +25,9 @@ uses [Semantic Versioning](https://semver.org/).
   when one is not reached, refuses its key, answers with an error or no
   list, or does not list the model of a role it serves. The error names
   the endpoint and the variable that holds its key, never the key or
-  the URL. When a session on an endpoint and the one before it end
+  the URL. A plain `http://` endpoint on this machine is asked
+  directly, never through the environment's HTTP proxy, which would
+  see the key. When a session on an endpoint and the one before it end
   before their harness sends a request, the run asks that endpoint, not
   the local engine, whether to blame the harness. Tested with
   the scripted harness and against a local fake endpoint; the model

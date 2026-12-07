@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
-use tenaz_adapters::endpoint_check::HttpEndpointCheck;
+use tenaz_adapters::endpoint_check::{Access, HttpEndpointCheck};
 use tenaz_core::child_env::{KeptOut, keep_out};
 use tenaz_core::effort::EffortDial;
 use tenaz_core::endpoints::{EndpointDial, Endpoints};
@@ -86,7 +86,14 @@ fn reached(
         })?;
         // The check asks the URL the route judged, never the raw one.
         let route = Route::new(name, &endpoint.url, &value)?;
-        check = check.with(name, route.base(), &value);
+        check = check.with(
+            name,
+            Access {
+                url: route.base(),
+                key: &value,
+                in_clear: route.sends_key_in_clear(),
+            },
+        );
         by_name.insert(name.clone(), route);
     }
     Ok(Some((Routes::new(by_name), check)))
