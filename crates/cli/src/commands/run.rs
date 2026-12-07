@@ -125,15 +125,13 @@ impl RunArgs {
     }
 
     /// The run's pinned launch with these flags applied, refused when it
-    /// gives a role to another endpoint, which this Tenaz cannot run yet,
-    /// swaps models the run cannot swap or names MCP servers its harness
-    /// would not see.
+    /// leaves out the proxy a role on another endpoint needs, swaps models
+    /// the run cannot swap or names MCP servers its harness would not see.
+    /// A refused launch is not saved.
     fn launch_for(&self, ledger: &tenaz_core::ledger::Ledger) -> anyhow::Result<Launch> {
         let launch = self.apply(&ledger.launch, ledger.config.harness)?;
-        if !ledger.config.endpoints.is_empty() {
-            anyhow::bail!(
-                "this run gives roles to another endpoint (--endpoint-for), which this Tenaz cannot run yet (ADR 0049); to run without them, remove .tenaz/ and run tenaz init again without the --endpoint flags"
-            );
+        if let Some(why) = ledger.config.endpoints.proxy_refusal(launch.no_proxy) {
+            anyhow::bail!(why);
         }
         let engine_role_models = ledger.config.engine_serves_several_models();
         if let Some(why) = swap_refusal(launch.engine, launch.swap_models, engine_role_models) {
@@ -416,19 +414,23 @@ mod tests {
         ledger
     }
 
-    /// Until the proxy routes a role to its endpoint (ADR 0049), a run
-    /// that pins one does not start, rather than send that role to the
-    /// run's engine.
+    /// A run that gives a role to another endpoint keeps its launch
+    /// (ADR 0049): the proxy sends that role's requests there.
     #[test]
-    fn a_run_with_a_role_on_another_endpoint_does_not_start() {
-        let why = run_args(&["tenaz", "run"])
+    fn a_run_with_a_role_on_another_endpoint_keeps_its_launch() {
+        let ledger = with_cloud_reviewer();
+        let launch = run_args(&["tenaz", "run"]).launch_for(&ledger).unwrap();
+        assert_eq!(launch, ledger.launch);
+    }
+
+    /// `--no-proxy` is refused before it is saved: the proxy is what
+    /// sends a role to its endpoint, and no run flag turns it back on.
+    #[test]
+    fn a_run_with_a_role_on_another_endpoint_refuses_no_proxy() {
+        let why = run_args(&["tenaz", "run", "--no-proxy"])
             .launch_for(&with_cloud_reviewer())
             .unwrap_err();
-        assert!(
-            why.to_string()
-                .contains("which this Tenaz cannot run yet (ADR 0049)"),
-            "{why}"
-        );
+        assert!(why.to_string().contains("needs the engine proxy"), "{why}");
     }
 
     #[test]

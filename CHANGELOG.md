@@ -8,6 +8,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz run` starts a run that gives roles to other endpoints (ADR
+  0049), which it used to refuse: the proxy sends each such role's
+  sessions to its endpoint with its key. `tenaz run --no-proxy` is
+  refused for such a run before it is saved. Tested end to end with the
+  fake harness, which sends no requests, and a local stand-in for a
+  cloud API: the run checked the endpoint and journaled its sessions,
+  and a session's routing is tested in the proxy's own tests against a
+  fake upstream. No run has reached a real cloud API yet (see
+  `docs/COMPATIBILITY.md`).
 - Before its first session a run asks each of its other endpoints
   (ADR 0049) for its models, `GET <url>/models` with its key, and stops
   when one is not reached, refuses its key, answers with an error or no
@@ -15,8 +24,7 @@ uses [Semantic Versioning](https://semver.org/).
   the endpoint and the variable that holds its key, never the key or
   the URL. When a session on an endpoint and the one before it end
   before their harness sends a request, the run asks that endpoint, not
-  the local engine, whether to blame the harness. It matters once
-  `tenaz run` accepts endpoints, which it still refuses. Tested with
+  the local engine, whether to blame the harness. Tested with
   the scripted harness and against a local fake endpoint only.
 - The engine check, the lease and model swapping cover only the models
   the run's engine serves (ADR 0049): a role on another endpoint plays
@@ -25,9 +33,8 @@ uses [Semantic Versioning](https://semver.org/).
   heavy job does not unload or reload it, and a swapping run leaves
   the engine's model as it is for that role's session. `tenaz init
   --swap-models` now refuses a run whose role models are all on
-  endpoints, as one with a single model on its engine. The rest matters
-  once `tenaz run` accepts endpoints, which it still refuses. Tested
-  with the scripted harness and fake engines only.
+  endpoints, as one with a single model on its engine. Tested with the
+  scripted harness and fake engines only.
 - An error from another endpoint (ADR 0049) reads to recovery as that
   endpoint's, not the engine's. Any error (one not reached, a 5xx, a
   429, out of memory) is rerun with the engine's backoff and retries,
@@ -37,21 +44,18 @@ uses [Semantic Versioning](https://semver.org/).
   and notice of the rerun name the endpoint, as does the session's own
   line when the endpoint ran out of memory; `engine_retry` records it with `cause` `endpoint`; and when
   its session's retries run out the run blocks as
-  `endpoint unavailable: NAME: ...`. It matters once `tenaz run` accepts
-  endpoints, which it still refuses. Tested with the scripted harness
+  `endpoint unavailable: NAME: ...`. Tested with the scripted harness
   only.
 - A session whose role is served by another endpoint (ADR 0049) is not
   held back by the run's context cap, does not count toward raising it
   and does not lift it: the cap is what the run's engine holds. The
   largest budget a raised cap aims at counts only the engine's models,
   and `tenaz status` shows no cap for a builder on another endpoint.
-  It matters once `tenaz run` accepts endpoints, which it still refuses.
   Tested with the scripted harness only.
 - No process a run starts after it reads `run.json` inherits an
   endpoint key's variable (ADR 0049): every command Tenaz builds leaves
   the variables out, and an ACP agent, whose launcher can only add
-  variables, starts through `/usr/bin/env -u NAME`. It matters once
-  `tenaz run` accepts endpoints, which it still refuses. The key stays
+  variables, starts through `/usr/bin/env -u NAME`. The key stays
   in Tenaz's own environment, where a process of the same user may
   still read it. Checked with the fake Pi and a shell-script ACP agent;
   no real agent (fx, OpenCode, Qwen Code, dsh, Pi) has been started
@@ -78,9 +82,8 @@ uses [Semantic Versioning](https://semver.org/).
   refuses the flags with `--no-proxy`. `init` also refuses a URL the
   proxy would not send the key to: plain `http://` to another machine,
   or one with user info, a query or a fragment. A key with characters
-  an HTTP header cannot carry is found only by `tenaz run`. `tenaz run`
-  does not start such a run yet: no run has tried a real cloud
-  endpoint. See ADR 0049.
+  an HTTP header cannot carry is found only by `tenaz run`. See ADR
+  0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness

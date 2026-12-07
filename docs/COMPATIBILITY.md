@@ -154,8 +154,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
   are not. A plain `http://` endpoint, which may only be on this
   machine, is reached directly, never through a proxy.
 - **A role on another endpoint** (ADR 0049). The proxy's routing to an
-  endpoint was tested against a fake second upstream only; `tenaz run`
-  still refuses such a run. No process the run starts after reading
+  endpoint was tested against a fake second upstream only. `tenaz run`
+  was tested end to end with the fake harness and a local stand-in for
+  a cloud API, but the fake harness sends no requests: no session's
+  request has gone through the run's proxy to an endpoint, and no run
+  has reached a real cloud API yet. No process the run starts after reading
   `run.json` inherits the key's variable (no other command leaves it
   out); an ACP agent starts through `/usr/bin/env -u NAME`,
   tested with a shell-script agent only, never fx, OpenCode, Qwen Code

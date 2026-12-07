@@ -176,10 +176,7 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
                 ))
             })
             .collect();
-        lines.push(format!(
-            "Role endpoints: {}; not run yet (ADR 0049)",
-            served.join(", ")
-        ));
+        lines.push(format!("Role endpoints: {}", served.join(", ")));
     }
     lines
 }
@@ -409,8 +406,7 @@ mod tests {
         assert!(
             text.contains(
                 "\nRole endpoints: reviewer cloud at https://api.example.com/v1 (key in $CLOUD_KEY), \
-                 final-reviewer cloud at https://api.example.com/v1 (key in $CLOUD_KEY); \
-                 not run yet (ADR 0049)\n"
+                 final-reviewer cloud at https://api.example.com/v1 (key in $CLOUD_KEY)\n"
             ),
             "{text}"
         );

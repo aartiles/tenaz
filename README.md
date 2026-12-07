@@ -436,20 +436,21 @@ come from your `~/.pi/agent/models.json` when it lists the model. See
 A role can also be served by an endpoint other than the engine, such as
 a cloud API: `--endpoint cloud=https://api.example.com/v1` declares it,
 `--endpoint-key cloud=CLOUD_KEY` names the environment variable that
-holds its key (set when you run `init`), and `--endpoint-for reviewer=cloud` gives it the role,
-which needs its own `--model-for` and `--context-window-for`. The URL
-is `https://`, or plain `http://` to this machine alone (`localhost`
-or a loopback address, not a `.localhost` name), with no user
-info, query or fragment: `init` refuses any other, so the key never
-crosses the network unencrypted. `run.json`
-keeps the variable's name, never the key, and `tenaz status` shows the
-roles and their endpoints. Such a role's model is never loaded,
+holds its key (set for both `init` and `run`), and `--endpoint-for
+reviewer=cloud` gives it the role, which needs its own `--model-for`
+and `--context-window-for`. The URL is `https://`, or plain `http://`
+to this machine alone (`localhost` or a loopback address, not a
+`.localhost` name), with no user info, query or fragment: `init`
+refuses any other, so the key never crosses the network unencrypted.
+`run.json` keeps the variable's name, never the key, and `tenaz status`
+shows the roles and their endpoints. Such a role's model is never loaded,
 unloaded or swapped for on the engine, and `--swap-models` counts only
 the models the engine serves. The project's code and prompts leave the
 machine for such a role, and a cloud API charges for every session.
-This is the first step of
-[ADR 0049](docs/adr/0049-an-endpoint-per-role.md): `tenaz run` does not
-start such a run yet, rather than send that role to the engine.
+Before the first session `tenaz run` asks each endpoint for its models
+with its key, and stops when one is not reached, refuses the key or
+does not list its role's model. No run has reached a real cloud API
+yet. See [ADR 0049](docs/adr/0049-an-endpoint-per-role.md).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and

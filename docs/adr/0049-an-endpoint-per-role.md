@@ -199,4 +199,5 @@ B, built in steps:
 - `run.json` files without endpoints load as before: every role is
   served by the run's engine. `journal.jsonl` and `requests.jsonl` gain
   a field and lose none.
-- Not yet built. Nothing here has been run against a cloud API.
+- Built through step 3, and `tenaz run` accepts endpoints. Nothing here
+  has been run against a cloud API yet: that is step 4.

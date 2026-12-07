@@ -1,0 +1,173 @@
+//! A run that gives its reviewer to another endpoint (ADR 0049), end to
+//! end with the fake harness and a local stand-in for a cloud API.
+
+mod common;
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use common::tenaz;
+
+const KEY: &str = "sk-e2e-test";
+
+/// A cloud API on a free local port that answers every request with
+/// `status` and `body`, keeping each request's line and its
+/// `authorization` header, the value as sent (with its leading space).
+fn cloud(status: &'static str, body: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let kept = seen.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { return };
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut request = Vec::new();
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                let line = line.trim_end();
+                // A header's name is matched in any case, its value as sent.
+                let authorization = line
+                    .split_once(':')
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"));
+                if request.is_empty() {
+                    request.push(line.to_owned());
+                } else if let Some((_, value)) = authorization {
+                    request.push(format!("authorization:{value}"));
+                }
+            }
+            kept.lock().unwrap().push(request.join(" | "));
+            let reply = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json\r\n\
+                 content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(reply.as_bytes());
+        }
+    });
+    (format!("http://127.0.0.1:{port}/v1"), seen)
+}
+
+/// A project whose reviewer plays `frontier` on the endpoint `cloud` at
+/// `url`, its key in `CLOUD_KEY`.
+fn init_with_cloud_reviewer(work: &Path, url: &str) -> PathBuf {
+    let brief = work.join("brief.md");
+    std::fs::write(&brief, "# Fake brief\n\nBuild four trivial files.\n").unwrap();
+    let project = work.join("project");
+    let init = tenaz()
+        .env("CLOUD_KEY", KEY)
+        .args(["init", "--project"])
+        .arg(&project)
+        .arg("--brief")
+        .arg(&brief)
+        .args(["--harness", "fake", "--model", "fake", "--provider", "fake"])
+        .args(["--model-for", "reviewer=frontier"])
+        .args(["--context-window-for", "reviewer=200000"])
+        .arg("--endpoint")
+        .arg(format!("cloud={url}"))
+        .args(["--endpoint-key", "cloud=CLOUD_KEY"])
+        .args(["--endpoint-for", "reviewer=cloud"])
+        .args(common::FAST)
+        .output()
+        .unwrap();
+    assert!(
+        init.status.success(),
+        "{}",
+        String::from_utf8_lossy(&init.stderr)
+    );
+    project
+}
+
+fn run(project: &Path) -> std::process::Output {
+    tenaz()
+        .env("CLOUD_KEY", KEY)
+        .args(["run", "--project"])
+        .arg(project)
+        .output()
+        .unwrap()
+}
+
+/// `tenaz run` starts such a run: it asks the endpoint for its models
+/// with its key once, and its reviewer sessions are journaled as served
+/// by the endpoint. The fake harness sends no requests, so this shows no
+/// session's traffic reaching the endpoint: the proxy's tests do that.
+#[test]
+fn a_run_with_a_reviewer_on_another_endpoint_completes() {
+    let (url, seen) = cloud("200 OK", r#"{"object":"list","data":[{"id":"frontier"}]}"#);
+    let work = tempfile::tempdir().unwrap();
+    let project = init_with_cloud_reviewer(work.path(), &url);
+    let ran = run(&project);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{stderr}");
+    assert!(stderr.contains("Run finished: COMPLETE"), "{stderr}");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [format!(
+            "GET /v1/models HTTP/1.1 | authorization: Bearer {KEY}"
+        )]
+    );
+    // Each session is journaled as served by `cloud` exactly when it is
+    // the reviewer's.
+    let journal = std::fs::read_to_string(project.join(".tenaz/journal.jsonl")).unwrap();
+    let sessions: Vec<serde_json::Value> = journal
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .filter(|entry: &serde_json::Value| entry.get("role").is_some())
+        .collect();
+    assert!(
+        sessions.iter().any(|s| s["role"] == "reviewer"),
+        "{journal}"
+    );
+    for session in &sessions {
+        let on_cloud = session.get("endpoint") == Some(&serde_json::json!("cloud"));
+        assert_eq!(on_cloud, session["role"] == "reviewer", "{session}");
+    }
+}
+
+/// An endpoint that refuses its key stops the run before its first
+/// session, naming the key's variable, never the key or the URL.
+#[test]
+fn a_run_whose_endpoint_refuses_its_key_stops_before_any_session() {
+    let (url, _) = cloud("401 Unauthorized", r#"{"error":"bad key"}"#);
+    let work = tempfile::tempdir().unwrap();
+    let project = init_with_cloud_reviewer(work.path(), &url);
+    let ran = run(&project);
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    // An error, 1, not a run that stopped short (3, 4 or 5 in
+    // `run_exit_code`).
+    assert_eq!(ran.status.code(), Some(1), "{stderr}");
+    assert!(
+        stderr.contains("the endpoint cloud refused its key (401)")
+            && stderr.contains("the key in CLOUD_KEY"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains(KEY) && !stderr.contains(&url), "{stderr}");
+    // No journal at all, or one with no session in it.
+    let journal = std::fs::read_to_string(project.join(".tenaz/journal.jsonl")).unwrap_or_default();
+    assert!(!journal.contains(r#""role":"#), "{journal}");
+}
+
+/// `tenaz run --no-proxy` is refused for such a run, and `run.json` is
+/// left as it was: no later run has to undo it.
+#[test]
+fn no_proxy_is_refused_and_not_saved() {
+    let work = tempfile::tempdir().unwrap();
+    let project = init_with_cloud_reviewer(work.path(), "http://127.0.0.1:9/v1");
+    let pinned = project.join(".tenaz/run.json");
+    let before = std::fs::read(&pinned).unwrap();
+    let ran = tenaz()
+        .env("CLOUD_KEY", KEY)
+        .args(["run", "--no-proxy", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert_eq!(ran.status.code(), Some(1), "{stderr}");
+    assert!(stderr.contains("needs the engine proxy"), "{stderr}");
+    assert_eq!(std::fs::read(&pinned).unwrap(), before);
+}
