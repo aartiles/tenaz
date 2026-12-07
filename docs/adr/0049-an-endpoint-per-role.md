@@ -176,6 +176,15 @@ B, built in steps:
 - A token for the proxy itself. While a cloud session runs, any process
   on the machine that finds the proxy's port can spend the key through
   it, a command of the model's included.
+- Prompt caching on a cloud API. Anthropic's OpenAI-compatible API has
+  none; its own `/v1/messages` has it, and the proxy would have to
+  translate each request, its stream, tool calls, errors and usage to
+  reach it. The first real run would have cost about half with a cache
+  (`docs/COMPATIBILITY.md`): cents with Haiku 5.5, more with a larger
+  model. Anthropic also says that API is meant to test and compare
+  models, not as a long-term or production-ready solution, which a
+  native route would answer too. Worth its own ADR when a costly model
+  reviews.
 - A spending cap per endpoint. The journal gives the tokens per endpoint,
   which is enough to price a run; a cap that stops a run is a separate
   change.

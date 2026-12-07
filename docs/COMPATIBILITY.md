@@ -167,9 +167,18 @@ above), so a 32k context is the practical floor (`contextFloor`).
   `max_tokens` 16384 and `reasoning_effort` `medium`, which Anthropic
   accepted (it reports no reasoning tokens); the run pinned no
   temperature and fx sent none, so whether a pinned one is refused is
-  not tried. Anthropic reported no cached tokens through that API:
-  the 25 requests sent 570228 input tokens and got 13072 back, about
-  $0.064 at Haiku 5.5's prices, $0.009 a review. A review request took
+  not tried. Anthropic's docs say Claude 4.7 and later, Haiku 5.5
+  included, answer 400 to a `temperature` below 1 there, so a run that
+  pins one cannot give a role to them. Anthropic reported no cached
+  tokens through that API: the 25 requests sent 570228 input tokens and
+  got 13072 back, about $0.064 at Haiku 5.5's prices, $0.009 a review.
+  Its docs say that API has no prompt caching, which only its own
+  `/v1/messages` has, and Tenaz does not speak that API. With a cache,
+  each review's later requests would have read the earlier prefix at a
+  tenth of the price and written the rest at 1.25 times it: about $0.031
+  for the run instead of $0.064, by a count over its `requests.jsonl`.
+  Reviews 4 to 10 minutes apart, most over the 5-minute default
+  lifetime, would gain little from each other. A review request took
   2.7 s (median). `requests.jsonl` marks them `endpoint: anthropic`
   with no engine match, and `tenaz status` counts only the 260 local
   requests in its engine line. `tenaz status` named the reviewer's model
