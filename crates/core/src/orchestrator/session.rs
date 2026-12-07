@@ -9,14 +9,14 @@ use std::time::Duration;
 use crate::backlog::Backlog;
 use crate::briefing::without_map;
 use crate::lease::{LeaseError, LeaseManager};
-use crate::ledger::{JournalRecord, SessionRecord};
+use crate::ledger::{JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::ownership::builder_reverted_note;
 use crate::role::Role;
 use crate::session::{OUTPUT_LIMIT_LOWERED, SessionMetrics, WatchdogEvent};
 use crate::task::TaskId;
 
-use super::recovery::{Continuation, FailureCause, GiveUp, Recovery, Step};
+use super::recovery::{Continuation, GiveUp, Recovery, Step};
 use super::{RunError, Runner};
 
 mod harness;
@@ -31,7 +31,7 @@ pub(crate) use harness::{INVALID_CARDS, PASSING_CONFLICT, REFUSED_REOPENS};
 pub(crate) use harness::{
     INVALID_CARDS_NOTE, OWN_CHECKS_NOTE, PASSING_CONFLICT_NOTE, REFUSED_REOPENS_NOTE,
 };
-use reasons::{PromptLimit, give_up_reason, retry_notice, retry_reason};
+use reasons::{Failure, PromptLimit, give_up_reason, retry_notice, retry_reason};
 #[cfg(test)]
 pub(crate) use record::lowered_effort_note;
 
@@ -82,7 +82,12 @@ impl Runner {
         prompt: &str,
         ctx: &SessionCtx,
     ) -> Result<SessionResult, RunError> {
-        let mut recovery = Recovery::resuming(self.ledger.pending_continuation);
+        // Owned: the loop below needs `self` mutably.
+        let endpoint = self.endpoint_of(role);
+        let served_by = endpoint
+            .as_deref()
+            .map_or(ServedBy::Engine, ServedBy::Endpoint);
+        let mut recovery = Recovery::resuming(self.ledger.pending_continuation, served_by);
         // The last try of this session, which a stop during the next
         // swap pauses at, as a stop after it would.
         let mut last: Option<String> = None;
@@ -113,16 +118,20 @@ impl Runner {
                     self.capacity_wait(&label, role, ctx).await?;
                 }
                 Step::Retry { retry, cause } => {
-                    self.engine_backoff(&label, retry, cause).await;
+                    let failure = Failure { cause, served_by };
+                    self.retry_backoff(&label, retry, failure).await;
                     if self.stopping() {
                         return Err(self.pause(&label, role, ctx)?);
                     }
                     // The next session meets the engine as it is: a failure
-                    // there counts toward the same retries.
-                    let _ = self.wait_for_engine("after an engine error").await;
+                    // there counts toward the same retries. Another
+                    // endpoint's error says nothing of the engine.
+                    if served_by == ServedBy::Engine {
+                        let _ = self.wait_for_engine("after an engine error").await;
+                    }
                 }
                 Step::PromptRefused => return Err(self.prompt_refused(&result.record, role)),
-                Step::GiveUp(why) => return Err(self.give_up(&label, why)),
+                Step::GiveUp(why) => return Err(self.give_up(&label, role, why)),
             }
         }
     }
@@ -296,9 +305,24 @@ impl Runner {
         }
     }
 
-    /// The error that ends the run when a session keeps failing in the engine.
-    fn give_up(&self, label: &str, why: GiveUp) -> RunError {
-        RunError::EngineUnavailable(give_up_reason(label, why, self.ledger.context_cap))
+    /// The name of the endpoint that serves `role`; `None` for the run's
+    /// engine (ADR 0049).
+    fn endpoint_of(&self, role: Role) -> Option<String> {
+        match self.ledger.config.served_by(role) {
+            ServedBy::Engine => None,
+            ServedBy::Endpoint(name) => Some(name.to_owned()),
+        }
+    }
+
+    /// The error that ends the run when a session of `role` keeps failing:
+    /// in the endpoint that serves it, which it names, else in the engine.
+    fn give_up(&self, label: &str, role: Role, why: GiveUp) -> RunError {
+        let served_by = self.ledger.config.served_by(role);
+        let reason = give_up_reason(label, why, self.ledger.cap_for(role), served_by);
+        match served_by {
+            ServedBy::Endpoint(name) => RunError::EndpointUnavailable(format!("{name}: {reason}")),
+            ServedBy::Engine => RunError::EngineUnavailable(reason),
+        }
     }
 
     /// Records a pause during `label` and returns the error that unwinds the run.
@@ -437,20 +461,21 @@ impl Runner {
         Ok(true)
     }
 
-    /// Waits before rerunning a session the engine failed: the base backoff,
-    /// doubling per retry up to 15 minutes, cut short by a pause.
-    async fn engine_backoff(&mut self, label: &str, retry: u32, cause: FailureCause) {
+    /// Waits before rerunning a session the engine, or its endpoint,
+    /// failed: the base backoff, doubling per retry up to 15 minutes, cut
+    /// short by a pause.
+    async fn retry_backoff(&mut self, label: &str, retry: u32, failure: Failure<'_>) {
         let wait = (self.params.engine_retry_base_sec * 2u64.pow(retry)).min(900);
         self.journal(JournalRecord::EngineRetry {
             label: label.to_owned(),
             retry: retry + 1,
             wait_s: wait,
-            cause: Some(cause.as_str().to_owned()),
+            cause: Some(failure.cause.as_str().to_owned()),
         });
-        let what = retry_reason(cause);
+        let what = retry_reason(failure);
         self.log(&format!("  {label}: {what}; retrying the same session in {wait} s ({}/{}, not counted as an attempt)", retry + 1, self.params.engine_retries));
         if retry == 0
-            && let Some(notice) = retry_notice(cause)
+            && let Some(notice) = retry_notice(failure)
         {
             self.notify(&notice);
         }

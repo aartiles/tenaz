@@ -2,7 +2,7 @@
 //! the reverts of out-of-role changes, and the record.
 
 use crate::effort::SessionEffort;
-use crate::ledger::{Inflight, JournalRecord, SessionRecord};
+use crate::ledger::{Inflight, JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::metrics::{RequestRecord, engine_summary};
 use crate::orchestrator::phases::PlannerSession;
@@ -238,7 +238,11 @@ impl Runner {
         self.log(&format!(
             "Session {} {} after {} turns, peak context {}",
             record.label,
-            outcome(record.ok, metrics),
+            outcome(
+                record.ok,
+                metrics,
+                self.ledger.config.served_by(record.role)
+            ),
             metrics.turns,
             metrics.context_peak
         ));
@@ -320,13 +324,18 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
     }
 }
 
-/// How a session that was `ok` (or not) ended, for its log line.
-fn outcome(ok: bool, metrics: &SessionMetrics) -> String {
+/// How a session that was `ok` (or not) ended, for its log line. Out of
+/// memory is that of what `served_by` names: the engine or an endpoint
+/// (ADR 0049).
+fn outcome(ok: bool, metrics: &SessionMetrics, served_by: ServedBy<'_>) -> String {
     if ok {
         return "settled".to_owned();
     }
     let why = if metrics.engine_out_of_memory && metrics.abort_reason.is_none() {
-        "engine out of memory".to_owned()
+        match served_by {
+            ServedBy::Engine => "engine out of memory".to_owned(),
+            ServedBy::Endpoint(name) => format!("endpoint {name} out of memory"),
+        }
     } else {
         metrics
             .stop_cause()
@@ -362,7 +371,10 @@ mod tests {
 
     #[test]
     fn a_clean_session_settled() {
-        assert_eq!(outcome(true, &SessionMetrics::default()), "settled");
+        assert_eq!(
+            outcome(true, &SessionMetrics::default(), ServedBy::Engine),
+            "settled"
+        );
     }
 
     #[test]
@@ -372,7 +384,7 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (loop)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (loop)");
     }
 
     #[test]
@@ -381,12 +393,15 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (1)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (1)");
     }
 
     #[test]
     fn a_failed_session_that_says_nothing_gives_no_reason() {
-        assert_eq!(outcome(false, &SessionMetrics::default()), "failed ()");
+        assert_eq!(
+            outcome(false, &SessionMetrics::default(), ServedBy::Engine),
+            "failed ()"
+        );
     }
 
     #[test]
@@ -396,7 +411,7 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (error)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (error)");
     }
 
     /// In the Lotion Pump run such sessions read "failed (toolUse)": fx
@@ -409,12 +424,19 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (engine out of memory)");
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Engine),
+            "failed (engine out of memory)"
+        );
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Endpoint("cloud")),
+            "failed (endpoint cloud out of memory)"
+        );
         let aborted = SessionMetrics {
             abort_reason: Some("loop".to_owned()),
             ..metrics
         };
-        assert_eq!(outcome(false, &aborted), "failed (loop)");
+        assert_eq!(outcome(false, &aborted, ServedBy::Engine), "failed (loop)");
     }
 
     #[test]

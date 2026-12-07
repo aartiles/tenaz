@@ -1,9 +1,8 @@
 //! The context budget of a session: a share of its model's window, under
 //! one cap for the run once the engine has run out of memory, lowered and
 //! raised again as the engine holds. The cap holds back only the roles the
-//! run's engine serves (ADR 0049), and only their sessions raise or lift
-//! it. Another endpoint's error that its context is too long still lowers
-//! it, a known gap.
+//! run's engine serves (ADR 0049), and only their sessions lower, raise or
+//! lift it.
 
 use super::Ledger;
 use crate::role::Role;

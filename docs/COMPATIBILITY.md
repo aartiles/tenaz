@@ -160,12 +160,13 @@ above), so a 32k context is the practical floor (`contextFloor`).
   out); an ACP agent starts through `/usr/bin/env -u NAME`,
   tested with a shell-script agent only, never fx, OpenCode, Qwen Code
   or dsh. The key stays in Tenaz's own environment, where a process of
-  the same user may still read it. An endpoint's errors read as the
-  engine's: one not reached, or that answers 502, 503 or 504 or that it
-  is out of memory, as the engine down, so recovery would wait for,
-  check or restart the local engine, and one that says its context is
-  too long lowers the run's context cap, for the engine's roles alone:
-  its own rerun, under no cap, overflows again until the run gives up.
+  the same user may still read it. An endpoint's errors are rerun with
+  the engine's backoff and retries, whatever they are: a cloud API's
+  rate limit (429) or a context too long for the model is rerun as it
+  is, and no run has shown whether that is right. After two such
+  sessions in a row whose harness ended before it reached the endpoint,
+  the run checks, and with a lease loads, the local engine to decide
+  whether to blame the harness.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

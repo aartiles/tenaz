@@ -90,6 +90,10 @@ pub enum RunError {
     /// Engine failures exhausted their retries: the run blocks.
     #[error("engine unavailable: {0}")]
     EngineUnavailable(String),
+    /// Another endpoint's errors exhausted their retries (ADR 0049): the
+    /// run blocks.
+    #[error("endpoint unavailable: {0}")]
+    EndpointUnavailable(String),
     /// The harness keeps ending before it reaches an engine that serves:
     /// the run blocks.
     #[error("harness failed: {0}")]
@@ -620,6 +624,9 @@ impl Runner {
             }
             Err(RunError::EngineUnavailable(reason)) => self.block(&format!(
                 "engine unavailable: {reason}. Fix the engine, then run with --resume"
+            )),
+            Err(RunError::EndpointUnavailable(reason)) => self.block(&format!(
+                "endpoint unavailable: {reason}. Check the endpoint and its key, then run with --resume"
             )),
             Err(RunError::HarnessFailed(reason)) => self.block(&format!(
                 "harness failed: {reason}. Fix the harness, then run with --resume"

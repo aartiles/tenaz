@@ -2,6 +2,8 @@
 //! engine: the dial names it while that role's harness runs, and names
 //! none before any harness closes (ADR 0049).
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -15,32 +17,40 @@ use crate::metrics::EngineCounters;
 use crate::metrics::RequestRecord;
 use crate::orchestrator::{Deps, RunError, RunOptions};
 use crate::ports::{
-    EngineMetricsSource, Harness, HarnessError, HarnessInfo, PermissionDecision, Session,
-    SessionExit, SessionSpec,
+    EngineAdapter, EngineError, EngineMetricsSource, Harness, HarnessError, HarnessInfo,
+    ModelState, PermissionDecision, Session, SessionExit, SessionSpec,
 };
 use crate::role::Role;
-use crate::session::SessionEvent;
+use crate::session::{SessionEvent, StopReason, Usage};
 use crate::testing::{ScriptedHarness, SnapshotVcs, VirtualClock};
 
 /// What the dial named, by session label.
 type Readings = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-/// How the reviewer's sessions go.
+/// How the sessions of the role on the endpoint `cloud` go.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Reviewer {
+enum Cloud {
     Works,
     /// Its agent does not start.
     FailsToOpen,
     /// Its agent starts, then refuses the first prompt.
     FailsOnceOpen,
+    /// Every request it sends fails at its endpoint with [`ENDPOINT_ERROR`].
+    Errs,
 }
+
+/// What the endpoint answers when [`Cloud::Errs`]: a context
+/// too long, as an engine out of memory would say it.
+const ENDPOINT_ERROR: &str = "503: not enough memory; Maximum context: 60000 tokens";
 
 /// The scripted harness, keeping what the dial named as each session
 /// opened, as it was prompted (when it sends its requests) and as it
 /// closed.
 struct Recording {
     scripted: ScriptedHarness,
-    reviewer: Reviewer,
+    /// The role on the endpoint `cloud`.
+    role: Role,
+    cloud: Cloud,
     dial: EndpointDial,
     opened: Readings,
     prompted: Readings,
@@ -59,8 +69,8 @@ impl Harness for Recording {
             .lock()
             .unwrap()
             .push((label.clone(), self.dial.current()));
-        let reviewer = label.contains("reviewer");
-        if reviewer && self.reviewer == Reviewer::FailsToOpen {
+        let on_cloud = label.contains(&format!("-{}", self.role.as_str()));
+        if on_cloud && self.cloud == Cloud::FailsToOpen {
             return Err(HarnessError::Spawn(
                 "the reviewer's agent did not start".into(),
             ));
@@ -69,7 +79,9 @@ impl Harness for Recording {
         Ok(Box::new(Closing {
             inner,
             label,
-            fails: reviewer && self.reviewer == Reviewer::FailsOnceOpen,
+            fails: on_cloud && self.cloud == Cloud::FailsOnceOpen,
+            errs: on_cloud && self.cloud == Cloud::Errs,
+            events: VecDeque::new(),
             dial: self.dial.clone(),
             prompted: self.prompted.clone(),
             closed: self.closed.clone(),
@@ -78,12 +90,15 @@ impl Harness for Recording {
 }
 
 /// A scripted session that notes what the dial named when it was
-/// prompted and when it was closed, and refuses its first prompt when it
-/// `fails`.
+/// prompted and when it was closed, refuses its first prompt when it
+/// `fails`, and answers each with its endpoint's error when it `errs`.
 struct Closing {
     inner: Box<dyn Session>,
     label: String,
     fails: bool,
+    errs: bool,
+    /// The events of an error, played before the inner session's.
+    events: VecDeque<SessionEvent>,
     dial: EndpointDial,
     prompted: Readings,
     closed: Readings,
@@ -99,11 +114,31 @@ impl Session for Closing {
         if self.fails {
             return Err(HarnessError::Protocol("the agent went away".into()));
         }
+        if self.errs {
+            self.events.extend([
+                SessionEvent::TurnStart,
+                SessionEvent::MessageEnd {
+                    usage: Usage::default(),
+                    stop_reason: StopReason::Error,
+                    error_message: Some(ENDPOINT_ERROR.to_owned()),
+                    thinking_chars: 0,
+                    text: String::new(),
+                    server: None,
+                    sent: None,
+                },
+                SessionEvent::TurnEnd,
+                SessionEvent::Settled { aborted: false },
+            ]);
+            return Ok(());
+        }
         self.inner.prompt(text).await
     }
 
     async fn next_event(&mut self) -> Option<SessionEvent> {
-        self.inner.next_event().await
+        match self.events.pop_front() {
+            Some(event) => Some(event),
+            None => self.inner.next_event().await,
+        }
     }
 
     async fn steer(&mut self, text: &str) -> Result<(), HarnessError> {
@@ -141,7 +176,39 @@ impl EngineMetricsSource for Counters {
     }
 }
 
-/// A run with the reviewer on the endpoint `cloud`, played to its end
+/// An engine that serves the run's model and counts how often it was
+/// asked to list its models: the engine check.
+#[derive(Default)]
+struct Probed {
+    checks: AtomicU32,
+}
+
+#[async_trait]
+impl EngineAdapter for Probed {
+    fn name(&self) -> &str {
+        "probed"
+    }
+
+    async fn models(&self) -> Result<Vec<ModelState>, EngineError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
+        Ok(vec![ModelState {
+            id: "fake".into(),
+            loaded: true,
+            ready: true,
+            context_length: None,
+        }])
+    }
+
+    async fn load(&self, _model: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+
+    async fn unload(&self, _model: &str) -> Result<(), EngineError> {
+        Ok(())
+    }
+}
+
+/// A run with the harness's role on the endpoint `cloud`, played to its end
 /// over `harness`, with the dial on its deps and the engine's counters
 /// readable; whether it ended well.
 async fn played(
@@ -149,17 +216,28 @@ async fn played(
     vcs: Arc<SnapshotVcs>,
     harness: Arc<Recording>,
 ) -> Result<(), RunError> {
+    played_on(project, vcs, harness, None).await
+}
+
+/// [`played`], with `engine` asked whether it serves the run's models.
+async fn played_on(
+    project: &crate::project::Project,
+    vcs: Arc<SnapshotVcs>,
+    harness: Arc<Recording>,
+    engine: Option<Arc<dyn EngineAdapter>>,
+) -> Result<(), RunError> {
     let mut ledger = project.load_ledger().unwrap();
     ledger.config.endpoints = Endpoints::one(
         "cloud",
         "https://api.example.com/v1",
         "CLOUD_KEY",
-        &[Role::Reviewer],
+        &[harness.role],
     );
     project.save_ledger(&ledger).unwrap();
     let deps = Deps {
         endpoint: Some(harness.dial.clone()),
         engine_metrics: Some(Arc::new(Counters)),
+        engine,
         ..deps(project, vcs, harness.clone(), Arc::new(VirtualClock::new()))
     };
     try_run(
@@ -171,10 +249,17 @@ async fn played(
     .await
 }
 
-fn recording(reviewer: Reviewer) -> Arc<Recording> {
+/// The scripted harness, with the reviewer on `cloud`.
+fn recording(cloud: Cloud) -> Arc<Recording> {
+    recording_for(Role::Reviewer, cloud)
+}
+
+/// The scripted harness, with `role` on `cloud`.
+fn recording_for(role: Role, cloud: Cloud) -> Arc<Recording> {
     Arc::new(Recording {
         scripted: ScriptedHarness::default(),
-        reviewer,
+        role,
+        cloud,
         dial: EndpointDial::new(),
         opened: Readings::default(),
         prompted: Readings::default(),
@@ -190,7 +275,7 @@ fn recording(reviewer: Reviewer) -> Arc<Recording> {
 async fn the_reviewer_s_harness_runs_while_the_dial_names_its_endpoint() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &[]);
-    let harness = recording(Reviewer::Works);
+    let harness = recording(Cloud::Works);
     played(&project, vcs, harness.clone()).await.unwrap();
 
     let opened = harness.opened.lock().unwrap().clone();
@@ -234,7 +319,7 @@ async fn the_reviewer_s_harness_runs_while_the_dial_names_its_endpoint() {
 async fn the_reviewer_s_requests_are_recorded_with_its_endpoint_and_no_engine_counters() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &[]);
-    played(&project, vcs, recording(Reviewer::Works))
+    played(&project, vcs, recording(Cloud::Works))
         .await
         .unwrap();
 
@@ -283,7 +368,7 @@ async fn the_reviewer_s_requests_are_recorded_with_its_endpoint_and_no_engine_co
 async fn an_agent_that_fails_to_start_leaves_no_endpoint_named() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &[]);
-    let harness = recording(Reviewer::FailsToOpen);
+    let harness = recording(Cloud::FailsToOpen);
     let ended = played(&project, vcs, harness.clone()).await;
     assert!(
         matches!(ended, Err(RunError::Harness(HarnessError::Spawn(_)))),
@@ -304,7 +389,7 @@ async fn an_agent_that_fails_to_start_leaves_no_endpoint_named() {
 async fn a_session_that_fails_closes_with_no_endpoint_named() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &[]);
-    let harness = recording(Reviewer::FailsOnceOpen);
+    let harness = recording(Cloud::FailsOnceOpen);
     let ended = played(&project, vcs, harness.clone()).await;
     assert!(
         matches!(ended, Err(RunError::Harness(HarnessError::Protocol(_)))),
@@ -320,5 +405,104 @@ async fn a_session_that_fails_closes_with_no_endpoint_named() {
     assert!(
         reviewers.iter().all(|(_, named)| named.is_none()),
         "{closed:?}"
+    );
+}
+
+/// A reviewer whose endpoint keeps failing, with an error that would read
+/// as the engine out of memory and holding 60000 tokens, is rerun as the
+/// endpoint's: the run's cap stays, the engine is not checked between the
+/// reruns, and the run blocks naming the endpoint (ADR 0049).
+#[tokio::test(start_paused = true)]
+async fn an_endpoint_s_errors_are_its_own_not_the_engine_s() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let engine = Arc::new(Probed::default());
+    let harness = recording(Cloud::Errs);
+    let ended = played_on(&project, vcs, harness, Some(engine.clone())).await;
+    assert!(ended.is_ok(), "{ended:?}");
+
+    let journal: Vec<JournalRecord> = project.journal().into_iter().map(|e| e.record).collect();
+    let retries: Vec<(&str, Option<&str>)> = journal
+        .iter()
+        .filter_map(|r| match r {
+            JournalRecord::EngineRetry { label, cause, .. } => {
+                Some((label.as_str(), cause.as_deref()))
+            }
+            _ => None,
+        })
+        .collect();
+    let ledger = project.load_ledger().unwrap();
+    let allowed = ledger.params.engine_retries;
+    assert_eq!(retries.len(), allowed as usize, "{retries:?}");
+    for (label, cause) in &retries {
+        assert!(label.contains("-reviewer-"), "{label}");
+        assert_eq!(*cause, Some("endpoint"), "{label}");
+    }
+    let caps: Vec<_> = journal
+        .iter()
+        .filter(|r| matches!(r, JournalRecord::ContextCap { .. }))
+        .collect();
+    assert!(caps.is_empty(), "{caps:#?}");
+    assert_eq!(ledger.context_cap, None);
+    let reason = ledger.blocked_reason.clone().unwrap_or_default();
+    let gave_up = format!(
+        "endpoint unavailable: cloud: {} sessions in a row on their endpoint failed",
+        allowed + 1
+    );
+    assert!(reason.starts_with(&gave_up), "{reason}");
+    assert!(
+        reason.ends_with("Check the endpoint and its key, then run with --resume"),
+        "{reason}"
+    );
+    // The engine check before the first session is the only time the run
+    // asks the engine: no rerun waits for it.
+    assert_eq!(engine.checks.load(Ordering::SeqCst), 1);
+    // The log names the endpoint, not the engine, for each failed session
+    // and each rerun.
+    let log = project.read_private("orchestrator.log").unwrap();
+    let reruns = log
+        .matches("error from the endpoint cloud; retrying")
+        .count();
+    assert_eq!(reruns, allowed as usize, "{log}");
+    assert!(
+        log.contains("failed (endpoint cloud out of memory)"),
+        "{log}"
+    );
+    assert!(!log.contains("engine out of memory"), "{log}");
+}
+
+/// A builder whose endpoint keeps failing blocks the run as that
+/// endpoint's, and keeps its attempt: the task did not fail, its server
+/// did.
+#[tokio::test(start_paused = true)]
+async fn a_builder_whose_endpoint_fails_keeps_its_attempt() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let harness = recording_for(Role::Builder, Cloud::Errs);
+    let ended = played(&project, vcs, harness).await;
+    assert!(ended.is_ok(), "{ended:?}");
+
+    let builder_reruns = project
+        .journal()
+        .into_iter()
+        .filter(|e| match &e.record {
+            JournalRecord::EngineRetry { label, cause, .. } => {
+                label.contains("-builder-") && cause.as_deref() == Some("endpoint")
+            }
+            _ => false,
+        })
+        .count();
+    assert!(builder_reruns > 0, "no builder session was rerun");
+    let ledger = project.load_ledger().unwrap();
+    let reason = ledger.blocked_reason.unwrap_or_default();
+    assert!(
+        reason.starts_with("endpoint unavailable: cloud: "),
+        "{reason}"
+    );
+    let backlog = project.load_backlog().backlog;
+    let attempts: Vec<u32> = backlog.cards().map(|c| c.attempts).collect();
+    assert!(
+        !attempts.is_empty() && attempts.iter().all(|a| *a == 0),
+        "{attempts:?}"
     );
 }

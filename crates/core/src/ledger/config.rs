@@ -10,6 +10,15 @@ use crate::ports::SessionModel;
 use crate::role::Role;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
 
+/// What serves a role's sessions: the run's engine, or the endpoint of
+/// that name (ADR 0049). A session's errors, and its out of memory, are
+/// its server's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServedBy<'a> {
+    Engine,
+    Endpoint(&'a str),
+}
+
 /// The model and harness a run is pinned to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,10 +98,18 @@ impl ModelConfig {
         ids
     }
 
+    /// What serves `role`: the run's engine, or another endpoint
+    /// (ADR 0049).
+    pub fn served_by(&self, role: Role) -> ServedBy<'_> {
+        self.endpoints
+            .for_role(role)
+            .map_or(ServedBy::Engine, |(name, _)| ServedBy::Endpoint(name))
+    }
+
     /// Whether the run's engine serves `role`, not another endpoint
     /// (ADR 0049).
     pub fn engine_serves(&self, role: Role) -> bool {
-        self.endpoints.for_role(role).is_none()
+        self.served_by(role) == ServedBy::Engine
     }
 
     /// The models of the roles the run's engine serves.

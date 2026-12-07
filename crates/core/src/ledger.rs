@@ -18,7 +18,7 @@ mod budget;
 mod config;
 mod current;
 pub use budget::CapRaise;
-pub use config::ModelConfig;
+pub use config::{ModelConfig, ServedBy};
 pub use current::{AttemptJobs, CurrentTask, StoppedAttempt, VerifyFailure};
 
 /// Where the run is.
@@ -716,8 +716,10 @@ pub enum JournalRecord {
         retry: u32,
         wait_s: u64,
         /// `engine` (the engine failed a request, out of memory included,
-        /// even when the harness exited after it) or `harness` (the harness
-        /// ended early with no engine error before it).
+        /// even when the harness exited after it), `endpoint` (another
+        /// endpoint that serves the session's role failed it, ADR 0049) or
+        /// `harness` (the harness ended early with no engine error before
+        /// it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<String>,
     },

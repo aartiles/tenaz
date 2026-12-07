@@ -147,7 +147,7 @@ fn an_image_continuation_gets_the_digest_too() {
 /// the pause; a continuation of it hears of the sessions since.
 #[test]
 fn after_a_pause_the_digest_covers_the_sessions_since() {
-    let mut recovery = Recovery::resuming(true);
+    let mut recovery = Recovery::resuming(true, ServedBy::Engine);
     assert_eq!(recovery.note(), CONTINUATION);
     let step = recovery.next(
         &context_stop_after("src/b.js", "B."),

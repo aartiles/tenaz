@@ -478,6 +478,7 @@ impl Runner {
         if let Err(
             RunError::Paused(_)
             | RunError::EngineUnavailable(_)
+            | RunError::EndpointUnavailable(_)
             | RunError::HarnessFailed(_)
             | RunError::PromptTooLarge(_),
         ) = &result
