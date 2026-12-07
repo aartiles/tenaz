@@ -399,15 +399,26 @@ impl Endpoints {
     /// `roles` served by one endpoint, `name`, at `url`, with its key in
     /// `key_env`.
     pub fn one(name: &str, url: &str, key_env: &str, roles: &[Role]) -> Self {
-        let endpoint = Endpoint {
-            url: url.into(),
-            key_env: key_env.into(),
-        };
-        Endpoints::checked(
-            BTreeMap::from([(name.to_owned(), endpoint)]),
-            roles.iter().map(|r| (*r, name.to_owned())).collect(),
-        )
-        .expect("one endpoint serving roles is consistent")
+        Self::several(&[(name, url, key_env, roles)])
+    }
+
+    /// Several endpoints, each `(name, url, key_env, roles)`.
+    pub fn several(endpoints: &[(&str, &str, &str, &[Role])]) -> Self {
+        let declared = endpoints
+            .iter()
+            .map(|(name, url, key_env, _)| {
+                let endpoint = Endpoint {
+                    url: (*url).into(),
+                    key_env: (*key_env).into(),
+                };
+                ((*name).to_owned(), endpoint)
+            })
+            .collect();
+        let by_role = endpoints
+            .iter()
+            .flat_map(|(name, _, _, roles)| roles.iter().map(|r| (*r, (*name).to_owned())))
+            .collect();
+        Endpoints::checked(declared, by_role).expect("endpoints serving roles are consistent")
     }
 }
 

@@ -120,6 +120,38 @@ mod tests {
         );
     }
 
+    /// An endpoint is asked only for the models of the roles it serves:
+    /// `cloud` need not list the builder's, which `other` serves.
+    #[test]
+    fn an_endpoint_need_not_list_another_endpoint_s_models() {
+        let mut config = cloud_reviewer();
+        let builder = RoleModel {
+            model: "other/b".into(),
+            id: "b".into(),
+            context_window: 65_536,
+            input: vec!["text".into()],
+        };
+        config.role_models.insert(Role::Builder, builder);
+        config.endpoints = Endpoints::several(&[
+            (
+                "cloud",
+                "https://api.example.com/v1",
+                "CLOUD_KEY",
+                &[Role::Reviewer],
+            ),
+            (
+                "other",
+                "https://other.example.com/v1",
+                "OTHER_KEY",
+                &[Role::Builder],
+            ),
+        ]);
+        let listed = Ok(vec!["frontier".to_owned()]);
+        assert_eq!(refusal(&config, "cloud", "CLOUD_KEY", listed), None);
+        let listed = Ok(vec!["b".to_owned()]);
+        assert_eq!(refusal(&config, "other", "OTHER_KEY", listed), None);
+    }
+
     #[test]
     fn an_endpoint_that_does_not_list_a_role_s_model_names_it() {
         let listed = Ok(vec!["other".to_owned()]);

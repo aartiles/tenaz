@@ -108,6 +108,24 @@ fn init_gives_run_as_next_step_and_names_the_keys_variables() {
     assert!(!said.contains("endpoints' keys"), "{said}");
 }
 
+/// Every file under `dir` that contains the test key.
+fn files_with_key(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(files_with_key(&path));
+        } else if std::fs::read(&path)
+            .unwrap()
+            .windows(KEY.len())
+            .any(|w| w == KEY.as_bytes())
+        {
+            found.push(path);
+        }
+    }
+    found
+}
+
 fn run(project: &Path) -> std::process::Output {
     tenaz()
         .env("CLOUD_KEY", KEY)
@@ -152,6 +170,19 @@ fn a_run_with_a_reviewer_on_another_endpoint_completes() {
         let on_cloud = session.get("endpoint") == Some(&serde_json::json!("cloud"));
         assert_eq!(on_cloud, session["role"] == "reviewer", "{session}");
     }
+    // The key is in no file the run wrote, in the project or beside it
+    // (run.json, the journal, the run's logs), nor in a commit.
+    assert_eq!(files_with_key(work.path()), Vec::<PathBuf>::new());
+    let history = std::process::Command::new("git")
+        .args(["log", "-p", "--all"])
+        .current_dir(&project)
+        .output()
+        .unwrap();
+    assert!(history.status.success(), "git log failed");
+    assert!(
+        !String::from_utf8_lossy(&history.stdout).contains(KEY),
+        "a commit holds the key"
+    );
 }
 
 /// The key goes in the clear to an endpoint on this machine, so the check
@@ -194,6 +225,40 @@ fn a_plain_http_endpoint_is_checked_directly_not_through_http_proxy() {
     );
 }
 
+/// The processes a run starts do not get the key's variable: here git,
+/// whose hook writes out the environment it was given.
+#[test]
+fn a_run_starts_no_process_with_the_key_s_variable() {
+    let (url, _) = cloud("200 OK", r#"{"object":"list","data":[{"id":"frontier"}]}"#);
+    let work = tempfile::tempdir().unwrap();
+    let (project, _) = init_with_cloud_reviewer(work.path(), &url);
+    let hooks = work.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let seen = work.path().join("hook-env");
+    let hook = hooks.join("post-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\nenv >> '{}'\n", seen.display())).unwrap();
+    std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let ran = tenaz()
+        .env("CLOUD_KEY", KEY)
+        .env("GIT_CONFIG_COUNT", "1")
+        .env("GIT_CONFIG_KEY_0", "core.hooksPath")
+        .env("GIT_CONFIG_VALUE_0", &hooks)
+        .args(["run", "--project"])
+        .arg(&project)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "{stderr}");
+    // The hook runs only if git is given the run's GIT_CONFIG_* variables.
+    let env = std::fs::read_to_string(&seen).expect("git ran the hook");
+    assert!(env.lines().any(|l| l == "GIT_CONFIG_COUNT=1"));
+    let leaked: Vec<&str> = env
+        .lines()
+        .filter(|l| l.starts_with("CLOUD_KEY=") || l.contains(KEY))
+        .collect();
+    assert_eq!(leaked, Vec::<&str>::new());
+}
+
 /// An endpoint that refuses its key stops the run before its first
 /// session, naming the key's variable, never the key or the URL.
 #[test]
@@ -211,7 +276,12 @@ fn a_run_whose_endpoint_refuses_its_key_stops_before_any_session() {
             && stderr.contains("the key in CLOUD_KEY"),
         "{stderr}"
     );
-    assert!(!stderr.contains(KEY) && !stderr.contains(&url), "{stderr}");
+    let port = url.trim_end_matches("/v1").rsplit(':').next().unwrap();
+    assert!(
+        !stderr.contains(KEY) && !stderr.contains(&format!(":{port}")),
+        "{stderr}"
+    );
+    assert_eq!(files_with_key(work.path()), Vec::<PathBuf>::new());
     // No journal at all, or one with no session in it.
     let journal = std::fs::read_to_string(project.join(".tenaz/journal.jsonl")).unwrap_or_default();
     assert!(!journal.contains(r#""role":"#), "{journal}");

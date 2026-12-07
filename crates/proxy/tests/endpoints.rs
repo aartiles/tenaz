@@ -131,6 +131,11 @@ async fn chat(handle: &ProxyHandle, effort: Option<&str>) -> u16 {
 
 /// Sends `request` through the proxy as a harness does; the status it gets.
 async fn send(handle: &ProxyHandle, request: &serde_json::Value) -> u16 {
+    reply(handle, request).await.status().as_u16()
+}
+
+/// Sends `request` through the proxy as a harness does; the reply it gets.
+async fn reply(handle: &ProxyHandle, request: &serde_json::Value) -> reqwest::Response {
     reqwest::Client::new()
         .post(format!("{}/chat/completions", handle.base_url()))
         .bearer_auth("none")
@@ -138,8 +143,6 @@ async fn send(handle: &ProxyHandle, request: &serde_json::Value) -> u16 {
         .send()
         .await
         .unwrap()
-        .status()
-        .as_u16()
 }
 
 fn taken(seen: &Seen) -> Vec<Hit> {
@@ -381,7 +384,16 @@ async fn an_endpoint_not_reached_is_named_without_its_url() {
     let (handle, dial, events) = start(engine, base).await;
     dial.set(Some("cloud".to_owned()));
 
-    assert_eq!(chat(&handle, None).await, 502);
+    let request = serde_json::json!({"messages": [{"role": "user", "content": "go on"}]});
+    let answer = reply(&handle, &request).await;
+    assert_eq!(answer.status().as_u16(), 502);
+    // What the harness reads, and may log, names the endpoint alone.
+    let body = answer.text().await.unwrap();
+    assert!(body.contains("endpoint cloud"), "{body}");
+    assert!(
+        !body.contains("secret-path") && !body.contains("sk-test") && !body.contains("127.0.0.1"),
+        "{body}"
+    );
     assert!(taken(&at_engine).is_empty());
     let events = events.lock().unwrap();
     assert!(
@@ -390,6 +402,7 @@ async fn an_endpoint_not_reached_is_named_without_its_url() {
             [ProxyEvent::EngineError { message, .. }]
                 if message.starts_with("engine unreachable: endpoint cloud: ")
                     && !message.contains("secret-path")
+                    && !message.contains("sk-test")
                     && message.len() > "engine unreachable: endpoint cloud: error sending request".len()
         ),
         "{events:?}"
