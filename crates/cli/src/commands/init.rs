@@ -123,8 +123,7 @@ pub(crate) struct InitArgs {
     pub(crate) context_windows_for: Vec<String>,
     /// An endpoint other than the engine at --base-url, `NAME=URL`
     /// (repeatable), such as a cloud API: https://, or http:// to this
-    /// machine alone; needs --endpoint-key and --endpoint-for. Not run
-    /// yet (ADR 0049).
+    /// machine alone; needs --endpoint-key and --endpoint-for (ADR 0049).
     #[arg(long = "endpoint", value_name = "NAME=URL")]
     pub(crate) endpoints: Vec<String>,
     /// The environment variable that holds an --endpoint's key, `NAME=ENV`

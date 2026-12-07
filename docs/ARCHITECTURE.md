@@ -8,7 +8,9 @@ crates/
   core/      tenaz-core      domain + ports + orchestration. No process, network or git code.
   adapters/  tenaz-adapters  git, verify and heavy-job runners, macOS memory probe, notifier, engine adapters
                            (generic commands, a load API as Sushi's), media adapters (ComfyUI, OpenAI Images, a 3D API),
-                           Prometheus metrics.
+                           Prometheus metrics, the check of another endpoint's models (ADR 0049),
+                           the HTTP clients (`http`: the system's certificates, a direct one for a
+                           key sent in the clear).
   proxy/     tenaz-proxy     OpenAI-compatible reverse proxy: per-request usage, hold while swapping,
                            engine error messages, tool-argument repair, the session's
                            role's reasoning effort (ADR 0042), lowered after a cut reply,

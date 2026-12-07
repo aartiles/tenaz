@@ -122,5 +122,5 @@ ADR 0049 lets a role be served by an endpoint other than the run's
 engine, such as a cloud API, routed by the proxy. "One engine per run"
 still holds for every local model: the other endpoints are never loaded,
 unloaded, swapped or capped. The engine check leaves their models out;
-before the first session each endpoint is asked to list its own. ADR 0049 takes
-up the part of option D that needed an upstream per session.
+before the first session each endpoint is asked to list its own. ADR
+0049 takes up the part of option D that needed an upstream per session.

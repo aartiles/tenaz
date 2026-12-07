@@ -115,13 +115,13 @@ in the middle of an unattended run.
   engine check, the lease and `--swap-models` leave its models out: a
   session on it is not swapped for, and leaves the resident model as it
   is, and `init` and `run` count only local models when they decide
-  whether a run can swap. Before the first session Tenaz asks each endpoint to list
-  its models, with its key, through a new port with a fake, and stops the
-  run when one does not list its role's model. That request also carries
-  `anthropic-version`, which Anthropic's model list needs, and it goes to
-  every endpoint rather than to Anthropic's host alone: a host test
-  would single out one vendor, and a server is expected to ignore a
-  header it does not know.
+  whether a run can swap. Before the first session Tenaz asks each
+  endpoint to list its models, with its key, through a new port with a
+  fake, and stops the run when one does not list its role's model. That
+  request also carries `anthropic-version`, which Anthropic's model list
+  needs, and it goes to every endpoint rather than to Anthropic's host
+  alone: a host test would single out one vendor, and a server is
+  expected to ignore a header it does not know.
 
 ### C. Give each harness the cloud provider directly
 
@@ -200,9 +200,10 @@ B, built in steps:
 - An unattended run can review with a frontier model while a local model
   builds, with any harness.
 - No key is written to `run.json`, the journal or a harness's
-  configuration, and none is in the environment of a process Tenaz
-  starts. The model can still read it from Tenaz's own environment. No log prints request headers; one that does must leave
-  `Authorization` out.
+  configuration, and none is in the environment of a process a run
+  starts. The model can still read it from Tenaz's own environment. No
+  log prints request headers; one that does must leave `Authorization`
+  out.
 - The binary grows by a TLS stack. It trusts the system's certificates
   (the keychain on macOS, the CA bundle on Linux), not a bundle of its
   own: a Linux system without a CA bundle reaches no `https://` server.

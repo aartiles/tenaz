@@ -199,20 +199,29 @@ above), so a 32k context is the practical floor (`contextFloor`).
   and OpenCode, Qwen Code and dsh were not tried. The key stays in
   Tenaz's own environment, where a process of the same user may still
   read it. The check before the first session asks `GET <url>/models`
-  with the key and wants the role's model id in the list. Anthropic's OpenAI-compatible API
-  (`https://api.anthropic.com/v1`) answers that request 400 without an
-  `anthropic-version` header, so the check sends one to every endpoint.
-  On 2026-12-07 `curl` showed the 400 and, with the header, a list with
-  `claude-haiku-5-5` in it, and a `POST /chat/completions` with the
-  Bearer key and no such header answered 200. `tenaz run` then passed
-  the check against Anthropic, with that model as the reviewer's, and
-  ran as above. No other cloud API has
-  been tried, and whether every OpenAI-compatible server ignores the
-  header is not checked. A cloud API that does not list models there, or lists them by
-  another id than the one the role was given, stops the run. The engine
-  check and the lease leave out such a role's model, and a swapping run
-  leaves the engine's model loaded for its session: tested with fake
-  engines only, not with Sushi or mlx-serve.
+  with the key and wants the role's model id in the list. Anthropic's
+  OpenAI-compatible API (`https://api.anthropic.com/v1`) answers that
+  request 400 without an `anthropic-version` header, so the check sends
+  one to every endpoint. On 2026-12-07 `curl` showed the 400 and, with
+  the header, a list with `claude-haiku-5-5` in it, and a `POST
+  /chat/completions` with the Bearer key and no such header answered
+  200. `tenaz run` then passed the check against Anthropic, with that
+  model as the reviewer's, and ran as above. No other cloud API has been
+  tried, and whether every OpenAI-compatible server ignores the header
+  is not checked. A cloud API that does not list models there, or lists
+  them by another id than the one the role was given, stops the run. The
+  engine check and the lease leave out such a role's model: the
+  2026-12-07 run's checks on Sushi passed without it. Unloads around a
+  job, and a swapping run leaving the engine's model loaded, are tested
+  with fake engines only, not with Sushi or mlx-serve. A role on another
+  endpoint cannot play the run's `--model` id (`init` refuses it as
+  naming the run's model), and one that shares a model id with a local
+  role must share its window. Upstreams that decode `%2f` or `;` in a
+  path are not guarded against. An ACP agent that is found but cannot
+  run fails through `env` with exit 127, its reason only in its stderr
+  log, and an agent path containing `=` is read by `env` as an
+  assignment. A key given as an `--endpoint` name is repeated in errors
+  that name the endpoint.
 - **Chrome's keychain dialog.** The protocol tells a check that starts
   Chrome or Chromium to pass it `--use-mock-keychain`. No run has used
   that line yet: whether models follow it, and whether fx's sandbox is

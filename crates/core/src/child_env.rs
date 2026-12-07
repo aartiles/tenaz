@@ -55,8 +55,8 @@ fn kept_out() -> Vec<String> {
 }
 
 /// `program`, to be started without the variables kept out. A variable
-/// the caller then sets with `env` is passed: no caller sets a key's. For tokio, convert
-/// it with tokio's `Command::from`.
+/// the caller then sets with `env` is passed: no caller sets a key's.
+/// For tokio, convert it with tokio's `Command::from`.
 pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
     let mut command = std::process::Command::new(program);
     for name in kept_out() {

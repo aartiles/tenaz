@@ -41,7 +41,10 @@ uses [Semantic Versioning](https://semver.org/).
   the engine's model as it is for that role's session. `tenaz init
   --swap-models` now refuses a run whose role models are all on
   endpoints, as one with a single model on its engine. Tested with the
-  scripted harness and fake engines only.
+  scripted harness and fake engines; on 2026-12-07 the checks on
+  Sushi, at the start and after an engine error, passed without the
+  cloud reviewer's model. A job's unloads and swapping with a role on
+  an endpoint are untried on a real engine.
 - An error from another endpoint (ADR 0049) reads to recovery as that
   endpoint's, not the engine's. Any error (one not reached, a 5xx, a
   429, out of memory) is rerun with the engine's backoff and retries,
@@ -49,10 +52,10 @@ uses [Semantic Versioning](https://semver.org/).
   to move work into a job; one that says the context is too long lowers
   no cap and is rerun as it is, until its retries run out. The log line
   and notice of the rerun name the endpoint, as does the session's own
-  line when the endpoint ran out of memory; `engine_retry` records it with `cause` `endpoint`; and when
-  its session's retries run out the run blocks as
-  `endpoint unavailable: NAME: ...`. Tested with the scripted harness
-  only.
+  line when the endpoint ran out of memory; `engine_retry` records it
+  with `cause` `endpoint`; and when its session's retries run out the
+  run blocks as `endpoint unavailable: NAME: ...`. Tested with the
+  scripted harness only.
 - A session whose role is served by another endpoint (ADR 0049) is not
   held back by the run's context cap, does not count toward raising it
   and does not lift it: the cap is what the run's engine holds. The
@@ -83,17 +86,17 @@ uses [Semantic Versioning](https://semver.org/).
   ROLE=NAME` pins a role to an endpoint other than the engine, such as a
   cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
   `--json`) shows it. Its text output names the role's model by its
-  endpoint (`cloud/frontier`). `run.json` keeps the name of the key's environment
-  variable, never the key; the variable must be set when `init` runs,
-  and no error repeats a URL or a malformed flag, either of which may
-  carry a key. The role
-  needs its own `--model-for` and `--context-window-for`, and `init`
-  refuses the flags with `--no-proxy`. `init` also refuses a URL the
-  proxy would not send the key to: plain `http://` to another machine,
-  or one with user info, a query or a fragment. A key with characters
-  an HTTP header cannot carry is found only by `tenaz run`. `init` then
-  gives `tenaz run` as the next step and names the variables it reads
-  the keys from. See ADR 0049.
+  endpoint (`cloud/frontier`). `run.json` keeps the name of the key's
+  environment variable, never the key; the variable must be set when
+  `init` runs, and no error repeats a URL or a malformed flag, either of
+  which may carry a key. The role needs its own `--model-for` and
+  `--context-window-for`, and `init` refuses the flags with
+  `--no-proxy`. `init` also refuses a URL the proxy would not send the
+  key to: plain `http://` to another machine, or one with user info, a
+  query or a fragment. A key with characters an HTTP header cannot carry
+  is found only by `tenaz run`. `init` then gives `tenaz run` as the
+  next step and names the variables it reads the keys from. See ADR
+  0049.
 - The engine proxy sends a session's requests to its role's endpoint
   (ADR 0049): the `/v1` the harness was given becomes the endpoint's
   own path, and `Authorization: Bearer <key>` replaces what the harness
