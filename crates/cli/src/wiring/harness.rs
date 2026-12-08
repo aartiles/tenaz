@@ -450,6 +450,7 @@ mod tests {
             thinking: None,
             role_models: std::collections::BTreeMap::new(),
             role_thinking: std::collections::BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
         };
         let options = HarnessOptions {
             // A path that cannot exist, so no test starts a real program.
@@ -506,6 +507,7 @@ mod tests {
                     .iter()
                     .map(|(role, level)| (*role, (*level).to_owned()))
                     .collect(),
+                endpoints: tenaz_core::endpoints::Endpoints::default(),
             };
             let models = pi_models(&config, "http://127.0.0.1:4001/v1", None);
             (models.run.reasoning, models.others[0].reasoning)

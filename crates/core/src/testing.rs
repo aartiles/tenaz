@@ -8,6 +8,7 @@
 
 mod abort;
 mod clock;
+mod endpoints;
 mod harness;
 mod jobs;
 mod notifier;
@@ -25,6 +26,7 @@ mod verify;
 pub const SUSHI_OUTPUT_LIMIT_REFUSAL: &str = "400: Context 103038 does not fit in GPU memory: the request needs 3.6 GB and 3.4 GB is available. max_tokens 13186 fits (asked 16384); maximum context: 99840 tokens.\nTo serve it:\n- Lower max_tokens to 13186 or less.\n- Shorten the prompt.\n- Quit other apps or unload another model on the Models page, then retry.\n- Use a smaller pack of this model.";
 
 pub use clock::VirtualClock;
+pub use endpoints::ListedEndpoints;
 pub use harness::{
     Removed, Routing, ScriptedConflict, ScriptedHarness, ScriptedJob, ScriptedPassingConflict,
     ScriptedRemoval, ScriptedUnstartable, UNDECLARED,

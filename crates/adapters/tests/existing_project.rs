@@ -106,6 +106,8 @@ fn deps(harness: ScriptedHarness, root: &Path, verify_path: &str) -> Deps {
         memory: None,
         effort: None,
         cache_report: None,
+        endpoint: None,
+        endpoint_check: None,
         write_scope: None,
     }
 }
@@ -124,6 +126,7 @@ fn fake_model(harness: &ScriptedHarness) -> ModelConfig {
         thinking: None,
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
+        endpoints: tenaz_core::endpoints::Endpoints::default(),
     }
 }
 

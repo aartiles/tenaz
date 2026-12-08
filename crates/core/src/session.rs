@@ -585,6 +585,17 @@ pub fn engine_error_text(status: u16, message: &str) -> String {
     }
 }
 
+/// The text of `error` followed by each of its causes, as reqwest gives
+/// the reason (a TLS, DNS or refused connection) only in its causes.
+pub fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    for cause in std::iter::successors(error.source(), |e| e.source()) {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+    }
+    text
+}
+
 /// The engine proxy's error for an engine it could not reach.
 pub fn engine_unreachable_text(error: impl std::fmt::Display) -> String {
     format!("{ENGINE_UNREACHABLE}: {error}")

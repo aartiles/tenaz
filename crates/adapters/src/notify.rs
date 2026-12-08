@@ -33,7 +33,8 @@ impl Notifier for DesktopNotifier {
             quote(message),
             quote(&self.subtitle)
         );
-        if let Ok(mut child) = std::process::Command::new("osascript")
+        let mut osascript = tenaz_core::child_env::command("osascript");
+        if let Ok(mut child) = osascript
             .args(["-e", &script])
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

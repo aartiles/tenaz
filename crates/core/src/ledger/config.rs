@@ -5,9 +5,19 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use super::HarnessKind;
+use crate::endpoints::Endpoints;
 use crate::ports::SessionModel;
 use crate::role::Role;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
+
+/// What serves a role's sessions: the run's engine, or the endpoint of
+/// that name (ADR 0049). A session's errors, and its out of memory, are
+/// its server's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServedBy<'a> {
+    Engine,
+    Endpoint(&'a str),
+}
 
 /// The model and harness a run is pinned to.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -33,6 +43,9 @@ pub struct ModelConfig {
     /// Roles that think at another level than `thinking` (ADR 0042).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub role_thinking: BTreeMap<Role, String>,
+    /// Roles served by an endpoint other than the run's engine (ADR 0049).
+    #[serde(flatten)]
+    pub endpoints: Endpoints,
 }
 
 impl ModelConfig {
@@ -73,11 +86,13 @@ impl ModelConfig {
         }
     }
 
-    /// The ids of the models the run's sessions play, the run's first,
-    /// each once.
-    pub fn model_ids(&self) -> Vec<String> {
+    /// The ids of the models the run's engine serves, the run's first,
+    /// each once: what the lease loads and swaps, and what the engine
+    /// check asks for. A role on another endpoint plays a model the engine
+    /// does not hold (ADR 0049).
+    pub fn engine_model_ids(&self) -> Vec<String> {
         let mut ids = vec![self.id.clone()];
-        for model in self.role_models.values() {
+        for model in self.engine_role_models() {
             if !ids.contains(&model.id) {
                 ids.push(model.id.clone());
             }
@@ -85,10 +100,39 @@ impl ModelConfig {
         ids
     }
 
-    /// The largest context window of the run's models.
-    pub fn largest_context_window(&self) -> u64 {
+    /// What serves `role`: the run's engine, or another endpoint
+    /// (ADR 0049).
+    pub fn served_by(&self, role: Role) -> ServedBy<'_> {
+        self.endpoints
+            .for_role(role)
+            .map_or(ServedBy::Engine, |(name, _)| ServedBy::Endpoint(name))
+    }
+
+    /// Whether the run's engine serves `role`, not another endpoint
+    /// (ADR 0049).
+    pub fn engine_serves(&self, role: Role) -> bool {
+        self.served_by(role) == ServedBy::Engine
+    }
+
+    /// Whether the run's engine serves more than one model: then the run
+    /// can swap them (ADR 0015), as the lease's own check says.
+    pub fn engine_serves_several_models(&self) -> bool {
+        self.engine_model_ids().len() > 1
+    }
+
+    /// The models of the roles the run's engine serves.
+    fn engine_role_models(&self) -> impl Iterator<Item = &RoleModel> {
         self.role_models
-            .values()
+            .iter()
+            .filter(|(role, _)| self.engine_serves(**role))
+            .map(|(_, model)| model)
+    }
+
+    /// The largest context window of the models the run's engine serves:
+    /// a model on another endpoint is not held back by what the engine
+    /// holds (ADR 0049).
+    pub fn largest_engine_context_window(&self) -> u64 {
+        self.engine_role_models()
             .map(|m| m.context_window)
             .fold(self.context_window, u64::max)
     }
@@ -180,6 +224,42 @@ mod tests {
             .role_models
             .insert(Role::Split, role_model("m", 65536));
         // The roles in their order after the run's: bootstrap before reviewer.
-        assert_eq!(config.model_ids(), ["m", "b", "r"]);
+        assert_eq!(config.engine_model_ids(), ["m", "b", "r"]);
+    }
+
+    /// The lease loads and swaps what the engine serves: a model on
+    /// another endpoint is not one of them, unless an engine role plays
+    /// it too.
+    #[test]
+    fn the_engine_s_models_leave_out_those_on_another_endpoint() {
+        let mut config = config();
+        config
+            .role_models
+            .insert(Role::Builder, role_model("b", 65536));
+        config
+            .role_models
+            .insert(Role::Reviewer, role_model("r", 65536));
+        on_cloud(&mut config, Role::Reviewer);
+        assert_eq!(config.engine_model_ids(), ["m", "b"]);
+        config
+            .role_models
+            .insert(Role::Split, role_model("r", 65536));
+        assert_eq!(config.engine_model_ids(), ["m", "b", "r"]);
+    }
+
+    #[test]
+    fn a_run_whose_role_models_are_all_on_endpoints_has_none_to_swap() {
+        let mut config = config();
+        config
+            .role_models
+            .insert(Role::Reviewer, role_model("r", 65536));
+        assert!(config.engine_serves_several_models());
+        on_cloud(&mut config, Role::Reviewer);
+        assert!(!config.engine_serves_several_models());
+    }
+
+    /// Gives `role` to the endpoint `cloud`.
+    fn on_cloud(config: &mut ModelConfig, role: Role) {
+        config.endpoints = Endpoints::one("cloud", "https://api.example.com/v1", "KEY", &[role]);
     }
 }

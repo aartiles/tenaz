@@ -2,6 +2,7 @@
 //! session by session, through the ports.
 
 mod bootstrap;
+mod endpoint_check;
 mod init;
 mod phases;
 mod preflight;
@@ -65,6 +66,12 @@ pub struct Deps {
     pub effort: Option<crate::effort::EffortDial>,
     /// What the engine proxy saw of the engine's cached-token counts; `None` without a proxy.
     pub cache_report: Option<crate::cache_report::CacheReport>,
+    /// Where the engine proxy sends the session's requests (ADR 0049);
+    /// `None` without a proxy or without other endpoints.
+    pub endpoint: Option<crate::endpoints::EndpointDial>,
+    /// Asks the run's other endpoints for their models with their keys
+    /// (ADR 0049); `None` checks none.
+    pub endpoint_check: Option<Arc<dyn crate::ports::EndpointCheck>>,
     /// Where sessions may write, checked in a run without the sandbox
     /// (ADR 0008); `None` checks nothing.
     pub write_scope: Option<crate::write_scope::WriteScope>,
@@ -87,6 +94,10 @@ pub enum RunError {
     /// Engine failures exhausted their retries: the run blocks.
     #[error("engine unavailable: {0}")]
     EngineUnavailable(String),
+    /// Another endpoint's errors exhausted their retries (ADR 0049): the
+    /// run blocks.
+    #[error("endpoint unavailable: {0}")]
+    EndpointUnavailable(String),
     /// The harness keeps ending before it reaches an engine that serves:
     /// the run blocks.
     #[error("harness failed: {0}")]
@@ -298,6 +309,13 @@ impl Runner {
         self.serving_after(load_error).await
     }
 
+    /// Before the first session of a `tenaz run`: the engine serves the
+    /// run's models, and each other endpoint those of its roles (ADR 0049).
+    async fn servers_ready(&self) -> Result<(), RunError> {
+        self.engine_ready().await?;
+        self.endpoints_ready().await
+    }
+
     /// As `engine_serving`, before the first session of a `tenaz run`: a
     /// run that swaps its models loads each of them alone, in turn, so a
     /// model that cannot load stops it now.
@@ -346,7 +364,7 @@ impl Runner {
         };
         let ids = match &self.deps.lease {
             Some(lease) => lease.resident_models().await,
-            None => self.ledger.config.model_ids(),
+            None => self.ledger.config.engine_model_ids(),
         };
         let listed = engine.models().await.map_err(|e| {
             RunError::Precondition(format!(
@@ -369,7 +387,7 @@ impl Runner {
             .unwrap_or_default();
         let advice = if self.swaps() {
             "The run swaps its models: each must load on its own."
-        } else if self.ledger.config.model_ids().len() > 1 {
+        } else if self.ledger.config.engine_serves_several_models() {
             "Start the inference server first, with every model of the run loaded at once."
         } else {
             "Start the inference server first."
@@ -546,7 +564,7 @@ impl Runner {
             }
             return Ok(());
         }
-        self.engine_ready().await?;
+        self.servers_ready().await?;
         if !self.ensure_preflight(options.allow_weak_engine).await? {
             return Ok(());
         }
@@ -617,6 +635,9 @@ impl Runner {
             }
             Err(RunError::EngineUnavailable(reason)) => self.block(&format!(
                 "engine unavailable: {reason}. Fix the engine, then run with --resume"
+            )),
+            Err(RunError::EndpointUnavailable(reason)) => self.block(&format!(
+                "endpoint unavailable: {reason}. Check the endpoint and its key, then run with --resume"
             )),
             Err(RunError::HarnessFailed(reason)) => self.block(&format!(
                 "harness failed: {reason}. Fix the harness, then run with --resume"

@@ -1,6 +1,8 @@
 //! The context budget of a session: a share of its model's window, under
 //! one cap for the run once the engine has run out of memory, lowered and
-//! raised again as the engine holds.
+//! raised again as the engine holds. The cap holds back only the roles the
+//! run's engine serves (ADR 0049), and only their sessions lower, raise or
+//! lift it.
 
 use super::Ledger;
 use crate::role::Role;
@@ -116,18 +118,18 @@ impl Ledger {
         })
     }
 
-    /// The budget a session on a model with `context_window` is steered
-    /// at: the configured share of the window, or less once the engine has
-    /// said it cannot hold more.
-    pub fn context_budget_tokens(&self, context_window: u64, requested: Option<u64>) -> u64 {
-        let wanted = requested.unwrap_or_else(|| self.configured_budget_tokens(context_window));
-        self.context_cap.map_or(wanted, |cap| wanted.min(cap))
+    /// The run's cap over the sessions of `role`, once the engine has said
+    /// it cannot hold more. A role on another endpoint is under none: the
+    /// cap is what the run's engine holds (ADR 0049).
+    pub fn cap_for(&self, role: Role) -> Option<u64> {
+        self.context_cap.filter(|_| self.config.engine_serves(role))
     }
 
     /// The budget a session of `role` is steered at: its model's, or the
-    /// card's `requested` one, under the run's cap.
+    /// card's `requested` one, under the role's cap.
     pub fn role_budget_tokens(&self, role: Role, requested: Option<u64>) -> u64 {
-        self.context_budget_tokens(self.config.model_for(role).context_window, requested)
+        let wanted = requested.unwrap_or_else(|| self.model_budget_tokens(role));
+        self.cap_for(role).map_or(wanted, |cap| wanted.min(cap))
     }
 
     /// The configured budget of `role`'s model: what a prompt must fit. A
@@ -137,10 +139,10 @@ impl Ledger {
         self.configured_budget_tokens(self.config.model_for(role).context_window)
     }
 
-    /// The largest configured budget of the run's models: a cap at or above
-    /// it holds no session back.
+    /// The largest configured budget of the models the run's engine
+    /// serves: a cap at or above it holds no session back.
     pub fn largest_budget_tokens(&self) -> u64 {
-        self.configured_budget_tokens(self.config.largest_context_window())
+        self.configured_budget_tokens(self.config.largest_engine_context_window())
     }
 
     /// The configured budget of the builder's model: what cards are sized
@@ -215,17 +217,24 @@ impl Climb {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::endpoints::Endpoints;
+    use crate::ledger::ModelConfig;
     use crate::ledger::tests::{config, role_model};
     use crate::params::RunParams;
 
     /// A run on a 131072 window: 85196 is its largest budget.
     fn ledger() -> Ledger {
+        ledger_of(config())
+    }
+
+    /// A run pinned to `config`.
+    fn ledger_of(config: ModelConfig) -> Ledger {
         Ledger::new(
             "t".into(),
             "b".into(),
             "s".into(),
             "0".into(),
-            config(),
+            config,
             RunParams::default(),
             vec![],
         )
@@ -515,23 +524,17 @@ mod tests {
         config
             .role_models
             .insert(Role::FinalReviewer, role_model("f", 262_144));
-        let mut ledger = Ledger::new(
-            "t".into(),
-            "b".into(),
-            "s".into(),
-            "0".into(),
-            config,
-            RunParams::default(),
-            vec![],
-        );
-        assert_eq!(ledger.context_budget_tokens(65536, None), 42598);
-        assert_eq!(ledger.context_budget_tokens(131_072, None), 85196);
+        let mut ledger = ledger_of(config);
+        // 0.65 of the reviewer's 65536, the run's 131072 and the final
+        // reviewer's 262144.
+        assert_eq!(ledger.role_budget_tokens(Role::Reviewer, None), 42598);
+        assert_eq!(ledger.role_budget_tokens(Role::Builder, None), 85196);
         assert_eq!(ledger.largest_budget_tokens(), 170_393);
         ledger.context_cap = Some(49_190);
-        assert_eq!(ledger.context_budget_tokens(65536, None), 42598);
-        assert_eq!(ledger.context_budget_tokens(262_144, None), 49_190);
+        assert_eq!(ledger.role_budget_tokens(Role::Reviewer, None), 42598);
+        assert_eq!(ledger.role_budget_tokens(Role::FinalReviewer, None), 49_190);
         ledger.context_cap = Some(30_000);
-        assert_eq!(ledger.context_budget_tokens(65536, None), 30_000);
+        assert_eq!(ledger.role_budget_tokens(Role::Reviewer, None), 30_000);
     }
 
     /// A prompt is checked against its model's budget, before a card's
@@ -542,15 +545,7 @@ mod tests {
         config
             .role_models
             .insert(Role::Reviewer, role_model("r", 65536));
-        let mut ledger = Ledger::new(
-            "t".into(),
-            "b".into(),
-            "s".into(),
-            "0".into(),
-            config,
-            RunParams::default(),
-            vec![],
-        );
+        let mut ledger = ledger_of(config);
         ledger.context_cap = Some(30_000);
         // 0.65 of the reviewer's 65536 and of the run's 131072.
         let (reviewer, run) = (42598, 85196);
@@ -575,16 +570,62 @@ mod tests {
         config
             .role_models
             .insert(Role::Reviewer, role_model("r", 65536));
-        let ledger = Ledger::new(
-            "t".into(),
-            "b".into(),
-            "s".into(),
-            "0".into(),
-            config,
-            RunParams::default(),
-            vec![],
-        );
+        let ledger = ledger_of(config);
         assert_eq!(ledger.largest_budget_tokens(), 85196);
         assert_eq!(ledger.builder_budget_tokens(), 85196);
+    }
+
+    /// A run whose final reviewer is served by the endpoint `cloud`, on a
+    /// window of 262144, larger than the run's 131072.
+    fn with_cloud_final_reviewer() -> Ledger {
+        let mut config = config();
+        config
+            .role_models
+            .insert(Role::FinalReviewer, role_model("f", 262_144));
+        config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[Role::FinalReviewer],
+        );
+        ledger_of(config)
+    }
+
+    /// The cap is what the run's engine holds: a role on another endpoint
+    /// is under none, and gets its model's budget (ADR 0049).
+    #[test]
+    fn a_role_on_another_endpoint_gets_its_model_s_budget_past_the_cap() {
+        let mut ledger = with_cloud_final_reviewer();
+        ledger.context_cap = Some(30_000);
+        assert_eq!(ledger.cap_for(Role::FinalReviewer), None);
+        // 0.65 of the final reviewer's own 262144, not the cap of 30000.
+        assert_eq!(
+            ledger.role_budget_tokens(Role::FinalReviewer, None),
+            170_393
+        );
+        assert_eq!(ledger.role_budget_tokens(Role::Builder, None), 30_000);
+    }
+
+    /// A card's own budget for a role on another endpoint is kept whole,
+    /// past the cap (ADR 0049).
+    #[test]
+    fn a_role_on_another_endpoint_gets_its_card_s_budget_past_the_cap() {
+        let mut ledger = with_cloud_final_reviewer();
+        ledger.context_cap = Some(30_000);
+        let card = Some(100_000);
+        assert_eq!(
+            ledger.role_budget_tokens(Role::FinalReviewer, card),
+            100_000
+        );
+        assert_eq!(ledger.role_budget_tokens(Role::Builder, card), 30_000);
+    }
+
+    /// The largest budget, where a raised cap is lifted, counts only the
+    /// models of the run's engine.
+    #[test]
+    fn the_largest_budget_leaves_out_a_model_on_another_endpoint() {
+        let ledger = with_cloud_final_reviewer();
+        // 0.65 of the run's 131072, not of the final reviewer's 262144.
+        assert_eq!(ledger.largest_budget_tokens(), 85196);
     }
 }

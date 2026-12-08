@@ -8,6 +8,116 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz run` starts a run that gives roles to other endpoints (ADR
+  0049), which it used to refuse: the proxy sends each such role's
+  sessions to its endpoint with its key. `tenaz run --no-proxy` is
+  refused for such a run before it is saved. Tested end to end with the
+  fake harness, which sends no requests, and a local stand-in for a
+  cloud API: the run checked the endpoint and journaled its sessions,
+  and a session's routing is tested in the proxy's own tests against a
+  fake upstream. A real run on 2026-12-07 reviewed with Haiku 5.5 on
+  Anthropic's API while Qwen3.8-Flash-Next built on Sushi with fx: 7
+  reviews, 25 requests, none refused, about $0.064 (see
+  `docs/COMPATIBILITY.md`). No rate limit was met.
+- Before its first session a run asks each of its other endpoints
+  (ADR 0049) for its models, `GET <url>/models` with its key and the
+  `anthropic-version` header Anthropic's API needs there, and stops
+  when one is not reached, refuses its key, answers with an error or no
+  list, or does not list the model of a role it serves. The error names
+  the endpoint and the variable that holds its key, never the key or
+  the URL. A plain `http://` endpoint on this machine is asked
+  directly, never through the environment's HTTP proxy, which would
+  see the key. When a session on an endpoint and the one before it end
+  before their harness sends a request, the run asks that endpoint, not
+  the local engine, whether to blame the harness. Tested with
+  the scripted harness and against a local fake endpoint; the model
+  check passed against Anthropic's API on 2026-12-07 (see
+  `docs/COMPATIBILITY.md`).
+- The engine check, the lease and model swapping cover only the models
+  the run's engine serves (ADR 0049): a role on another endpoint plays
+  a model the engine neither has to list nor load. The check before the
+  first session and after an engine error leave it out, a media or
+  heavy job does not unload or reload it, and a swapping run leaves
+  the engine's model as it is for that role's session. `tenaz init
+  --swap-models` now refuses a run whose role models are all on
+  endpoints, as one with a single model on its engine. Tested with the
+  scripted harness and fake engines; on 2026-12-07 the checks on
+  Sushi, at the start and after an engine error, passed without the
+  cloud reviewer's model. A job's unloads and swapping with a role on
+  an endpoint are untried on a real engine.
+- An error from another endpoint (ADR 0049) reads to recovery as that
+  endpoint's, not the engine's. Any error (one not reached, a 5xx, a
+  429, out of memory) is rerun with the engine's backoff and retries,
+  without waiting for or checking the local engine, and asks no builder
+  to move work into a job; one that says the context is too long lowers
+  no cap and is rerun as it is, until its retries run out. The log line
+  and notice of the rerun name the endpoint, as does the session's own
+  line when the endpoint ran out of memory; `engine_retry` records it
+  with `cause` `endpoint`; and when its session's retries run out the
+  run blocks as `endpoint unavailable: NAME: ...`. Tested with the
+  scripted harness only.
+- A session whose role is served by another endpoint (ADR 0049) is not
+  held back by the run's context cap, does not count toward raising it
+  and does not lift it: the cap is what the run's engine holds. The
+  largest budget a raised cap aims at counts only the engine's models,
+  and `tenaz status` shows no cap for a builder on another endpoint.
+  Tested with the scripted harness only.
+- No process a run starts after it reads `run.json` inherits an
+  endpoint key's variable (ADR 0049): every command Tenaz builds leaves
+  the variables out, and an ACP agent, whose launcher can only add
+  variables, starts through `/usr/bin/env -u NAME`. The key stays
+  in Tenaz's own environment, where a process of the same user may
+  still read it. Checked with the fake Pi and a shell-script ACP agent.
+  fx started this way in a real run on 2026-12-07, its environment not
+  inspected; OpenCode, Qwen Code, dsh and Pi have not been tried.
+- Tenaz's HTTP client speaks TLS (rustls), so the engine proxy, the
+  engine and media adapters, and the engine probe of `tenaz init`,
+  `tenaz doctor` and the setup wizard reach an `https://` URL, the first
+  step of reaching a cloud API (ADR 0049). The binary grows by about
+  3.4 MB (20.8 to 24.2 MB on macOS arm64). Certificates are checked
+  against the system's (the keychain on macOS, the CA bundle on Linux);
+  on a Linux system with no CA bundle Tenaz still runs, and refuses every
+  `https://` server unless `SSL_CERT_FILE` or `SSL_CERT_DIR` names
+  certificates. `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are honoured as
+  before, and now `HTTPS_PROXY` for `https://` URLs; the system's proxy
+  settings are not. Tried against Anthropic's API on macOS on
+  2026-12-07 (see `docs/COMPATIBILITY.md`); not on Linux.
+- `tenaz init --endpoint NAME=URL --endpoint-key NAME=ENV --endpoint-for
+  ROLE=NAME` pins a role to an endpoint other than the engine, such as a
+  cloud API, and `tenaz status` (`endpoints`, `role_endpoints` in
+  `--json`) shows it. Its text output names the role's model by its
+  endpoint (`cloud/frontier`). `run.json` keeps the name of the key's
+  environment variable, never the key; the variable must hold a key when
+  `init` runs, and no error repeats a URL or a malformed flag, either of
+  which may carry a key. The role needs its own `--model-for` and
+  `--context-window-for`, and `init` refuses the flags with
+  `--no-proxy`. `init` also refuses a URL the proxy would not send the
+  key to: plain `http://` to another machine, or one with user info, a
+  query or a fragment. A key with characters an HTTP header cannot carry
+  is found only by `tenaz run`. `init` then gives `tenaz run` as the
+  next step and names the variables it reads the keys from. See ADR
+  0049.
+- The engine proxy sends a session's requests to its role's endpoint
+  (ADR 0049): the `/v1` the harness was given becomes the endpoint's
+  own path, and `Authorization: Bearer <key>` replaces what the harness
+  sent, the key read from its variable as the run starts. A request
+  sent while no session runs, or while one closes, goes to the engine
+  without the key, and no request is sent to an endpoint the run was
+  not given. The run refuses to send a key over plain `http://` to
+  another machine, or to a URL with user info, a query or a fragment;
+  a key sent over plain `http://` to this machine never goes through
+  an HTTP proxy. A request whose target is not a path (`OPTIONS *`),
+  or climbs out of the endpoint's path with `..`, is answered with a
+  400 and sent nowhere. A request refused for its output limit is sent
+  again to the same endpoint, and the word an endpoint takes for no
+  reasoning is learned for that endpoint alone. Whether the engine
+  reports its cached tokens is read from the engine's responses alone.
+  A session's record in `journal.jsonl`, and each of its lines in
+  `requests.jsonl`, gain `endpoint` for a role served by another
+  endpoint. Such lines carry no engine counters, since the engine never
+  saw those requests. `tenaz status`'s engine line and prompt cache
+  share, and a session's `engine` summary in `journal.jsonl`, count the
+  engine's requests alone. Tested against a fake second upstream only.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186

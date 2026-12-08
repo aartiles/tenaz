@@ -2,7 +2,7 @@
 //! the reverts of out-of-role changes, and the record.
 
 use crate::effort::SessionEffort;
-use crate::ledger::{Inflight, JournalRecord, SessionRecord};
+use crate::ledger::{Inflight, JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::metrics::{RequestRecord, engine_summary};
 use crate::orchestrator::phases::PlannerSession;
@@ -24,6 +24,8 @@ struct Started<'a> {
     ctx: &'a SessionCtx,
     prompt: &'a str,
     model: SessionModel,
+    /// The endpoint the session is served by, when not the run's engine.
+    endpoint: Option<String>,
     watch: WatchConfig,
 }
 
@@ -49,6 +51,7 @@ impl Runner {
                 prompts: &[started.prompt.to_owned()],
                 cwd: self.project.root().to_path_buf(),
                 model: started.model.clone(),
+                endpoint: started.endpoint.clone(),
                 watch: Some(started.watch),
                 persist: true,
                 builder_task: started
@@ -96,6 +99,12 @@ impl Runner {
         self.project.write_private(&prompt_name(&label), prompt)?;
         self.log(&format!("Session {label} started"));
         let model = self.ledger.config.model_for(role);
+        let endpoint = self
+            .ledger
+            .config
+            .endpoints
+            .for_role(role)
+            .map(|(name, _)| name.to_owned());
         let watch = WatchConfig {
             turns: ctx.turns.unwrap_or(self.params.turn_budget),
             context_tokens: self.ledger.role_budget_tokens(role, ctx.context_tokens),
@@ -114,6 +123,7 @@ impl Runner {
             ctx,
             prompt,
             model,
+            endpoint,
             watch,
         })
     }
@@ -228,7 +238,11 @@ impl Runner {
         self.log(&format!(
             "Session {} {} after {} turns, peak context {}",
             record.label,
-            outcome(record.ok, metrics),
+            outcome(
+                record.ok,
+                metrics,
+                self.ledger.config.served_by(record.role)
+            ),
             metrics.turns,
             metrics.context_peak
         ));
@@ -279,6 +293,7 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
         label: started.label.clone(),
         role: started.role,
         model: Some(started.model.name.clone()),
+        endpoint: started.endpoint.clone(),
         task: started.ctx.task.clone(),
         attempt: started.ctx.attempt,
         ok: metrics.ok(),
@@ -309,13 +324,18 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
     }
 }
 
-/// How a session that was `ok` (or not) ended, for its log line.
-fn outcome(ok: bool, metrics: &SessionMetrics) -> String {
+/// How a session that was `ok` (or not) ended, for its log line. Out of
+/// memory is that of what `served_by` names: the engine or an endpoint
+/// (ADR 0049).
+fn outcome(ok: bool, metrics: &SessionMetrics, served_by: ServedBy<'_>) -> String {
     if ok {
         return "settled".to_owned();
     }
     let why = if metrics.engine_out_of_memory && metrics.abort_reason.is_none() {
-        "engine out of memory".to_owned()
+        match served_by {
+            ServedBy::Engine => "engine out of memory".to_owned(),
+            ServedBy::Endpoint(name) => format!("endpoint {name} out of memory"),
+        }
     } else {
         metrics
             .stop_cause()
@@ -351,7 +371,10 @@ mod tests {
 
     #[test]
     fn a_clean_session_settled() {
-        assert_eq!(outcome(true, &SessionMetrics::default()), "settled");
+        assert_eq!(
+            outcome(true, &SessionMetrics::default(), ServedBy::Engine),
+            "settled"
+        );
     }
 
     #[test]
@@ -361,7 +384,7 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (loop)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (loop)");
     }
 
     #[test]
@@ -370,12 +393,15 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (1)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (1)");
     }
 
     #[test]
     fn a_failed_session_that_says_nothing_gives_no_reason() {
-        assert_eq!(outcome(false, &SessionMetrics::default()), "failed ()");
+        assert_eq!(
+            outcome(false, &SessionMetrics::default(), ServedBy::Engine),
+            "failed ()"
+        );
     }
 
     #[test]
@@ -385,7 +411,7 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (error)");
+        assert_eq!(outcome(false, &metrics, ServedBy::Engine), "failed (error)");
     }
 
     /// In the Lotion Pump run such sessions read "failed (toolUse)": fx
@@ -398,12 +424,19 @@ mod tests {
             exit_code: Some(1),
             ..Default::default()
         };
-        assert_eq!(outcome(false, &metrics), "failed (engine out of memory)");
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Engine),
+            "failed (engine out of memory)"
+        );
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Endpoint("cloud")),
+            "failed (endpoint cloud out of memory)"
+        );
         let aborted = SessionMetrics {
             abort_reason: Some("loop".to_owned()),
             ..metrics
         };
-        assert_eq!(outcome(false, &aborted), "failed (loop)");
+        assert_eq!(outcome(false, &aborted, ServedBy::Engine), "failed (loop)");
     }
 
     #[test]
@@ -425,6 +458,7 @@ mod tests {
                 supports_images: false,
                 thinking: None,
             },
+            endpoint: Some("cloud".to_owned()),
             watch: WatchConfig {
                 turns: 40,
                 context_tokens: 32_000,
@@ -448,6 +482,7 @@ mod tests {
             (32_000, 8, Some(2))
         );
         assert_eq!(record.model.as_deref(), Some("p/m"));
+        assert_eq!(record.endpoint.as_deref(), Some("cloud"));
         assert_eq!(record.task, ctx.task);
         assert_eq!(record.reverted, ["README.md"]);
         assert!(record.ok);

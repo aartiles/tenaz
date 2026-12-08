@@ -2,7 +2,8 @@
 //! stdin and stdout and plays a short script chosen by the prompt text, so
 //! the adapter can be tested without a model. `--version` prints a version
 //! like Pi does. When `FAKE_PI_ARGS` names a file, the command line is
-//! written there.
+//! written there; when `FAKE_PI_ENV` does, the names of its environment
+//! variables.
 //!
 //! Prompts: `tool` (one tool turn with streaming updates, then a reply),
 //! `loop` (tool turns until aborted), `steer` (tool turns until steered,
@@ -30,15 +31,29 @@ fn emit(value: &Value) {
     let _ = out.flush();
 }
 
+/// Writes its command line to the file `FAKE_PI_ARGS` names, and
+/// the names of the environment's variables to the one `FAKE_PI_ENV`
+/// names.
+fn note_launch() {
+    if let Some(path) = std::env::var_os("FAKE_PI_ARGS") {
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let _ = std::fs::write(path, args.join("\n"));
+    }
+    if let Some(path) = std::env::var_os("FAKE_PI_ENV") {
+        let names: Vec<String> = std::env::vars_os()
+            .map(|(name, _)| name.to_string_lossy().into_owned())
+            .collect();
+        let _ = std::fs::write(path, names.join("\n"));
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.iter().any(|a| a == "--version") {
         println!("fake-pi 0.0.1");
         return;
     }
-    if let Some(path) = std::env::var_os("FAKE_PI_ARGS") {
-        let _ = std::fs::write(path, args[1..].join("\n"));
-    }
+    note_launch();
     let shared = Arc::new(Shared {
         aborted: AtomicBool::new(false),
         linger: AtomicBool::new(false),

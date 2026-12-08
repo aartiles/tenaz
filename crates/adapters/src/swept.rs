@@ -161,7 +161,7 @@ mod tests {
         }
 
         async fn open(&self, spec: SessionSpec) -> Result<Box<dyn Session>, HarnessError> {
-            let status = tokio::process::Command::new("sh")
+            let status = crate::process::tokio_command("sh")
                 .args(["-c", &self.script])
                 .current_dir(&spec.cwd)
                 .status()
@@ -299,7 +299,7 @@ mod tests {
         let mut session = harness.open(spec(project.path())).await.unwrap();
         {
             let _running = spans.begin();
-            let status = tokio::process::Command::new("sh")
+            let status = crate::process::tokio_command("sh")
                 .args(["-c", &detached_sleep(&pidfile)])
                 .current_dir(project.path())
                 .status()

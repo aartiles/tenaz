@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use tenaz_core::ports::{HarnessError, PermissionDecision, Session, SessionExit, SessionSpec};
 use tenaz_core::session::SessionEvent;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 use tokio::sync::mpsc;
 
 use crate::translate::Translator;
@@ -37,7 +37,7 @@ impl PiSession {
                 HarnessError::Spawn(format!("cannot create {}: {e}", dir.display()))
             })?;
         }
-        let mut command = Command::new(binary);
+        let mut command = tokio::process::Command::from(tenaz_core::child_env::command(binary));
         command
             .args(args)
             .current_dir(&spec.cwd)

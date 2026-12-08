@@ -8,7 +8,9 @@ crates/
   core/      tenaz-core      domain + ports + orchestration. No process, network or git code.
   adapters/  tenaz-adapters  git, verify and heavy-job runners, macOS memory probe, notifier, engine adapters
                            (generic commands, a load API as Sushi's), media adapters (ComfyUI, OpenAI Images, a 3D API),
-                           Prometheus metrics.
+                           Prometheus metrics, the check of another endpoint's models (ADR 0049),
+                           the HTTP clients (`http`: the system's certificates, a direct one for a
+                           key sent in the clear).
   proxy/     tenaz-proxy     OpenAI-compatible reverse proxy: per-request usage, hold while swapping,
                            engine error messages, tool-argument repair, the session's
                            role's reasoning effort (ADR 0042), lowered after a cut reply,
@@ -16,7 +18,9 @@ crates/
                            (ADR 0041), replies at the output limit reported as cut,
                            a request Sushi refuses for its output limit sent again once
                            with the limit that fits (ADR 0046), one refused for its word
-                           for no reasoning sent again with the other (ADR 0048), and
+                           for no reasoning sent again with the other (ADR 0048), a
+                           session's requests sent to its role's endpoint with that
+                           endpoint's key (ADR 0049), and
                            a harness's own compaction request refused when set (Qwen Code and
                            dsh, ADRs 0022, 0030),
                            earlier reasoning removed in steps over a budget (ADRs 0023, 0028), and
@@ -52,6 +56,7 @@ Pure modules, each unit-tested without I/O:
 | `trail` | What a session did, from its events, for the session that continues it: files its write tools wrote, the last check and the end of its result, the last words; the trails of one work's sessions add up, and `briefing` puts them into words (ADR 0045). |
 | `role` | The session roles, their prompt paths and what a steered session is asked to write before it stops. |
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
+| `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
 | `cache_report` | Whether the engine's usage names its cached tokens, noted by the engine proxy for the preflight. |
 | `effort` | A thinking level's reasoning effort, one step lower after a reply cut at the output limit, and the dial that carries each session's to the engine proxy (ADR 0042). |
 | `output_limit` | Whether a pinned `maxOutputTokens` fits each role's window: refused at `init` and `run` when it leaves no room for a prompt, warned about past the context budget (ADR 0041). |
@@ -64,9 +69,10 @@ Pure modules, each unit-tested without I/O:
 `ports` declares the traits the orchestration needs: `Harness` and
 `Session`, `Vcs`, `VerifyRunner`, `JobRunner`, `Clock`, `Notifier`,
 `MemoryProbe`, `EngineAdapter`, `MediaAdapter`, `EngineMetricsSource`,
-and `ProcessTable`, which the orchestration does not use: the adapters'
-`process` module reads the machine's processes through it, so that
-`leftover`'s sweep is tested on a fake. `lease::Gate` is
+`EndpointCheck` (another endpoint's models, asked with its key; ADR
+0049), and `ProcessTable`, which the orchestration does not use: the
+adapters' `process` module reads the machine's processes through it, so
+that `leftover`'s sweep is tested on a fake. `lease::Gate` is
 what the proxy awaits while the LLM is away. `testing` (feature `testing`)
 holds the scripted harness, which plays the happy path of a small goal
 with each recovery opt-in (`every_recovery` is what `tenaz demo` plays),
@@ -174,5 +180,15 @@ adapter's integration tests spawn it.
 - Errors: `thiserror` enums per boundary; `anyhow` only in the binary.
 - Async: tokio. Ports that wrap blocking tools (git, verify) are synchronous
   and short; the orchestrator calls them directly.
+- Processes: every command is built by `tenaz_core::child_env::command`,
+  which, from the moment `tenaz run` reads `run.json`, leaves out the
+  variables that hold the run's endpoint keys (ADR 0049);
+  `scripts/check-architecture.sh` refuses `Command::new` anywhere else
+  in `crates/*/src` but `child_env.rs` itself and the adapters'
+  `testing.rs`. An ACP agent, whose launcher can only add variables,
+  starts through `child_env::env_wrapper` (`/usr/bin/env -u NAME --`).
+  It is the one piece of core that touches processes, with process-wide
+  state: it builds commands and starts none, and every crate that
+  starts one depends on core.
 - Field names in `run.json` and the journal are kept stable across
   versions, so scripts that read them keep working.

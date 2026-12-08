@@ -9,14 +9,14 @@ use std::time::Duration;
 use crate::backlog::Backlog;
 use crate::briefing::without_map;
 use crate::lease::{LeaseError, LeaseManager};
-use crate::ledger::{JournalRecord, SessionRecord};
+use crate::ledger::{JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::ownership::builder_reverted_note;
 use crate::role::Role;
 use crate::session::{OUTPUT_LIMIT_LOWERED, SessionMetrics, WatchdogEvent};
 use crate::task::TaskId;
 
-use super::recovery::{Continuation, FailureCause, GiveUp, Recovery, Step};
+use super::recovery::{Continuation, GiveUp, Recovery, Step};
 use super::{RunError, Runner};
 
 mod harness;
@@ -31,7 +31,7 @@ pub(crate) use harness::{INVALID_CARDS, PASSING_CONFLICT, REFUSED_REOPENS};
 pub(crate) use harness::{
     INVALID_CARDS_NOTE, OWN_CHECKS_NOTE, PASSING_CONFLICT_NOTE, REFUSED_REOPENS_NOTE,
 };
-use reasons::{PromptLimit, give_up_reason, retry_notice, retry_reason};
+use reasons::{Failure, PromptLimit, give_up_reason, retry_notice, retry_reason};
 #[cfg(test)]
 pub(crate) use record::lowered_effort_note;
 
@@ -82,14 +82,23 @@ impl Runner {
         prompt: &str,
         ctx: &SessionCtx,
     ) -> Result<SessionResult, RunError> {
-        let mut recovery = Recovery::resuming(self.ledger.pending_continuation);
+        // Owned: the loop below needs `self` mutably.
+        let endpoint = self.endpoint_of(role);
+        let served_by = endpoint
+            .as_deref()
+            .map_or(ServedBy::Engine, ServedBy::Endpoint);
+        let mut recovery = Recovery::resuming(self.ledger.pending_continuation, served_by);
         // The last try of this session, which a stop during the next
         // swap pauses at, as a stop after it would.
         let mut last: Option<String> = None;
         loop {
             let text = self.with_reverted_note(role, session_prompt(prompt, &recovery));
             self.check_prompt_fits(role, &text, ctx)?;
-            self.swap_for(role, last.as_deref(), ctx).await?;
+            // A role on another endpoint swaps nothing: the engine keeps
+            // the model it holds (ADR 0049).
+            if served_by == ServedBy::Engine {
+                self.swap_for(role, last.as_deref(), ctx).await?;
+            }
             let result = self.session_once(role, &text, ctx).await?;
             let label = result.record.label.clone();
             last = Some(label.clone());
@@ -100,8 +109,7 @@ impl Runner {
                 self.note_engine_held(&result.record)?;
             }
             let step = recovery.next(&result.metrics, role, &self.params);
-            self.check_harness(&label, &result.metrics, &recovery)
-                .await?;
+            self.check_harness(&result, &recovery).await?;
             match step {
                 Step::Done => {
                     self.clear_continuation()?;
@@ -113,36 +121,51 @@ impl Runner {
                     self.capacity_wait(&label, role, ctx).await?;
                 }
                 Step::Retry { retry, cause } => {
-                    self.engine_backoff(&label, retry, cause).await;
+                    let failure = Failure { cause, served_by };
+                    self.retry_backoff(&label, retry, failure).await;
                     if self.stopping() {
                         return Err(self.pause(&label, role, ctx)?);
                     }
                     // The next session meets the engine as it is: a failure
-                    // there counts toward the same retries.
-                    let _ = self.wait_for_engine("after an engine error").await;
+                    // there counts toward the same retries. Another
+                    // endpoint's error says nothing of the engine.
+                    if served_by == ServedBy::Engine {
+                        let _ = self.wait_for_engine("after an engine error").await;
+                    }
                 }
                 Step::PromptRefused => return Err(self.prompt_refused(&result.record, role)),
-                Step::GiveUp(why) => return Err(self.give_up(&label, why)),
+                Step::GiveUp(why) => return Err(self.give_up(&label, role, why)),
             }
         }
     }
 
     /// Stops the run when `recovery` suspects the harness, which ended
-    /// `label` before it reached the engine as `metrics` say, and the
-    /// engine serves (ADR 0037).
+    /// the session of `result` before it reached the engine, or the
+    /// endpoint that serves its role, and that engine or endpoint serves
+    /// (ADR 0037, ADR 0049).
     async fn check_harness(
         &self,
-        label: &str,
-        metrics: &SessionMetrics,
+        result: &SessionResult,
         recovery: &Recovery,
     ) -> Result<(), RunError> {
-        let Some(exit) = metrics.exit_before_engine() else {
+        let Some(exit) = result.metrics.exit_before_engine() else {
             return Ok(());
         };
-        if recovery.harness_suspect() && self.engine_serving().await.is_ok() {
-            return Err(harness_failed(label, exit));
+        if !recovery.harness_suspect() {
+            return Ok(());
         }
-        Ok(())
+        let role = result.record.role;
+        let (serving, served_by) = match self.ledger.config.endpoints.for_role(role) {
+            None => (self.engine_serving().await, ServedBy::Engine),
+            Some((name, endpoint)) => (
+                self.endpoint_serving(name, endpoint).await,
+                ServedBy::Endpoint(name),
+            ),
+        };
+        match serving {
+            Ok(()) => Err(harness_failed(&result.record.label, exit, served_by)),
+            Err(_) => Ok(()),
+        }
     }
 
     /// A builder's `prompt`, with what earlier builder sessions of its task
@@ -257,8 +280,9 @@ impl Runner {
     async fn serve(&self, lease: &LeaseManager, role: Role, model: &str) -> Result<(), RunError> {
         let error = match lease.serve_only(model).await {
             Ok(()) => return Ok(()),
-            // Cannot happen while the lease is built from the run's models;
-            // the wait below would serve another model.
+            // Cannot happen: the lease holds every model the engine serves
+            // (`ModelConfig::engine_model_ids`), and no role on another
+            // endpoint swaps. The wait below would serve another model.
             Err(LeaseError::UnknownLlm(id)) => {
                 return Err(RunError::Precondition(format!(
                     "the {role} session's model {id} is not one the lease swaps"
@@ -296,9 +320,24 @@ impl Runner {
         }
     }
 
-    /// The error that ends the run when a session keeps failing in the engine.
-    fn give_up(&self, label: &str, why: GiveUp) -> RunError {
-        RunError::EngineUnavailable(give_up_reason(label, why, self.ledger.context_cap))
+    /// The name of the endpoint that serves `role`; `None` for the run's
+    /// engine (ADR 0049).
+    fn endpoint_of(&self, role: Role) -> Option<String> {
+        match self.ledger.config.served_by(role) {
+            ServedBy::Engine => None,
+            ServedBy::Endpoint(name) => Some(name.to_owned()),
+        }
+    }
+
+    /// The error that ends the run when a session of `role` keeps failing:
+    /// in the endpoint that serves it, which it names, else in the engine.
+    fn give_up(&self, label: &str, role: Role, why: GiveUp) -> RunError {
+        let served_by = self.ledger.config.served_by(role);
+        let reason = give_up_reason(label, why, self.ledger.cap_for(role), served_by);
+        match served_by {
+            ServedBy::Endpoint(name) => RunError::EndpointUnavailable(format!("{name}: {reason}")),
+            ServedBy::Engine => RunError::EngineUnavailable(reason),
+        }
     }
 
     /// Records a pause during `label` and returns the error that unwinds the run.
@@ -375,8 +414,10 @@ impl Runner {
     /// went on only because the proxy lowered it (ADR 0047), so its peak is
     /// not one the engine held. The engine only says how much it can hold
     /// when a prompt overflows it, so memory freed later is found by trying.
+    /// A session under no cap, such as one on another endpoint, says
+    /// nothing of what the engine holds (ADR 0049).
     fn note_engine_held(&mut self, session: &SessionRecord) -> Result<(), RunError> {
-        let Some(cap) = self.ledger.context_cap else {
+        let Some(cap) = self.ledger.cap_for(session.role) else {
             return Ok(());
         };
         let label = session.label.as_str();
@@ -435,20 +476,21 @@ impl Runner {
         Ok(true)
     }
 
-    /// Waits before rerunning a session the engine failed: the base backoff,
-    /// doubling per retry up to 15 minutes, cut short by a pause.
-    async fn engine_backoff(&mut self, label: &str, retry: u32, cause: FailureCause) {
+    /// Waits before rerunning a session the engine, or its endpoint,
+    /// failed: the base backoff, doubling per retry up to 15 minutes, cut
+    /// short by a pause.
+    async fn retry_backoff(&mut self, label: &str, retry: u32, failure: Failure<'_>) {
         let wait = (self.params.engine_retry_base_sec * 2u64.pow(retry)).min(900);
         self.journal(JournalRecord::EngineRetry {
             label: label.to_owned(),
             retry: retry + 1,
             wait_s: wait,
-            cause: Some(cause.as_str().to_owned()),
+            cause: Some(failure.cause.as_str().to_owned()),
         });
-        let what = retry_reason(cause);
+        let what = retry_reason(failure);
         self.log(&format!("  {label}: {what}; retrying the same session in {wait} s ({}/{}, not counted as an attempt)", retry + 1, self.params.engine_retries));
         if retry == 0
-            && let Some(notice) = retry_notice(cause)
+            && let Some(notice) = retry_notice(failure)
         {
             self.notify(&notice);
         }
@@ -465,12 +507,20 @@ impl Runner {
 }
 
 /// The error that ends the run when the harness of `label`, and of the
-/// session before it, ended before it reached an engine that serves, the
-/// last time with `exit`.
-fn harness_failed(label: &str, exit: &str) -> RunError {
+/// session before it, ended before it reached what it is `served_by`,
+/// which serves, the last time with `exit`.
+fn harness_failed(label: &str, exit: &str, served_by: ServedBy<'_>) -> RunError {
     let exit = exit.replace('\n', " ");
+    let reached = match served_by {
+        ServedBy::Engine => {
+            "sent the engine a request, while the engine serves the run's models".to_owned()
+        }
+        ServedBy::Endpoint(name) => {
+            format!("sent the endpoint {name} a request, while that endpoint serves")
+        }
+    };
     RunError::HarnessFailed(format!(
-        "{label} and the session before it ended before the harness sent the engine a request, while the engine serves the run's models; {exit}"
+        "{label} and the session before it ended before the harness {reached}; {exit}"
     ))
 }
 

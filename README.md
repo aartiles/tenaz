@@ -433,6 +433,28 @@ come from your `~/.pi/agent/models.json` when it lists the model. See
 [ADR 0011](docs/adr/0011-a-model-per-role.md) and
 [ADR 0015](docs/adr/0015-swapping-role-models.md).
 
+A role can also be served by an endpoint other than the engine, such as
+a cloud API: `--endpoint cloud=https://api.example.com/v1` declares it,
+`--endpoint-key cloud=CLOUD_KEY` names the environment variable that
+holds its key (read by both `init` and `run`; sent as `Authorization:
+Bearer`, the only scheme supported), and `--endpoint-for reviewer=cloud`
+gives it the role, which needs its own `--model-for` and
+`--context-window-for`. The URL is `https://`, or plain `http://` to
+this machine alone (`localhost` or a loopback address, not a
+`.localhost` name), with no user info, query or fragment: `init` refuses
+any other, so the key never crosses the network unencrypted.
+`run.json` keeps the variable's name, never the key, and `tenaz status`
+shows the roles and their endpoints. Such a role's model is never loaded,
+unloaded or swapped for on the engine, and `--swap-models` counts only
+the models the engine serves. The project's code and prompts leave the
+machine for such a role, and a cloud API charges for every session.
+Before the first session `tenaz run` asks each endpoint for its models
+with its key, and stops when one is not reached, refuses the key or
+does not list its role's model. One run has reviewed with Haiku 5.5
+on Anthropic's API while a local model built; no other cloud API has
+been tried. See [COMPATIBILITY](docs/COMPATIBILITY.md) and
+[ADR 0049](docs/adr/0049-an-endpoint-per-role.md).
+
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and
 `--thinking-for ROLE=LEVEL` gives one role its own, for example

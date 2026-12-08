@@ -18,7 +18,7 @@ use crate::util::clip;
 use crate::verify::retarget;
 use crate::watchdog::{Action, WatchConfig, Watchdog};
 
-use super::requests::{RequestRecorder, TurnTiming};
+use super::requests::{RequestRecorder, Served, TurnTiming};
 
 /// The grace given to a harness between an abort and a kill, in
 /// milliseconds.
@@ -43,6 +43,9 @@ pub(crate) struct HarnessRun<'a> {
     pub cwd: PathBuf,
     /// The model the session runs.
     pub model: SessionModel,
+    /// The endpoint the session's requests go to, by name; `None` for the
+    /// run's engine (ADR 0049).
+    pub endpoint: Option<String>,
     pub watch: Option<WatchConfig>,
     /// Keep the raw stream and the harness state in the private folder.
     pub persist: bool,
@@ -93,6 +96,8 @@ struct PlannerFollowUps<'a> {
 /// A running session and what the loop keeps about it.
 struct SessionLoop<'a> {
     runner: &'a Runner,
+    /// The session's endpoint, named on the dial until the harness closes.
+    named: Option<crate::endpoints::Named>,
     label: &'a str,
     prompts: &'a [String],
     /// Sent so far.
@@ -142,6 +147,13 @@ impl Runner {
     ) -> Result<(SessionMetrics, Vec<RequestRecord>), RunError> {
         let spec = self.session_spec(&run);
         let stderr_log = spec.stderr_log.clone();
+        // The engine proxy sends the session's requests to its endpoint
+        // until this is dropped (ADR 0049).
+        let named = self
+            .deps
+            .endpoint
+            .as_ref()
+            .map(|dial| dial.name(run.endpoint.clone()));
         let session = self.deps.harness.open(spec).await?;
         let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
         if run.watch.is_some_and(|w| w.idle) {
@@ -155,11 +167,15 @@ impl Runner {
         let recorder = RequestRecorder::start(
             run.label,
             run.persist.then(|| self.project.clone()),
-            self.deps.engine_metrics.clone(),
+            match run.endpoint.clone() {
+                Some(name) => Served::Endpoint(name),
+                None => Served::Engine(self.deps.engine_metrics.clone()),
+            },
             clock.clone(),
         );
         let mut session = SessionLoop {
             runner: self,
+            named,
             label: run.label,
             prompts: run.prompts,
             prompt_index: 0,
@@ -517,6 +533,7 @@ impl SessionLoop<'_> {
     /// dropped: a harness that cleans up after its sessions (ADR 0039)
     /// does so on this path too.
     async fn close_after_failure(mut self) {
+        drop(self.named.take());
         self.session.close(Duration::ZERO).await;
     }
 
@@ -528,6 +545,9 @@ impl SessionLoop<'_> {
         } else {
             Duration::from_millis(ABORT_GRACE_MS)
         };
+        // What the harness sends while it is stopped goes to the run's
+        // engine, never to another endpoint (ADR 0049).
+        drop(self.named.take());
         let exit = self.session.close(grace).await;
         self.watchdog.finish(
             exit.code,

@@ -120,7 +120,8 @@ impl Policy {
     pub fn probe(&self, launcher: &Path) -> io::Result<()> {
         let (program, args) =
             tenaz_core::util::wrap_command(&self.wrapper(launcher), Path::new("true"), Vec::new());
-        let output = std::process::Command::new(program).args(args).output()?;
+        let mut command = tenaz_core::child_env::command(program);
+        let output = command.args(args).output()?;
         if output.status.success() {
             Ok(())
         } else {
@@ -140,7 +141,8 @@ impl Policy {
         };
         #[cfg(target_os = "macos")]
         {
-            std::process::Command::new(SANDBOX_EXEC)
+            let mut command = tenaz_core::child_env::command(SANDBOX_EXEC);
+            command
                 .arg("-p")
                 .arg(self.seatbelt_profile())
                 .arg(program)
@@ -152,7 +154,8 @@ impl Policy {
             if let Err(error) = self.restrict_self() {
                 return error;
             }
-            std::process::Command::new(program).args(args).exec()
+            let mut command = tenaz_core::child_env::command(program);
+            command.args(args).exec()
         }
         #[cfg(not(any(target_os = "macos", target_os = "linux")))]
         {
@@ -288,7 +291,8 @@ fn read_rules(top: &Path, deny: &[PathBuf]) -> (Vec<PathBuf>, Vec<PathBuf>) {
 #[cfg(target_os = "macos")]
 fn user_cache_dir() -> Option<PathBuf> {
     // By absolute path: whatever it prints becomes a write root.
-    let output = std::process::Command::new("/usr/bin/getconf")
+    let mut getconf = tenaz_core::child_env::command("/usr/bin/getconf");
+    let output = getconf
         .arg("DARWIN_USER_CACHE_DIR")
         .output()
         .ok()
@@ -334,7 +338,8 @@ pub fn write_scope(root: &Path, allow_write: &str) -> io::Result<WriteScope> {
 /// `(git dir, common dir)` of the repository at `root`, canonical; they
 /// differ in a linked worktree.
 fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
-    let output = std::process::Command::new("git")
+    let mut git = tenaz_core::child_env::command("git");
+    let output = git
         .current_dir(root)
         .args([
             "rev-parse",
@@ -652,7 +657,7 @@ mod tests {
     fn repo() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap();
-        let status = std::process::Command::new("git")
+        let status = tenaz_core::child_env::command("git")
             .args(["init", "-q"])
             .current_dir(&root)
             .status()
@@ -835,6 +840,7 @@ mod tests {
             thinking: None,
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
         };
         let ledger = tenaz_core::ledger::Ledger::new(
             "t".into(),
@@ -871,7 +877,7 @@ mod tests {
             root = root.display(),
             outside = outside.path().display()
         );
-        let status = std::process::Command::new(SANDBOX_EXEC)
+        let status = tenaz_core::child_env::command(SANDBOX_EXEC)
             .arg("-p")
             .arg(policy.seatbelt_profile())
             .args(["/bin/sh", "-c", &script])
@@ -918,7 +924,7 @@ mod tests {
         let cache = tempfile::tempdir_in(user_cache_dir().unwrap()).unwrap();
         let policy = Policy::for_project(&root, "", "").unwrap();
         let script = format!("echo ok > {}/shader", cache.path().display());
-        let status = std::process::Command::new(SANDBOX_EXEC)
+        let status = tenaz_core::child_env::command(SANDBOX_EXEC)
             .arg("-p")
             .arg(policy.seatbelt_profile())
             .args(["/bin/sh", "-c", &script])

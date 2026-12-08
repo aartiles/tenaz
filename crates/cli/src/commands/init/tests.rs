@@ -382,3 +382,123 @@ fn a_role_pick_of_the_run_s_own_model_is_refused() {
         "--model-for reviewer=m names the run's --model; leave it out"
     );
 }
+
+/// The reviewer on a cloud endpoint, with its own model and window. Its
+/// key's variable is `PATH`, which `init` finds set in any test.
+const CLOUD_REVIEWER: [&str; 10] = [
+    "--model-for",
+    "reviewer=frontier",
+    "--context-window-for",
+    "reviewer=200000",
+    "--endpoint",
+    "cloud=https://api.example.com/v1",
+    "--endpoint-key",
+    "cloud=PATH",
+    "--endpoint-for",
+    "reviewer=cloud",
+];
+
+#[test]
+fn a_plan_keeps_the_endpoints() {
+    let endpoints = plan(&with(&CLOUD_REVIEWER), None).endpoints;
+    let (name, cloud) = endpoints.for_role(Role::Reviewer).unwrap();
+    assert_eq!(
+        (name, cloud.url.as_str(), cloud.key_env.as_str()),
+        ("cloud", "https://api.example.com/v1", "PATH")
+    );
+}
+
+/// A model on another endpoint is not the engine's to swap: with no
+/// other role model, the engine has one model and nothing to swap.
+#[test]
+fn swapping_is_refused_when_every_role_model_is_on_an_endpoint() {
+    let mut swapping = CLOUD_REVIEWER.to_vec();
+    swapping.push("--swap-models");
+    let error = plan_error(&swapping);
+    assert!(error.contains("for a role the engine serves"), "{error}");
+}
+
+/// With a role model the engine serves too, there is a model to swap to.
+#[test]
+fn swapping_is_accepted_with_a_role_model_the_engine_serves() {
+    let mut swapping = CLOUD_REVIEWER.to_vec();
+    swapping.extend([
+        "--model-for",
+        "builder=b",
+        "--context-window-for",
+        "builder=65536",
+        "--swap-models",
+    ]);
+    let planned = InitPlan::from_args(init_args(&with(&swapping)), None, None);
+    assert!(planned.is_ok(), "{:?}", planned.err());
+}
+
+#[test]
+fn the_command_line_gives_the_endpoints_back_after_the_role_models() {
+    assert_eq!(
+        init_args(&with(&CLOUD_REVIEWER)).command_line(),
+        "tenaz init --project p --model m --model-for reviewer=frontier \
+         --context-window-for reviewer=200000 --endpoint cloud=https://api.example.com/v1 \
+         --endpoint-key cloud=PATH --endpoint-for reviewer=cloud"
+    );
+}
+
+/// A wrong endpoint stops `init` before it creates anything.
+#[test]
+fn the_plan_refuses_a_wrong_endpoint() {
+    assert_eq!(
+        plan_error(&["--endpoint", "cloud=https://h/v1"]),
+        "--endpoint cloud needs an --endpoint-key cloud=ENV"
+    );
+}
+
+/// `init` refuses an endpoint the proxy would not send its key to, so
+/// a run never finds out at its start, and the error does not repeat
+/// the URL. Plain `http://` to this machine is kept.
+#[test]
+fn the_plan_refuses_an_endpoint_the_proxy_would_not_send_its_key_to() {
+    let error = plan_error(&[
+        "--model-for",
+        "reviewer=frontier",
+        "--context-window-for",
+        "reviewer=200000",
+        "--endpoint",
+        "cloud=http://api.example.com/v1",
+        "--endpoint-key",
+        "cloud=PATH",
+        "--endpoint-for",
+        "reviewer=cloud",
+    ]);
+    assert!(
+        error.starts_with("endpoint cloud is a plain http:// URL on another machine"),
+        "{error}"
+    );
+    assert!(!error.contains("api.example.com"), "{error}");
+    let local = with(&[
+        "--model-for",
+        "reviewer=frontier",
+        "--context-window-for",
+        "reviewer=200000",
+        "--endpoint",
+        "cloud=http://127.0.0.1:8080/v1",
+        "--endpoint-key",
+        "cloud=PATH",
+        "--endpoint-for",
+        "reviewer=cloud",
+    ]);
+    assert!(InitPlan::from_args(init_args(&local), None, None).is_ok());
+}
+
+#[test]
+fn the_plan_refuses_an_endpoint_without_the_proxy() {
+    let no_proxy: Vec<&'static str> = CLOUD_REVIEWER
+        .iter()
+        .copied()
+        .chain(["--no-proxy"])
+        .collect();
+    assert!(
+        plan_error(&no_proxy).ends_with("needs the engine proxy; leave out --no-proxy"),
+        "{}",
+        plan_error(&no_proxy)
+    );
+}

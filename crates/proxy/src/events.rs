@@ -24,11 +24,15 @@ pub struct ProxyUsage {
 pub enum ProxyEvent {
     /// The request waited for the lease to return the LLM.
     Held { request: u64, ms: u64 },
-    /// The engine answered (any status). `usage` is present for completions
-    /// that reported it; `first_byte_ms` is the time to the first body byte.
+    /// The engine, or the endpoint it names, answered (any status).
+    /// `usage` is present for completions that reported it;
+    /// `first_byte_ms` is the time to the first body byte.
     Completed {
         request: u64,
         path: String,
+        /// The endpoint that answered, when not the engine (ADR 0049).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        endpoint: Option<String>,
         status: u16,
         stream: bool,
         usage: Option<ProxyUsage>,

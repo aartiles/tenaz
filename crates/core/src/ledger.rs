@@ -18,7 +18,7 @@ mod budget;
 mod config;
 mod current;
 pub use budget::CapRaise;
-pub use config::ModelConfig;
+pub use config::{ModelConfig, ServedBy};
 pub use current::{AttemptJobs, CurrentTask, StoppedAttempt, VerifyFailure};
 
 /// Where the run is.
@@ -233,15 +233,20 @@ pub struct Launch {
     pub swap_models: bool,
 }
 
-/// Why a run on `engine`, with (`role_models`) or without a model map,
-/// cannot `swap` its models (ADR 0015); `None` when it can, or does not
-/// ask to.
-pub fn swap_refusal(engine: EngineApi, swap: bool, role_models: bool) -> Option<&'static str> {
+/// Why a run on `engine` cannot `swap` its models (ADR 0015), when its
+/// engine serves a role with its own model (`engine_role_models`) or does
+/// not; `None` when it can, or does not ask to. A role on another endpoint
+/// (ADR 0049) gives the engine no model to swap.
+pub fn swap_refusal(
+    engine: EngineApi,
+    swap: bool,
+    engine_role_models: bool,
+) -> Option<&'static str> {
     if !swap {
         None
-    } else if !role_models {
+    } else if !engine_role_models {
         Some(
-            "--swap-models needs a --model-for map, set at tenaz init: a run with one model has nothing to swap",
+            "--swap-models needs a --model-for map for a role the engine serves, set at tenaz init: a run with one model on its engine has nothing to swap",
         )
     } else if engine == EngineApi::Generic {
         Some(
@@ -565,6 +570,10 @@ pub struct SessionRecord {
     /// `run.json`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// The endpoint the session's role is served by, when not the run's
+    /// engine (ADR 0049): the proxy sent the session's requests there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
     pub task: Option<TaskId>,
     pub attempt: Option<u32>,
     pub ok: bool,
@@ -712,8 +721,10 @@ pub enum JournalRecord {
         retry: u32,
         wait_s: u64,
         /// `engine` (the engine failed a request, out of memory included,
-        /// even when the harness exited after it) or `harness` (the harness
-        /// ended early with no engine error before it).
+        /// even when the harness exited after it), `endpoint` (another
+        /// endpoint that serves the session's role failed it, ADR 0049) or
+        /// `harness` (the harness ended early with no engine error before
+        /// it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<String>,
     },
@@ -1023,6 +1034,7 @@ mod tests {
             thinking: Some("medium".into()),
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
+            endpoints: crate::endpoints::Endpoints::default(),
         }
     }
 
@@ -1142,6 +1154,30 @@ mod tests {
         assert_eq!(back, ledger);
     }
 
+    /// A `run.json` from before ADR 0049 loads with every role on the
+    /// run's engine.
+    #[test]
+    fn a_config_from_before_endpoints_loads_with_none() {
+        let old = serde_json::json!({
+            "harness": "fx", "harnessVersion": "0.0.14", "model": "sushi/m",
+            "id": "m", "contextWindow": 131072,
+        });
+        let loaded: ModelConfig = serde_json::from_value(old).unwrap();
+        assert!(loaded.endpoints.is_empty());
+    }
+
+    #[test]
+    fn endpoints_are_pinned_beside_the_role_models() {
+        let mut config = config();
+        config.endpoints =
+            crate::endpoints::Endpoints::one("c", "https://h/v1", "K", &[Role::Reviewer]);
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(json["roleEndpoints"], serde_json::json!({"reviewer": "c"}));
+        assert_eq!(json["endpoints"]["c"]["keyEnv"], "K");
+        let back: ModelConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(back, config);
+    }
+
     #[test]
     fn context_budget_honours_requests_and_the_cap() {
         let mut ledger = Ledger::new(
@@ -1153,12 +1189,13 @@ mod tests {
             RunParams::default(),
             vec![],
         );
-        let window = ledger.config.context_window;
-        assert_eq!(ledger.context_budget_tokens(window, None), 85196);
-        assert_eq!(ledger.context_budget_tokens(window, Some(50_000)), 50_000);
+        let budget =
+            |ledger: &Ledger, requested| ledger.role_budget_tokens(Role::Builder, requested);
+        assert_eq!(budget(&ledger, None), 85196);
+        assert_eq!(budget(&ledger, Some(50_000)), 50_000);
         ledger.context_cap = Some(49_190);
-        assert_eq!(ledger.context_budget_tokens(window, None), 49_190);
-        assert_eq!(ledger.context_budget_tokens(window, Some(30_000)), 30_000);
+        assert_eq!(budget(&ledger, None), 49_190);
+        assert_eq!(budget(&ledger, Some(30_000)), 30_000);
     }
 
     pub(super) fn role_model(id: &str, context_window: u64) -> RoleModel {

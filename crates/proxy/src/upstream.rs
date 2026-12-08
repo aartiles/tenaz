@@ -1,8 +1,8 @@
-//! Sending a request to the engine: held while the lease has the LLM
-//! away, a completion that Sushi refuses for its output limit sent once
-//! more with the limit it has room for (ADR 0046), and one refused for
-//! its word for no reasoning sent once more with the other word (ADR
-//! 0048).
+//! Sending a request to the engine, or to the session's endpoint (ADR
+//! 0049): held while the lease has the LLM away, a completion that Sushi
+//! refuses for its output limit sent once more with the limit it has
+//! room for (ADR 0046), and one refused for its word for no reasoning
+//! sent once more with the other word (ADR 0048).
 
 use std::time::Instant;
 
@@ -10,6 +10,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt as _;
 
+use crate::route::{Route, Unroutable};
 use crate::{
     Api, JsonObject, Proxy, ProxyEvent, REASONING_EFFORT, elapsed_ms, set_effort, set_output_limit,
 };
@@ -25,18 +26,40 @@ pub(crate) struct Forward {
     /// The proxy's id of the request.
     pub(crate) request: u64,
     pub(crate) method: axum::http::Method,
+    /// The path and query the harness sent it to.
+    pub(crate) path: String,
+    /// Where it goes, decided as it arrived.
+    pub(crate) route: Route,
+    /// Its URL there, on the route's own server.
     pub(crate) url: String,
+    /// Its headers, with the endpoint's key when it goes to one.
     pub(crate) headers: reqwest::header::HeaderMap,
 }
 
-/// An engine the proxy could not reach: its error, as the harness is
-/// answered with it.
-pub(crate) struct Unreachable(String);
+/// A request the proxy did not send, because it could not reach the
+/// engine or endpoint or must not send it there: its error, as the
+/// harness is answered with it.
+pub(crate) struct Unsent {
+    status: StatusCode,
+    message: String,
+}
 
-impl IntoResponse for Unreachable {
+impl Unsent {
+    /// An engine or endpoint not reached (502), which the run waits for
+    /// and retries.
+    fn upstream(message: String) -> Self {
+        Self {
+            status: StatusCode::BAD_GATEWAY,
+            message,
+        }
+    }
+}
+
+impl IntoResponse for Unsent {
     fn into_response(self) -> Response {
-        let error = serde_json::json!({ "error": { "message": self.0, "type": "proxy_error" } });
-        (StatusCode::BAD_GATEWAY, axum::Json(error)).into_response()
+        let error =
+            serde_json::json!({ "error": { "message": self.message, "type": "proxy_error" } });
+        (self.status, axum::Json(error)).into_response()
     }
 }
 
@@ -55,21 +78,22 @@ impl Upstream {
             headers: response.headers().clone(),
             body: response
                 .bytes_stream()
-                .map(|chunk| chunk.map_err(std::io::Error::other))
+                .map(|chunk| chunk.map_err(unreadable))
                 .boxed(),
         }
     }
 }
 
 impl Proxy {
-    /// The engine's answer to `body`, sent as `forward` says, and, for a
-    /// completion of an API, the request as last sent ([`Proxy::resend_refused`]).
+    /// The answer to `body`, sent as `forward` says to the engine or the
+    /// session's endpoint, and, for a completion of an API, the request as
+    /// last sent ([`Proxy::resend_refused`]).
     pub(crate) async fn answer(
         &self,
         forward: &Forward,
         body: bytes::Bytes,
         completion: Option<Completion>,
-    ) -> Result<(Upstream, Option<serde_json::Value>), Unreachable> {
+    ) -> Result<(Upstream, Option<serde_json::Value>), Unsent> {
         let first = self.send(forward, body).await?;
         let Some(completion) = completion else {
             return Ok((Upstream::streamed(first), None));
@@ -81,13 +105,35 @@ impl Proxy {
         Ok((upstream, Some(sent)))
     }
 
+    /// The refusal of a request the proxy sends nowhere (`why`): one
+    /// while the dial names an endpoint the proxy was not given, with a
+    /// 500, which the run does not take for an engine it should wait for;
+    /// one whose target is not a path on the server, with a 400.
+    pub(crate) fn unroutable(&self, request: u64, why: &Unroutable) -> Unsent {
+        let Unroutable::Endpoint(name) = why else {
+            return Unsent {
+                status: StatusCode::BAD_REQUEST,
+                message: "the request target is not a path on the server".to_owned(),
+            };
+        };
+        let message = format!("the engine proxy was given no endpoint named {name}");
+        self.observe(ProxyEvent::EngineError {
+            request,
+            message: message.clone(),
+        });
+        Unsent {
+            status: StatusCode::INTERNAL_SERVER_ERROR,
+            message,
+        }
+    }
+
     /// Sends `body` as `forward` says, once the lease has the LLM back. An
     /// engine not reached is reported.
     async fn send(
         &self,
         forward: &Forward,
         body: bytes::Bytes,
-    ) -> Result<reqwest::Response, Unreachable> {
+    ) -> Result<reqwest::Response, Unsent> {
         if !self.gate.is_open() {
             let waited = Instant::now();
             self.gate.wait_open().await;
@@ -96,20 +142,25 @@ impl Proxy {
                 ms: elapsed_ms(waited),
             });
         }
-        let sent = self
-            .client
+        // A key sent in the clear goes straight to this machine's server.
+        let client = if forward.route.sends_key_in_clear() {
+            &self.direct
+        } else {
+            &self.client
+        };
+        let sent = client
             .request(forward.method.clone(), &forward.url)
             .headers(forward.headers.clone())
             .body(body)
             .send()
             .await;
         sent.map_err(|error| {
-            let message = tenaz_core::session::engine_unreachable_text(&error);
+            let message = forward.route.unreachable(error);
             self.observe(ProxyEvent::EngineError {
                 request: forward.request,
                 message: message.clone(),
             });
-            Unreachable(message)
+            Unsent::upstream(message)
         })
     }
 
@@ -122,7 +173,7 @@ impl Proxy {
         forward: &Forward,
         first: reqwest::Response,
         completion: Completion,
-    ) -> Result<(Upstream, serde_json::Value), Unreachable> {
+    ) -> Result<(Upstream, serde_json::Value), Unsent> {
         let Completion { api, request } = completion;
         let status = first.status();
         let headers = first.headers().clone();
@@ -132,8 +183,7 @@ impl Proxy {
             .ok()
             .and_then(|error| Resend::of(&String::from_utf8_lossy(error), &request, api));
         let Some(resend) = resend else {
-            let body =
-                futures::stream::once(std::future::ready(error.map_err(std::io::Error::other)));
+            let body = futures::stream::once(std::future::ready(error.map_err(unreadable)));
             let refused = Upstream {
                 status,
                 headers,
@@ -143,7 +193,7 @@ impl Proxy {
         };
         resend.fix.announce(self, forward.request);
         let second = self.send(forward, resend.body.into()).await?;
-        resend.fix.settle(self, second.status());
+        resend.fix.settle(&forward.route, second.status());
         Ok((Upstream::streamed(second), resend.request))
     }
 }
@@ -176,16 +226,16 @@ impl Fix {
         }
     }
 
-    /// Keeps what the engine's answer to the request sent again
-    /// (`status`) taught.
-    fn settle(self, proxy: &Proxy, status: StatusCode) {
+    /// Keeps what the answer of the engine or endpoint (`to`) to the
+    /// request sent again (`status`) taught.
+    fn settle(self, to: &Route, status: StatusCode) {
         match self {
             // The next request may need a lower limit, or the full one.
             Self::OutputLimit(_) => {}
             Self::OffWord(word) => {
                 if status.is_success() {
                     // Set once: a later request already goes out with it.
-                    let _ = proxy.off_word.set(word);
+                    let _ = to.off_word().set(word);
                 }
             }
         }
@@ -240,6 +290,12 @@ impl Resend {
         let body = serde_json::to_vec(&request).ok()?;
         Some(Self { fix, request, body })
     }
+}
+
+/// An answer that broke off, without the URL it came from: an
+/// endpoint's may carry a key.
+fn unreadable(error: reqwest::Error) -> std::io::Error {
+    std::io::Error::other(error.without_url())
 }
 
 #[cfg(test)]

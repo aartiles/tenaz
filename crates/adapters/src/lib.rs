@@ -5,6 +5,7 @@
 //! then run.
 
 pub mod clock;
+pub mod endpoint_check;
 pub mod engine;
 pub mod git;
 pub mod http;

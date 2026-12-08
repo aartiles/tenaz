@@ -2,6 +2,7 @@
 //! git, no shell (ADR 0005).
 
 mod conflict;
+mod endpoints;
 mod external_bootstrap;
 mod failed_session;
 mod harness_exit;
@@ -74,6 +75,7 @@ fn try_fake_project(
         thinking: Some("medium".into()),
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
+        endpoints: crate::endpoints::Endpoints::default(),
     };
     let templates = shipped_templates();
     let options = InitOptions {
@@ -109,6 +111,8 @@ fn deps(
         memory: None,
         effort: None,
         cache_report: None,
+        endpoint: None,
+        endpoint_check: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
 }

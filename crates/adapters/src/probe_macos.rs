@@ -18,9 +18,10 @@ impl MacMemoryProbe {
 }
 
 async fn run(program: &str, args: &[&str]) -> String {
+    let mut command = crate::process::tokio_command(program);
     let output = tokio::time::timeout(
         std::time::Duration::from_secs(10),
-        tokio::process::Command::new(program).args(args).output(),
+        command.args(args).output(),
     )
     .await;
     match output {

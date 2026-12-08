@@ -16,6 +16,7 @@ pub(crate) fn ledger_for(harness: tenaz_core::ledger::HarnessKind) -> tenaz_core
         thinking: None,
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
+        endpoints: tenaz_core::endpoints::Endpoints::default(),
     };
     tenaz_core::ledger::Ledger::new(
         "t".into(),

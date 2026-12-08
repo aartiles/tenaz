@@ -187,6 +187,10 @@ pub struct RequestRecord {
     /// forwarded it; a missing field is the engine's own default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sent: Option<crate::session::RequestSettings>,
+    /// The endpoint that served the session, when not the engine (ADR
+    /// 0049). Such a record has no engine counters.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub endpoint: Option<String>,
 }
 
 impl RequestRecord {
@@ -259,8 +263,16 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
     Some((m * 1000.0).round() / 1000.0)
 }
 
-/// `None` without requests; medians are `None` without matched requests.
+/// The engine's requests among `requests`: another endpoint's (ADR 0049)
+/// say nothing of the engine.
+fn engine_requests(requests: &[RequestRecord]) -> Vec<&RequestRecord> {
+    requests.iter().filter(|r| r.endpoint.is_none()).collect()
+}
+
+/// The engine's requests, summed up; `None` without any, and medians
+/// `None` without matched requests.
 pub fn engine_summary(requests: &[RequestRecord]) -> Option<EngineSummary> {
+    let requests = engine_requests(requests);
     if requests.is_empty() {
         return None;
     }
@@ -305,9 +317,10 @@ pub fn engine_summary(requests: &[RequestRecord]) -> Option<EngineSummary> {
     })
 }
 
-/// The percentage of prompt tokens read from the cache; `None` without
-/// requests.
+/// The percentage of the engine's prompt tokens read from its cache;
+/// `None` without engine requests.
 pub fn prompt_cache_percent(requests: &[RequestRecord]) -> Option<f64> {
+    let requests = engine_requests(requests);
     if requests.is_empty() {
         return None;
     }
@@ -405,6 +418,7 @@ mod tests {
             engine_matched: false,
             server: None,
             sent: None,
+            endpoint: None,
         }
     }
 
@@ -512,6 +526,21 @@ mod tests {
             ("output_tokens".to_owned(), 30.0),
         ]);
         (record, change)
+    }
+
+    /// What is said of the engine counts its own requests alone: another
+    /// endpoint's (ADR 0049) never reached it.
+    #[test]
+    fn another_endpoint_s_requests_say_nothing_of_the_engine() {
+        let cloud = RequestRecord {
+            endpoint: Some("cloud".to_owned()),
+            ..reply(1000, 900, 10)
+        };
+        assert_eq!(engine_summary(std::slice::from_ref(&cloud)), None);
+        assert_eq!(prompt_cache_percent(std::slice::from_ref(&cloud)), None);
+        let both = [reply(100, 0, 10), cloud];
+        assert_eq!(engine_summary(&both).map(|s| s.requests), Some(1));
+        assert_eq!(prompt_cache_percent(&both), Some(0.0));
     }
 
     #[test]

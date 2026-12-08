@@ -327,7 +327,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = std::fs::canonicalize(dir.path()).unwrap().join("game");
         std::fs::create_dir_all(&root).unwrap();
-        let init = std::process::Command::new("git")
+        let init = tenaz_core::child_env::command("git")
             .args(["init", "-q"])
             .current_dir(&root)
             .status()
@@ -350,7 +350,7 @@ mod tests {
     fn a_run_in_a_worktree_keeps_it_in_the_worktree_s_git_directory() {
         let (_dir, root, git_dir) = repo();
         let git = |args: &[&str]| {
-            let ok = std::process::Command::new("git")
+            let ok = tenaz_core::child_env::command("git")
                 .args(["-c", "user.name=t", "-c", "user.email=t@t"])
                 .args(args)
                 .current_dir(&root)

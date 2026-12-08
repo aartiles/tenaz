@@ -13,6 +13,12 @@ use tenaz_core::ports::ProcessTable;
 
 use crate::engine::spans::{EngineSpans, ago};
 
+/// `program` for tokio, built without the variables Tenaz keeps out
+/// (ADR 0049).
+pub(crate) fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
+    tokio::process::Command::from(tenaz_core::child_env::command(program))
+}
+
 /// `program args` through `wrapper` (the sandbox launcher, or nothing),
 /// from `root`, with `CI=1` and `NO_COLOR=1`, no stdin, in a process group
 /// of its own, killed when dropped. The caller sets stdout and stderr.
@@ -23,7 +29,7 @@ pub(crate) fn command(
     args: Vec<String>,
 ) -> tokio::process::Command {
     let (program, args) = tenaz_core::util::wrap_command(wrapper, program, args);
-    let mut command = tokio::process::Command::new(program);
+    let mut command = tokio_command(program);
     command
         .args(args)
         .current_dir(root)
@@ -199,8 +205,8 @@ impl ProcessTable for SystemProcesses {
         if self.out_of_time() {
             return false;
         }
-        std::process::Command::new("kill")
-            .arg("-KILL")
+        let mut kill = tenaz_core::child_env::command("kill");
+        kill.arg("-KILL")
             .args(pids.iter().map(u32::to_string))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -215,7 +221,8 @@ impl ProcessTable for SystemProcesses {
 /// could not run or was still running at `until`, when it is killed.
 fn output(program: &str, args: &[&str], until: Instant) -> Option<String> {
     use std::io::Read as _;
-    let mut child = std::process::Command::new(program)
+    let mut command = tenaz_core::child_env::command(program);
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -247,7 +254,8 @@ fn output(program: &str, args: &[&str], until: Instant) -> Option<String> {
 /// Kills process group `group`. Through `kill(1)`, as the crate has no
 /// unsafe code; a group already empty is no error.
 async fn kill_group(group: u32) {
-    let _ = tokio::process::Command::new("kill")
+    let mut kill = tokio_command("kill");
+    let _ = kill
         .args(["-KILL", "--", &format!("-{group}")])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -265,7 +273,7 @@ mod tests {
     /// search for leftovers to: the command does not start.
     #[test]
     fn a_command_without_a_working_directory_is_refused() {
-        let mut bare = tokio::process::Command::new("true");
+        let mut bare = tokio_command("true");
         let refused = spawn(&mut bare).err().expect("refused");
         assert!(
             refused.to_string().contains("working directory"),
@@ -292,7 +300,7 @@ mod tests {
     /// Past the deadline the pids may have been reused: nothing is killed.
     #[test]
     fn nothing_is_killed_past_the_deadline() {
-        let mut sleep = std::process::Command::new("sleep")
+        let mut sleep = tenaz_core::child_env::command("sleep")
             .arg("30")
             .spawn()
             .unwrap();

@@ -13,8 +13,23 @@ fi
 if grep -nE '^(reqwest|hyper|hyper-util|axum|rmcp|agent-client-protocol|landlock)\b' crates/core/Cargo.toml; then
   err "tenaz-core must not depend on network, protocol or OS crates"
 fi
-if grep -rnE 'Command::new|tokio::process|std::net::|tokio::net::' crates/core/src; then
+# child_env builds the commands the adapters start, and starts none.
+if grep -rnE 'tokio::process|std::net::|tokio::net::' crates/core/src \
+  || grep -rnE 'Command::new' crates/core/src --exclude=child_env.rs \
+  || grep -nE '\.(spawn|output|status|exec)\(' crates/core/src/child_env.rs; then
   err "tenaz-core must not spawn processes or open sockets; add a port and an adapter"
+fi
+
+# No process a run starts inherits an endpoint's key (ADR 0049): every
+# command is built by tenaz_core::child_env::command, which leaves the keys
+# out, and the ACP library's launch goes through child_env::env_wrapper in
+# the one file it is built in. The adapters' testing.rs is exempt only as
+# long as it is compiled for tests and the `testing` feature, which no
+# production build enables.
+if grep -rnE 'Command::new\(|Command as |AcpAgentConfig::new|AcpAgent::(from_args|from_str)|parse::<AcpAgent>' crates/*/src \
+  | grep -vE '^(crates/core/src/child_env\.rs|crates/adapters/src/testing\.rs):' \
+  | grep -vE '^crates/acp/src/lib\.rs:[0-9]+:.*AcpAgentConfig::new'; then
+  err "build every command with tenaz_core::child_env::command (ADR 0049)"
 fi
 
 # Tests on the virtual clock (every orchestrator scenario uses it) run under
@@ -43,5 +58,16 @@ for toml in crates/*/Cargo.toml; do
     err "$toml: declare dependency versions in the root Cargo.toml and use workspace = true"
   fi
 done
+
+# The binary's HTTP client speaks TLS, for endpoints at https:// (ADR
+# 0049). CI builds only with tests, where a dev-dependency of tenaz-mcp
+# gives reqwest TLS anyway; without `rustls`, a plain `cargo build -p tenaz`
+# does not compile, so only the release would find out.
+if tree=$(cargo tree -p tenaz -e normal,features -i reqwest --locked); then
+  grep -q 'reqwest feature "rustls"' <<<"$tree" ||
+    err "the tenaz binary's reqwest must have the rustls feature (ADR 0049)"
+else
+  err "cargo tree failed; cannot check that reqwest has the rustls feature"
+fi
 
 exit $fail

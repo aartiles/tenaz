@@ -239,6 +239,33 @@ pub trait EngineMetricsSource: Send + Sync {
     async fn counters(&self) -> Option<EngineCounters>;
 }
 
+// ---------- other endpoints ----------
+
+/// Asks another endpoint (ADR 0049) for its models, with its key. An
+/// error names neither the key nor the endpoint's URL, which may carry
+/// one.
+#[async_trait]
+pub trait EndpointCheck: Send + Sync {
+    /// The ids of the models the endpoint named `name` lists.
+    async fn models(&self, name: &str) -> Result<Vec<String>, EndpointCheckError>;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
+pub enum EndpointCheckError {
+    /// No answer: the endpoint was not reached, or not in time.
+    #[error("was not reached ({0})")]
+    Unreachable(String),
+    /// It answered 401 or 403: the key is wrong, or not for this endpoint.
+    #[error("refused its key ({0})")]
+    KeyRefused(u16),
+    /// It answered with another error status.
+    #[error("answered {0}")]
+    Status(u16),
+    /// It answered with no list of models.
+    #[error("answered with no list of models ({0})")]
+    NoList(String),
+}
+
 // ---------- engines under the lease ----------
 
 #[derive(Debug, Error)]

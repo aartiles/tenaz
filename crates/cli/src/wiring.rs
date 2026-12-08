@@ -24,7 +24,6 @@ use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify,
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
 use tenaz_core::cache_report::CacheReport;
-use tenaz_core::effort::EffortDial;
 use tenaz_core::lease::{Gate, LeaseManager, LeaseTransition};
 use tenaz_core::ledger::{HarnessKind, JournalRecord, ModelConfig};
 use tenaz_core::mcp_servers::MEDIA_SERVER;
@@ -38,8 +37,12 @@ use tenaz_mcp::workflow::WorkflowTemplate;
 use tenaz_mcp::{MediaTools, serve};
 use tenaz_proxy::{OutputLimit, Proxy, ProxyEvent};
 
+use endpoints::Dials;
+pub(crate) use endpoints::keep_keys_out;
 use harness::{HarnessInputs, build_harness, user_caches};
 
+mod endpoints;
+pub(crate) use endpoints::endpoint_key;
 mod harness;
 
 pub enum EngineChoice {
@@ -72,7 +75,7 @@ fn lease_over(
             },
         );
     });
-    LeaseManager::new(adapter, config.model_ids(), gate.clone(), observer)
+    LeaseManager::new(adapter, config.engine_model_ids(), gate.clone(), observer)
 }
 
 /// `lease`, keeping one model loaded at a time when `swap` asks; an engine
@@ -325,6 +328,7 @@ pub async fn wire(
         .base_url
         .clone()
         .context("the ledger has no engine base URL")?;
+    let dials = Dials::for_run(engine.proxy, &config.endpoints, endpoint_key)?;
     // When Tenaz's own engine commands ran: a session's sweep spares what
     // they started (ADR 0039). The engine and the swept harness below must
     // share this one record, or a restarted engine is stopped.
@@ -349,7 +353,6 @@ pub async fn wire(
     );
     // The proxy sits between the harness and the engine; the harness is pointed at it.
     let (feed, _) = tokio::sync::broadcast::channel::<EngineObservation>(256);
-    let effort = engine.proxy.then(EffortDial::new);
     let cache_report = engine.proxy.then(CacheReport::new);
     let harness_base_url = if let Some(report) = &cache_report {
         let handle = start_proxy(
@@ -357,7 +360,7 @@ pub async fn wire(
             gate.clone(),
             feed.clone(),
             report.clone(),
-            effort.clone(),
+            &dials,
             project,
             &ledger,
         )
@@ -396,7 +399,6 @@ pub async fn wire(
     if real {
         harness = Arc::new(SweptHarness::new(harness, engine_spans));
     }
-    let port = reqwest_url(&base_url)?.2;
     let deps = Deps {
         harness,
         vcs: Arc::new(GitRepo::new(project.root())),
@@ -408,14 +410,21 @@ pub async fn wire(
         lease: real.then_some(lease),
         engine_metrics: PrometheusMetrics::from_base_url(&base_url)
             .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>),
-        memory: cfg!(target_os = "macos").then(|| {
-            Arc::new(MacMemoryProbe::new(port)) as Arc<dyn tenaz_core::ports::MemoryProbe>
-        }),
-        effort,
+        memory: memory_probe(&base_url)?,
+        endpoint: dials.endpoint(),
+        endpoint_check: dials.check.clone(),
+        effort: dials.effort,
         cache_report,
         write_scope: outside_write_scope(project, &ledger.params),
     };
     Ok(Wired { deps, services })
+}
+
+/// What the engine at `base_url` holds in memory, read on macOS only.
+fn memory_probe(base_url: &str) -> anyhow::Result<Option<Arc<dyn tenaz_core::ports::MemoryProbe>>> {
+    let port = reqwest_url(base_url)?.2;
+    Ok(cfg!(target_os = "macos")
+        .then(|| Arc::new(MacMemoryProbe::new(port)) as Arc<dyn tenaz_core::ports::MemoryProbe>))
 }
 
 /// The desktop notifier, titled with the folder that holds the project.
@@ -550,7 +559,8 @@ fn harness_usage(u: &tenaz_proxy::ProxyUsage) -> Usage {
 
 /// What the runner does with each proxy event: usage, engine errors,
 /// refused compactions and lowered output limits go to the sessions'
-/// `feed`, whether the usage names cached tokens to `cache_report`, and
+/// `feed`, whether the engine's usage names cached tokens to
+/// `cache_report` (another endpoint's says nothing of the engine), and
 /// repaired tool arguments to `repair_log`.
 fn proxy_observer(
     feed: tokio::sync::broadcast::Sender<EngineObservation>,
@@ -564,9 +574,12 @@ fn proxy_observer(
             finish_reason,
             timings,
             sent,
+            endpoint,
             ..
         } => {
-            cache_report.note(u.cached_tokens.is_some());
+            if endpoint.is_none() {
+                cache_report.note(u.cached_tokens.is_some());
+            }
             let _ = feed.send(EngineObservation::Completed {
                 usage: harness_usage(&u),
                 stop_reason: stop_reason_for_finish(finish_reason.as_deref()),
@@ -611,15 +624,15 @@ fn proxy_observer(
 /// The engine proxy for `project`'s run (`ledger`): per-request usage and
 /// errors go to `feed`, whether the usage names cached tokens to
 /// `cache_report`, requests are given the `reasoning_effort` of the
-/// session's role (`effort`) and the run's pinned temperature (see
-/// [`request_defaults`]), and with `repairToolArgs`, tool-call arguments
-/// sent as text are repaired and logged.
+/// session's role and sent to its endpoint (`dials`) with the run's pinned
+/// temperature (see [`request_defaults`]), and with `repairToolArgs`,
+/// tool-call arguments sent as text are repaired and logged.
 async fn start_proxy(
     base_url: &str,
     gate: Gate,
     feed: tokio::sync::broadcast::Sender<EngineObservation>,
     cache_report: CacheReport,
-    effort: Option<EffortDial>,
+    dials: &Dials,
     project: &Project,
     ledger: &tenaz_core::ledger::Ledger,
 ) -> anyhow::Result<tenaz_proxy::ProxyHandle> {
@@ -630,11 +643,12 @@ async fn start_proxy(
     });
     let mut proxy = Proxy::new(
         origin(base_url)?,
+        tenaz_adapters::http::client(),
         gate,
         proxy_observer(feed, cache_report, repairs.clone()),
     );
     proxy.repair_tool_args = repairs.is_some();
-    set_up_for_run(&mut proxy, ledger, effort);
+    set_up_for_run(&mut proxy, ledger, dials);
     let handle = Arc::new(proxy)
         .start("127.0.0.1:0".parse()?)
         .await
@@ -647,13 +661,9 @@ async fn start_proxy(
 /// of a request that carries none (put into it when the run sets
 /// `maxOutputTokens`, ADR 0041), how much earlier reasoning it keeps, the
 /// summary request it refuses for the agent (ADRs 0022 and 0030), the
-/// request defaults, and the dial the orchestrator sets each session's
-/// effort on (`effort`, ADR 0042).
-fn set_up_for_run(
-    proxy: &mut Proxy,
-    ledger: &tenaz_core::ledger::Ledger,
-    effort: Option<EffortDial>,
-) {
+/// request defaults, and the `dials` the orchestrator sets each
+/// session's effort (ADR 0042) and endpoint (ADR 0049) on.
+fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials: &Dials) {
     proxy.output_limit = Some(ledger.params.max_output_tokens.map_or(
         OutputLimit::Assumed(ledger.params.output_limit()),
         |limit| OutputLimit::Imposed(limit.get()),
@@ -662,7 +672,8 @@ fn set_up_for_run(
     proxy.compaction_prompt_opening =
         tenaz_acp::compaction_prompt(ledger.config.harness).map(str::to_owned);
     proxy.request_defaults = request_defaults(ledger.params.temperature);
-    proxy.effort = effort;
+    proxy.effort.clone_from(&dials.effort);
+    proxy.endpoints.clone_from(&dials.routes);
 }
 
 #[cfg(test)]
@@ -675,8 +686,8 @@ mod tests {
     use tenaz_core::ports::EngineAdapter;
 
     use super::{
-        BTreeMap, Duration, MediaOptions, OutputLimit, harness_usage, mcp_endpoints, media_adapter,
-        mesh_adapter, request_defaults, swapping,
+        BTreeMap, Dials, Duration, MediaOptions, OutputLimit, harness_usage, mcp_endpoints,
+        media_adapter, mesh_adapter, request_defaults, swapping,
     };
 
     /// Pi's agent directory lists the run's model first, then each role's
@@ -710,6 +721,7 @@ mod tests {
             thinking: None,
             role_models: BTreeMap::from([(Role::Reviewer, critic.clone()), (Role::Split, critic)]),
             role_thinking: BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
         };
         let agent = dir.path().join("pi-agent");
         let base_url = "http://127.0.0.1:4001/v1";
@@ -896,7 +908,7 @@ mod tests {
                 Gate::new(),
                 feed,
                 tenaz_core::cache_report::CacheReport::new(),
-                None,
+                &super::Dials::default(),
                 &project,
                 &crate::testing::ledger_for(harness),
             )
@@ -906,7 +918,7 @@ mod tests {
                 {"role": "user", "content": "build the map"},
                 {"role": "user", "content": [{"type": "text", "text": format!("{prompt} …")}]}
             ]});
-            let refused = reqwest::Client::new()
+            let refused = tenaz_adapters::http::client()
                 .post(format!("{}/chat/completions", handle.base_url()))
                 .json(&summarize)
                 .send()
@@ -943,6 +955,42 @@ mod tests {
         );
     }
 
+    /// Whether the engine reports its cached tokens is read from the
+    /// engine's responses alone: another endpoint's say nothing of it.
+    #[test]
+    fn the_cache_report_hears_only_the_engine() {
+        let (feed, _sessions) = tokio::sync::broadcast::channel(8);
+        let report = tenaz_core::cache_report::CacheReport::new();
+        let observe = super::proxy_observer(feed, report.clone(), None);
+        let completed =
+            |endpoint: Option<&str>, cached_tokens| tenaz_proxy::ProxyEvent::Completed {
+                request: 1,
+                path: "/v1/chat/completions".to_owned(),
+                endpoint: endpoint.map(str::to_owned),
+                status: 200,
+                stream: false,
+                usage: Some(tenaz_proxy::ProxyUsage {
+                    prompt_tokens: 10,
+                    cached_tokens,
+                    completion_tokens: 1,
+                    reasoning_tokens: 0,
+                }),
+                finish_reason: None,
+                timings: None,
+                sent: None,
+                first_byte_ms: None,
+                total_ms: 1,
+            };
+        observe(completed(Some("cloud"), Some(0)));
+        assert_eq!(report.reported(), None);
+        observe(completed(None, None));
+        assert_eq!(report.reported(), Some(false));
+        // An endpoint that names its cached tokens does not make the
+        // engine one that does.
+        observe(completed(Some("cloud"), Some(5)));
+        assert_eq!(report.reported(), Some(false));
+    }
+
     /// Only a dsh or Qwen Code run's proxy refuses a summary request.
     #[test]
     fn other_agents_runs_refuse_no_summary_request() {
@@ -954,9 +1002,17 @@ mod tests {
             HarnessKind::Acp,
             HarnessKind::Fake,
         ] {
-            let mut proxy =
-                tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
-            super::set_up_for_run(&mut proxy, &crate::testing::ledger_for(harness), None);
+            let mut proxy = tenaz_proxy::Proxy::new(
+                "http://127.0.0.1:1",
+                tenaz_adapters::http::client(),
+                Gate::new(),
+                Arc::new(|_| {}),
+            );
+            super::set_up_for_run(
+                &mut proxy,
+                &crate::testing::ledger_for(harness),
+                &Dials::default(),
+            );
             assert_eq!(proxy.compaction_prompt_opening, None, "{harness}");
         }
     }
@@ -968,9 +1024,13 @@ mod tests {
     fn the_proxy_takes_the_run_s_output_limit() {
         use tenaz_core::ledger::HarnessKind;
         let proxy_for = |ledger: &tenaz_core::ledger::Ledger| {
-            let mut proxy =
-                tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
-            super::set_up_for_run(&mut proxy, ledger, None);
+            let mut proxy = tenaz_proxy::Proxy::new(
+                "http://127.0.0.1:1",
+                tenaz_adapters::http::client(),
+                Gate::new(),
+                Arc::new(|_| {}),
+            );
+            super::set_up_for_run(&mut proxy, ledger, &Dials::default());
             proxy.output_limit
         };
         let mut ledger = crate::testing::ledger_for(HarnessKind::Qwen);
@@ -980,24 +1040,6 @@ mod tests {
             .apply_override("maxOutputTokens=65536")
             .unwrap();
         assert_eq!(proxy_for(&ledger), Some(OutputLimit::Imposed(65_536)));
-    }
-
-    /// A run's proxy is given the effort dial: what is set on it is what
-    /// the proxy reads. A harness that sends no effort of its own gets its
-    /// role's only that way.
-    #[test]
-    fn set_up_for_run_gives_the_proxy_the_effort_dial() {
-        use tenaz_core::effort::{EffortDial, SessionEffort};
-        use tenaz_core::ledger::HarnessKind;
-        let dial = EffortDial::new();
-        let mut proxy =
-            tenaz_proxy::Proxy::new("http://127.0.0.1:1", Gate::new(), Arc::new(|_| {}));
-        let ledger = crate::testing::ledger_for(HarnessKind::Fx);
-        super::set_up_for_run(&mut proxy, &ledger, Some(dial.clone()));
-        let high = SessionEffort::for_session(Some("high"), false);
-        dial.set(high.clone());
-        let read = proxy.effort.as_ref().and_then(EffortDial::current);
-        assert_eq!(read, high);
     }
 
     #[test]

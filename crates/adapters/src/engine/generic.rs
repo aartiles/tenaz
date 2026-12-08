@@ -110,7 +110,8 @@ impl GenericEngine {
         let (program, args) = command
             .split_first()
             .ok_or_else(|| EngineError::Refused("empty command".to_owned()))?;
-        let status = tokio::process::Command::new(program)
+        let mut child = crate::process::tokio_command(program);
+        let status = child
             .args(args)
             .status()
             .await

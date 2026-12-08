@@ -125,12 +125,16 @@ impl RunArgs {
     }
 
     /// The run's pinned launch with these flags applied, refused when it
-    /// swaps models the run cannot swap or names MCP servers its harness
-    /// would not see.
+    /// leaves out the proxy a role on another endpoint needs, swaps models
+    /// the run cannot swap or names MCP servers its harness would not see.
+    /// A refused launch is not saved.
     fn launch_for(&self, ledger: &tenaz_core::ledger::Ledger) -> anyhow::Result<Launch> {
         let launch = self.apply(&ledger.launch, ledger.config.harness)?;
-        let role_models = !ledger.config.role_models.is_empty();
-        if let Some(why) = swap_refusal(launch.engine, launch.swap_models, role_models) {
+        if let Some(why) = ledger.config.endpoints.proxy_refusal(launch.no_proxy) {
+            anyhow::bail!(why);
+        }
+        let engine_role_models = ledger.config.engine_serves_several_models();
+        if let Some(why) = swap_refusal(launch.engine, launch.swap_models, engine_role_models) {
             anyhow::bail!("{why}; tenaz run --no-swap-models turns swapping off");
         }
         check_servers(&launch.mcp_servers, ledger.config.harness).map_err(|why| {
@@ -156,6 +160,8 @@ fn replace<T: Clone>(slot: &mut Option<T>, flag: Option<&T>) {
 pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let project = move_private(initialized(args.project.clone())?)?;
     let mut ledger = project.load_ledger()?;
+    // No process the run starts from here inherits an endpoint's key.
+    let _kept_out = crate::wiring::keep_keys_out(&ledger.config.endpoints);
     if let Some(origin) = &ledger.origin {
         tracing::info!("{}", worktree::describe(origin));
     }
@@ -394,6 +400,37 @@ mod tests {
         let mut ledger = crate::testing::ledger_for(harness);
         ledger.launch.mcp_servers = servers(&PINNED);
         ledger
+    }
+
+    /// A ledger whose reviewer is served by a cloud endpoint.
+    fn with_cloud_reviewer() -> tenaz_core::ledger::Ledger {
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Fx);
+        ledger.config.endpoints = tenaz_core::endpoints::Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "CLOUD_KEY",
+            &[tenaz_core::role::Role::Reviewer],
+        );
+        ledger
+    }
+
+    /// A run that gives a role to another endpoint keeps its launch
+    /// (ADR 0049): the proxy sends that role's requests there.
+    #[test]
+    fn a_run_with_a_role_on_another_endpoint_keeps_its_launch() {
+        let ledger = with_cloud_reviewer();
+        let launch = run_args(&["tenaz", "run"]).launch_for(&ledger).unwrap();
+        assert_eq!(launch, ledger.launch);
+    }
+
+    /// `--no-proxy` is refused before it is saved: the proxy is what
+    /// sends a role to its endpoint, and no run flag turns it back on.
+    #[test]
+    fn a_run_with_a_role_on_another_endpoint_refuses_no_proxy() {
+        let why = run_args(&["tenaz", "run", "--no-proxy"])
+            .launch_for(&with_cloud_reviewer())
+            .unwrap_err();
+        assert!(why.to_string().contains("needs the engine proxy"), "{why}");
     }
 
     #[test]
