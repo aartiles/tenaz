@@ -190,7 +190,9 @@ Some of this is already in place:
   whether it keeps the user's `HOME`, the state folders it writes, its
   configuration files, the key variables it drops, its sign-in check,
   its reserve, and how it tells a usage limit from its other errors. The
-  existing profiles keep their behaviour.
+  existing profiles keep their behaviour. The folders, files and key
+  variables are the kind's instead, in `tenaz_core::agent_host`
+  (amended in step 2).
 
 **Quota**
 
@@ -285,6 +287,22 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    unmetered: only a hand-edited `run.json`, for an ACP agent, which
    keeps the proxy URL its profile writes, so its requests reach an
    engine that leases and swaps nothing for it (amended in step 2).
+   What an agent needs of the machine is its kind's, in
+   `tenaz_core::agent_host`, not a method of `AgentProfile`: `init` and
+   the sandbox need it before any profile is built. It has the state
+   folders, the configuration files and the key variables; every kind
+   has none yet. Whether the agent keeps the user's `HOME` stays with
+   the profile's `env()`, as for the generic agent. The key variables
+   are left out through `child_env`'s `env -u` launcher of that agent
+   alone, when it inherits them; Tenaz and the other agents keep them, and
+   the agent keeps one its own profile sets. The run's policy makes
+   the existing state folders writable and protects the configuration
+   files, and `init` and `tenaz run` refuse a `sandboxDenyRead` that
+   is, holds or lies inside a state folder, also one the agent has not
+   made yet; `init` prints the folders.
+   The sign-in check, the reserve and telling a usage limit from other
+   errors need a real profile: they come in steps 3 and 4 (amended in
+   step 2).
 3. Quota: `QuotaExhausted`, `quotaWaitMaxSec`, the `quota-wait` record
    and the block, in `tenaz-core` with unit tests and the virtual clock
    (ADR 0006).
@@ -344,4 +362,7 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
   `tenaz status --json`'s `role_harnesses`; the journal's `harness`,
   `metered`, `quota-wait` record and the cause `agent`. In code,
   `SessionSpec`, `SessionEvent`, `ServedBy` and `AgentProfile` gain a
-  field or a variant. Nothing is renamed or removed.
+  field or a variant, and `tenaz_core::agent_host` and
+  `tenaz_acp::AgentEnv` are new; `child_env::env_wrapper` becomes
+  `env_wrapper_without`, and `agent::harness` takes the key variables
+  (amended in step 2). Nothing that scripts read is renamed or removed.

@@ -15,6 +15,7 @@ use tenaz_acp::generic::{GenericAgent, SessionFacts};
 use tenaz_acp::opencode::{OpenCodeAgent, OpenCodeConfig, OpenCodeLaunch};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
 use tenaz_acp::{AcpHarness, EngineObservation, McpEndpoint, ProfileMcpServer};
+use tenaz_core::agent_host::AgentHost;
 use tenaz_core::effort::reasoning_effort;
 use tenaz_core::ledger::{HarnessKind, ModelConfig, SkillPin};
 use tenaz_core::params::RunParams;
@@ -45,6 +46,9 @@ pub(super) struct HarnessInputs<'a> {
     /// The user's browser and package caches, for an agent with an
     /// isolated `HOME` (see [`user_caches`]).
     pub(super) caches: &'a [(String, String)],
+    /// What each kind's agent needs of the machine: its key variables are
+    /// left out of its environment (ADR 0054). [`AgentHost::of`], but in tests.
+    pub(super) agent_host: fn(HarnessKind) -> AgentHost,
 }
 
 impl HarnessInputs<'_> {
@@ -67,21 +71,23 @@ impl HarnessInputs<'_> {
         self.project.private_dir().join(name)
     }
 
-    /// Every ACP agent the same way: launched as `agent` says, fed the
-    /// engine's observations, given `meta` in `session/new`, with its
-    /// configuration (the links to the pinned skills included, for an
-    /// agent that takes them) written for the run's model: a home that
-    /// cannot be written stops the run here, not in its first session.
-    /// The agent writes it again before every session, so a shell command
-    /// that removed the private folder does not leave the next one without it.
+    /// Every ACP agent the same way: launched as `agent` says without its
+    /// kind's key variables, fed the engine's observations, given `meta` in
+    /// `session/new`, with its configuration (the links to the pinned
+    /// skills included, for an agent that takes them) written for the
+    /// run's model: a home that cannot be written stops the run here, not
+    /// in its first session. The agent writes it again before every
+    /// session, so a shell command that removed the private folder does
+    /// not leave the next one without it.
     fn acp_agent(
         &self,
         agent: Arc<dyn AgentProfile>,
         meta: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> anyhow::Result<Arc<dyn Harness>> {
+        let key_vars = (self.agent_host)(self.config.harness).key_vars;
+        let version = self.config.harness_version.clone();
         let mut acp: AcpHarness =
-            agent::harness(agent.clone(), self.config.harness_version.clone())
-                .with_observations(self.feed.clone());
+            agent::harness(agent.clone(), version, key_vars).with_observations(self.feed.clone());
         if self.options.unmetered {
             acp = acp.unmetered();
         }
@@ -438,6 +444,8 @@ mod tests {
         role_harnesses: &'a [(Role, HarnessKind)],
         /// Every role harness talks to its vendor's backend (ADR 0054).
         unmetered: bool,
+        /// What each kind's agent needs of the machine; none by default.
+        agent_host: Option<fn(HarnessKind) -> AgentHost>,
     }
 
     /// The same, with `extras`.
@@ -498,6 +506,7 @@ mod tests {
             feed: &feed,
             wrapper: extras.wrapper,
             caches: extras.caches,
+            agent_host: extras.agent_host.unwrap_or(AgentHost::of),
         })
     }
 
@@ -557,6 +566,64 @@ mod tests {
         assert_eq!(program(Some(Role::Builder)).await, run_s);
         assert_eq!(program(Some(Role::Split)).await, run_s);
         assert_eq!(program(None).await, run_s);
+    }
+
+    /// A variable inherited from the user, standing for a vendor's API
+    /// key. Cargo sets it for the test; no test keeps it out process-wide.
+    const VENDOR_KEY: &str = "CARGO_PKG_NAME";
+
+    /// `OpenCode`'s agent, standing for a vendor's, starts without its
+    /// vendor's key variables; the run's own agent keeps them (ADR 0054).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_role_s_agent_starts_without_its_vendor_s_keys() {
+        fn vendor(kind: HarnessKind) -> AgentHost {
+            AgentHost {
+                key_vars: (kind == HarnessKind::OpenCode)
+                    .then(|| VENDOR_KEY.to_owned())
+                    .into_iter()
+                    .collect(),
+                ..AgentHost::default()
+            }
+        }
+        assert!(std::env::var_os(VENDOR_KEY).is_some());
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("key");
+        let recorder = dir.path().join("recorder");
+        tenaz_adapters::testing::write_executable(
+            &recorder,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"${{{VENDOR_KEY}-unset}}\" > '{}'\nexit 1\n",
+                seen.display()
+            ),
+        );
+        let wrapper = [recorder.display().to_string()];
+        let extras = Extras {
+            wrapper: &wrapper,
+            role_harnesses: &[(Role::Reviewer, HarnessKind::OpenCode)],
+            agent_host: Some(vendor),
+            ..Extras::default()
+        };
+        let harness = build_with(dir.path(), HarnessKind::Qwen, &extras).unwrap();
+        let key_seen = |role| {
+            let spec = tenaz_core::ports::SessionSpec {
+                role,
+                ..session_spec(dir.path())
+            };
+            let harness = harness.clone();
+            let seen = seen.clone();
+            async move {
+                let _ = std::fs::remove_file(&seen);
+                let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+                    .await
+                    .expect("the launch ends");
+                assert!(opened.is_err(), "the recorder is not an ACP agent");
+                std::fs::read_to_string(&seen).unwrap().trim().to_owned()
+            }
+        };
+        assert_eq!(key_seen(Some(Role::Reviewer)).await, "unset");
+        let inherited = std::env::var(VENDOR_KEY).unwrap();
+        assert_eq!(key_seen(Some(Role::Builder)).await, inherited);
     }
 
     /// Pi and the fake have no figure of their own to report: a hand-edited

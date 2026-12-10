@@ -21,26 +21,37 @@ use super::harness::{HarnessInputs, build_harness};
 /// another harness gets its own harness alone.
 pub(super) fn build_harnesses(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> {
     let run = build_harness(inputs)?;
-    let config = inputs.config;
-    // Roles on one kind share its harness, unless one counts its tokens
-    // and another does not.
-    let mut by_kind: BTreeMap<(HarnessKind, bool), Arc<dyn Harness>> = BTreeMap::new();
     let mut roles = BTreeMap::new();
-    for role in Role::ALL {
-        let Some(kind) = config.own_harness(role) else {
-            continue;
-        };
-        let pinned = &config.role_harnesses[&role];
-        let harness = match by_kind.entry((kind, pinned.metered)) {
-            Entry::Occupied(built) => built.get().clone(),
-            Entry::Vacant(slot) => slot.insert(role_harness(inputs, pinned)?).clone(),
-        };
-        roles.insert(role, harness);
+    for (pinned, sharing) in shared(inputs.config) {
+        let harness = role_harness(inputs, pinned)?;
+        for role in sharing {
+            roles.insert(role, harness.clone());
+        }
     }
     if roles.is_empty() {
         return Ok(run);
     }
     Ok(Arc::new(RoutedHarness::new(run, roles)))
+}
+
+/// Each harness the roles of `config` run in instead of the run's, as the
+/// first role on it pins it, with the roles that share it: the roles on
+/// one kind, unless one counts its tokens and another does not.
+fn shared(config: &ModelConfig) -> Vec<(&RoleHarness, Vec<Role>)> {
+    let mut by_kind: BTreeMap<(HarnessKind, bool), (&RoleHarness, Vec<Role>)> = BTreeMap::new();
+    for role in Role::ALL {
+        if config.own_harness(role).is_none() {
+            continue;
+        }
+        let pinned = &config.role_harnesses[&role];
+        match by_kind.entry((pinned.kind, pinned.metered)) {
+            Entry::Occupied(mut group) => group.get_mut().1.push(role),
+            Entry::Vacant(slot) => {
+                slot.insert((pinned, vec![role]));
+            }
+        }
+    }
+    by_kind.into_values().collect()
 }
 
 /// The harness `pinned` names, built with the run's inputs. Only an ACP
@@ -77,4 +88,59 @@ fn role_harness(
         base_url: inputs.base_url.clone(),
         ..*inputs
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pinned(kind: HarnessKind, metered: bool) -> RoleHarness {
+        RoleHarness {
+            kind,
+            version: "1".into(),
+            metered,
+        }
+    }
+
+    /// Roles on one kind share a harness when they count their tokens
+    /// alike, and get one each otherwise: an unmetered agent takes no
+    /// proxy feed (ADR 0054). A role on the run's own kind runs in the
+    /// run's harness.
+    #[test]
+    fn roles_share_a_harness_only_when_metered_alike() {
+        let config = ModelConfig {
+            harness: HarnessKind::Fx,
+            harness_version: "1".into(),
+            model: "engine/m".into(),
+            provider: Some("engine".into()),
+            id: "m".into(),
+            base_url: None,
+            context_window: 65_536,
+            input: vec!["text".into()],
+            thinking: None,
+            role_models: BTreeMap::new(),
+            role_thinking: BTreeMap::new(),
+            endpoints: tenaz_core::endpoints::Endpoints::default(),
+            role_harnesses: BTreeMap::from([
+                (Role::Reviewer, pinned(HarnessKind::OpenCode, false)),
+                (Role::Split, pinned(HarnessKind::OpenCode, true)),
+                (Role::Replan, pinned(HarnessKind::OpenCode, true)),
+                (Role::Bootstrap, pinned(HarnessKind::Qwen, true)),
+                // Only a hand-edited run.json pins a role to the run's kind.
+                (Role::FinalReviewer, pinned(HarnessKind::Fx, true)),
+            ]),
+        };
+        let groups: Vec<(HarnessKind, bool, Vec<Role>)> = shared(&config)
+            .into_iter()
+            .map(|(pinned, roles)| (pinned.kind, pinned.metered, roles))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                (HarnessKind::OpenCode, false, vec![Role::Reviewer]),
+                (HarnessKind::OpenCode, true, vec![Role::Split, Role::Replan]),
+                (HarnessKind::Qwen, true, vec![Role::Bootstrap]),
+            ]
+        );
+    }
 }

@@ -23,6 +23,7 @@ use tenaz_adapters::probe_macos::MacMemoryProbe;
 use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify, Policy};
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
+use tenaz_core::agent_host::AgentHost;
 use tenaz_core::cache_report::CacheReport;
 use tenaz_core::lease::{Gate, LeaseManager, LeaseTransition};
 use tenaz_core::ledger::{HarnessKind, JournalRecord, ModelConfig};
@@ -379,10 +380,8 @@ pub async fn wire(
     } else {
         base_url.clone()
     };
-    let sandbox = sandbox(project, &ledger.params)?;
-    let wrapper = sandbox
-        .as_ref()
-        .map_or_else(Vec::new, |s| s.wrapper.clone());
+    let sandbox = sandbox(project, &ledger.params, &AgentHost::for_run(config))?;
+    let wrapper = Sandbox::wrapper_of(sandbox.as_ref());
     let mut harness = build_harnesses(&HarnessInputs {
         project,
         config,
@@ -395,6 +394,7 @@ pub async fn wire(
         feed: &feed,
         wrapper: &wrapper,
         caches: &user_caches(),
+        agent_host: AgentHost::of,
     })?;
     let (verify, jobs) = runners(project, &ledger.params, sandbox.as_ref());
     if let Some(sandbox) = sandbox {
@@ -468,7 +468,7 @@ fn runners(
     Arc<dyn tenaz_core::ports::VerifyRunner>,
     Arc<dyn tenaz_core::ports::JobRunner>,
 ) {
-    let wrapper = sandbox.map(|s| s.wrapper.clone()).unwrap_or_default();
+    let wrapper = Sandbox::wrapper_of(sandbox);
     let verify = Arc::new(
         VerifyProcess::new(project.root())
             .at(params.verify_path())
@@ -490,9 +490,21 @@ struct Sandbox {
     guard: Arc<Guard>,
 }
 
-/// The sandbox when the run asks for one (`sandbox` in run.json), checked
-/// by starting a program in it; an error when this machine cannot give one.
-fn sandbox(project: &Project, params: &RunParams) -> anyhow::Result<Option<Sandbox>> {
+impl Sandbox {
+    /// The launcher prefix a program starts through: none without a sandbox.
+    fn wrapper_of(sandbox: Option<&Self>) -> Vec<String> {
+        sandbox.map(|s| s.wrapper.clone()).unwrap_or_default()
+    }
+}
+
+/// The sandbox when the run asks for one (`sandbox` in run.json), with
+/// what the run's agents need (`agents`, ADR 0054), checked by starting a
+/// program in it; an error when this machine cannot give one.
+fn sandbox(
+    project: &Project,
+    params: &RunParams,
+    agents: &AgentHost,
+) -> anyhow::Result<Option<Sandbox>> {
     if !params.sandbox {
         return Ok(None);
     }
@@ -502,7 +514,12 @@ fn sandbox(project: &Project, params: &RunParams) -> anyhow::Result<Option<Sandb
         &params.sandbox_allow_write,
         &params.sandbox_deny_read,
     )
-    .context("cannot build the sandbox policy")?;
+    .context("cannot build the sandbox policy")?
+    .with_agents(agents)
+    .context(
+        "cannot give the run's agents their own state in the sandbox; take it out of \
+         sandboxDenyRead in the params of .tenaz/run.json",
+    )?;
     policy.probe(&launcher).context(
         "the run asks for a sandbox (\"sandbox\": true in the params of .tenaz/run.json) and \
          this machine cannot give one; fix that, or set it to false to run without one",

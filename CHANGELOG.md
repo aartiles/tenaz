@@ -28,6 +28,13 @@ uses [Semantic Versioning](https://semver.org/).
   are rerun as an `engine-retry` with the cause `agent`, and lower no
   context cap. `tenaz status` marks it `(unmetered)`, and every entry of
   `role_harnesses` in `--json` gains `metered`. Tested with fakes only.
+- What an agent that keeps the user's `HOME` needs of the machine is
+  set per harness kind (ADR 0054, step 2): its state folders, which a
+  sandboxed run lets every session write, its configuration files,
+  which the sandbox protects, and its vendor's API key variables, which
+  that agent alone starts without. `init` names the folders, and `init`
+  and `tenaz run` refuse a `sandboxDenyRead` that would hide one. No
+  kind needs any of it yet, so no run changes. Tested with fakes only.
 
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by

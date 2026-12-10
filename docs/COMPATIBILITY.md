@@ -164,6 +164,15 @@ above), so a 32k context is the practical floor (`contextFloor`).
   names an endpoint, and its model is left out of the lease and of
   `--swap-models`: the engine serves whatever model it holds when the
   session starts. A pin on the run's own kind stays metered.
+  What a vendor agent needs of the machine (its state folders, writable
+  in the sandbox, its configuration files, protected, and its key
+  variables, left out of its environment) is tested with fakes only:
+  no kind needs any of it yet, so a real run neither writes, protects
+  nor drops anything new. Whether a vendor agent signs in and works
+  under the sandbox with its folders writable is untried until step 4.
+  The sandbox's guard keeps an agent's configuration files as they were
+  when the run started: an edit the user makes to one during the run is
+  put back after the next session, and logged as that session's.
 
 - **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
   run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by

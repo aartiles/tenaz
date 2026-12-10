@@ -2,6 +2,7 @@
 //! the watchdog rules, the lease over one resident engine, and the ports the
 //! adapters implement. No process, network or git code lives here.
 
+pub mod agent_host;
 pub mod backlog;
 pub mod briefing;
 pub mod cache_report;

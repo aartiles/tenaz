@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use clap::ValueEnum as _;
+use tenaz_core::agent_host::AgentHost;
 use tenaz_core::endpoints::{EndpointFlags, Endpoints};
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, ModelConfig, swap_refusal};
 use tenaz_core::mcp_servers::{check_role_servers, check_servers, parse_mcp_servers};
@@ -591,6 +592,8 @@ fn init_at(
     let project = Project::new(placement.project_dir(given));
     let params = run_params(&plan.args)?;
     let config = model_config(&plan)?;
+    let agents = AgentHost::for_run(&config);
+    check_agent_state(&params, &agents)?;
     let launch = launch(&plan)?;
     let brief = match placement {
         worktree::Placement::Worktree(wt) => brief.or_else(|| wt.untracked_brief.clone()),
@@ -631,6 +634,9 @@ fn init_at(
         "Next: tenaz run --project {}",
         shell_quote(&project.root().display().to_string())
     );
+    if let Some(note) = agent_state_note(&agents) {
+        println!("{note}");
+    }
     let keys = ledger.config.endpoints.key_envs();
     if !keys.is_empty() {
         let keys: Vec<String> = keys.iter().map(|k| format!("${k}")).collect();
@@ -640,6 +646,32 @@ fn init_at(
         );
     }
     Ok(())
+}
+
+/// Refuses a `sandboxDenyRead` that would hide the state folders of the
+/// run's `agents` from them (ADR 0054); whether or not the run is
+/// sandboxed, since `sandbox` can be turned on later.
+fn check_agent_state(params: &RunParams, agents: &AgentHost) -> anyhow::Result<()> {
+    tenaz_adapters::sandbox::check_agent_state(&params.sandbox_deny_read, agents)
+        .context("give --set sandboxDenyRead=... without that folder")
+}
+
+/// Where the run's `agents` keep their own state, which every session of
+/// the run may write (ADR 0054); `None` when they keep none of their own.
+fn agent_state_note(agents: &AgentHost) -> Option<String> {
+    if agents.state_dirs.is_empty() {
+        return None;
+    }
+    let dirs: Vec<String> = agents
+        .state_dirs
+        .iter()
+        .map(|dir| dir.display().to_string())
+        .collect();
+    Some(format!(
+        "The run's agents keep their own state in {}. Every session may write there; in a \
+         sandboxed run, only in the folders that exist when tenaz run starts (ADR 0054).",
+        dirs.join(", ")
+    ))
 }
 
 /// The model and harness to pin: the harness's version, and what the

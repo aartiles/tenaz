@@ -57,6 +57,7 @@ Pure modules, each unit-tested without I/O:
 | `role` | The session roles, their prompt paths and what a steered session is asked to write before it stops. |
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
 | `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` and the harness kind and version of each role pinned in `run.json`, and whether the run counts its tokens (`metered`; ADR 0054). An unmetered role is `ServedBy::Agent`: its failures are its own, as an endpoint's are. |
+| `agent_host` | What each harness kind's agent needs of the machine when it keeps the user's `HOME`: its state folders, which the sandbox lets every session write, its configuration files, which it protects, and its vendor's key variables, which the agent starts without; and whether a `sandboxDenyRead` folder hides a state folder (ADR 0054). No kind needs anything yet. |
 | `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
 | `cache_report` | Whether the engine's usage names its cached tokens, noted by the engine proxy for the preflight. |
 | `effort` | A thinking level's reasoning effort, one step lower after a reply cut at the output limit, and the dial that carries each session's to the engine proxy (ADR 0042). |
@@ -192,7 +193,9 @@ adapter's integration tests spawn it.
   `scripts/check-architecture.sh` refuses `Command::new` anywhere else
   in `crates/*/src` but `child_env.rs` itself and the adapters'
   `testing.rs`. An ACP agent, whose launcher can only add variables,
-  starts through `child_env::env_wrapper` (`/usr/bin/env -u NAME --`).
+  starts through `child_env::env_wrapper_without`
+  (`/usr/bin/env -u NAME --`), which also leaves out the vendor keys an
+  agent inherits, for that agent alone (ADR 0054).
   It is the one piece of core that touches processes, with process-wide
   state: it builds commands and starts none, and every crate that
   starts one depends on core.

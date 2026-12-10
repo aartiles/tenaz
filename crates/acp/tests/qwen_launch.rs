@@ -66,7 +66,7 @@ async fn qwen_starts_each_session_on_its_model() {
             });
             let opened = tokio::time::timeout(
                 Duration::from_secs(10),
-                harness(agent, "1".into()).open(spec),
+                harness(agent, "1".into(), Vec::new()).open(spec),
             )
             .await
             .expect("the launch ends");

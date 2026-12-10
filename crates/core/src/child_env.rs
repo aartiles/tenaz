@@ -4,7 +4,7 @@
 //! read them, as the workspace has no unsafe code to remove them with.
 //! Every process is built by [`command`], which leaves them out; `scripts/check-architecture.sh`
 //! refuses `Command::new` anywhere else. A library that starts a process
-//! itself, as the ACP one does, starts it through [`env_wrapper`].
+//! itself, as the ACP one does, starts it through [`env_wrapper_without`].
 //!
 //! The names are process-wide, as the environment is: a run keeps them
 //! out while it holds the [`KeptOut`] guard. A run holds one; guards are
@@ -66,16 +66,21 @@ pub fn command(program: impl AsRef<OsStr>) -> std::process::Command {
 }
 
 /// The launcher, for `util::wrap_command`, that starts a program
-/// without the variables kept out: `/usr/bin/env -u NAME … --`, for a
-/// library that sets variables but cannot remove one; empty when no
-/// variable is kept out. `env` replaces itself with the program, which
-/// keeps its pid and process group. It also removes a variable the
-/// library sets on purpose. It cannot start a program that does not
+/// without the variables kept out and without `names`, the ones that
+/// program alone starts without (an agent's vendor keys, ADR 0054):
+/// `/usr/bin/env -u NAME … --`, for a library that sets variables but
+/// cannot remove one; empty when neither has any. `env` replaces itself
+/// with the program, which keeps its pid and process group. It also
+/// removes a variable the library sets on purpose, so `names` should not
+/// hold one (`tenaz_acp::AgentEnv::new` sees to it for an agent). It
+/// cannot start a program that does not
 /// exist, or one that exists but cannot run (a missing interpreter), and
 /// exits 127 where a spawn would fail: resolve the program first. Why it
 /// failed is then in the program's stderr, not the spawn error.
-pub fn env_wrapper() -> Vec<String> {
-    wrapper_for(&kept_out())
+pub fn env_wrapper_without(names: &[String]) -> Vec<String> {
+    let mut all: std::collections::BTreeSet<String> = kept_out().into_iter().collect();
+    all.extend(names.iter().cloned());
+    wrapper_for(&all.into_iter().collect::<Vec<_>>())
 }
 
 /// `/usr/bin/env -u NAME … --` for `names`; empty when there are none.
@@ -137,5 +142,28 @@ mod tests {
             ["/usr/bin/env", "-u", "A_KEY", "-u", "B_KEY", "--"]
         );
         assert!(wrapper_for(&[]).is_empty());
+    }
+
+    /// One program's own variables are left out beside the kept-out ones,
+    /// each once, and only from its launcher.
+    #[test]
+    fn a_program_s_own_variables_are_left_out_too() {
+        const NAME: &str = "TENAZ_TEST_CHILD_ENV_ALSO_KEY";
+        let guard = keep_out([NAME]);
+        let also = [NAME.to_owned(), "TENAZ_TEST_VENDOR_KEY".to_owned()];
+        let wrapper = env_wrapper_without(&also);
+        let left_out: Vec<&str> = wrapper
+            .windows(2)
+            .filter(|pair| pair[0] == "-u")
+            .map(|pair| pair[1].as_str())
+            .collect();
+        assert_eq!(
+            left_out.iter().filter(|n| **n == NAME).count(),
+            1,
+            "{wrapper:?}"
+        );
+        assert!(left_out.contains(&"TENAZ_TEST_VENDOR_KEY"), "{wrapper:?}");
+        assert!(!removed("TENAZ_TEST_VENDOR_KEY"));
+        drop(guard);
     }
 }

@@ -34,6 +34,27 @@ pub type Connector = Arc<dyn Fn(&SessionSpec) -> DynConnectTo<Client> + Send + S
 /// The command-line arguments of one session's agent process.
 pub type ArgsFor = Arc<dyn Fn(&SessionSpec) -> Vec<String> + Send + Sync>;
 
+/// The environment an agent starts with: the variables it is given, and
+/// the inherited ones it starts without (its vendor's API keys, ADR 0054)
+/// besides the ones every process is started without (ADR 0049).
+#[derive(Clone, Debug, Default)]
+pub struct AgentEnv {
+    set: Vec<(String, String)>,
+    unset: Vec<String>,
+}
+
+impl AgentEnv {
+    /// The variables `set`, without the inherited ones `unset`; a name in
+    /// both is set: `env -u` would remove it too.
+    pub fn new(set: Vec<(String, String)>, unset: Vec<String>) -> Self {
+        let unset = unset
+            .into_iter()
+            .filter(|name| !set.iter().any(|(given, _)| given == name))
+            .collect();
+        Self { set, unset }
+    }
+}
+
 /// An MCP server offered to every session: the runner's media server or
 /// one of the user's own (ADR 0032).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,24 +107,26 @@ impl AcpHarness {
         args: Vec<String>,
         env: Vec<(String, String)>,
     ) -> Self {
+        let env = AgentEnv::new(env, Vec::new());
         Self::subprocess_with(info, command, Arc::new(move |_| args.clone()), env)
     }
 
-    /// A harness that spawns `command` with per-session arguments. The
-    /// agent's stderr is appended to the session's stderr log, so a crash
-    /// leaves its diagnostics behind.
+    /// A harness that spawns `command` with per-session arguments and
+    /// `env`. The agent's stderr is appended to the session's stderr log,
+    /// so a crash leaves its diagnostics behind.
     pub fn subprocess_with(
         info: HarnessInfo,
         command: impl Into<std::path::PathBuf>,
         args_for: ArgsFor,
-        env: Vec<(String, String)>,
+        env: AgentEnv,
     ) -> Self {
+        let AgentEnv { set: env, unset } = env;
         let command = command.into();
         let connector: Connector = Arc::new(move |spec: &SessionSpec| {
             // The library cannot remove an inherited variable: `env -u`
-            // leaves the keys out (ADR 0049). An agent that is not found
-            // is started as it is, to fail as a spawn and start nothing.
-            let wrapper = tenaz_core::child_env::env_wrapper();
+            // leaves the keys out (ADRs 0049, 0054). An agent that is not
+            // found is started as it is, to fail as a spawn and start nothing.
+            let wrapper = tenaz_core::child_env::env_wrapper_without(&unset);
             let found = (!wrapper.is_empty())
                 .then(|| located(&command, &env))
                 .flatten();

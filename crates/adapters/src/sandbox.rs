@@ -3,7 +3,8 @@
 //! temporary directories, on macOS the per-user cache, and the configured
 //! caches, and never to the files Tenaz itself runs or trusts outside the
 //! sandbox (the git hooks and config, the `.git` file of a worktree,
-//! `.tenaz/run.json`).
+//! `.tenaz/run.json`). An agent that keeps the user's `HOME` may also write
+//! its own state folders, and never its configuration files (ADR 0054).
 //!
 //! A sandboxed program is started as `tenaz sandbox-exec <policy> -- <program>`
 //! ([`Policy::wrapper`]), which applies the policy to itself and execs the
@@ -32,6 +33,10 @@ use tenaz_core::project::{LEDGER, Project};
 use tenaz_core::session::SessionEvent;
 use tenaz_core::verify::RawVerifyOutput;
 use tenaz_core::write_scope::WriteScope;
+
+mod agents;
+
+pub use agents::check_agent_state;
 
 /// The hidden subcommand that applies a policy and execs a program.
 pub const SUBCOMMAND: &str = "sandbox-exec";
@@ -81,8 +86,8 @@ impl Policy {
                 policy.write.push(dir);
             }
         }
-        policy.write.extend(existing_dirs(allow_write));
-        policy.deny_read.extend(existing_dirs(deny_read));
+        policy.write.extend(listed_dirs(allow_write));
+        policy.deny_read.extend(listed_dirs(deny_read));
         policy.write = outermost(policy.write);
         policy.deny_read = outermost(policy.deny_read);
         Ok(policy)
@@ -355,8 +360,9 @@ fn git_dirs(root: &Path) -> Option<(PathBuf, PathBuf)> {
     Some((lines.next()??, lines.next()??))
 }
 
-/// The existing directories of a comma-separated list, `~` expanded, canonical.
-fn existing_dirs(list: &str) -> Vec<PathBuf> {
+/// The existing directories of a comma-separated list, as `sandboxDenyRead`
+/// and `sandboxAllowWrite` give them: `~` expanded, canonical.
+fn listed_dirs(list: &str) -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from);
     list.split(',')
         .map(str::trim)
@@ -720,7 +726,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let real = std::fs::canonicalize(dir.path()).unwrap();
         let list = format!("{}, /no/such/dir,,", dir.path().display());
-        assert_eq!(existing_dirs(&list), vec![real]);
+        assert_eq!(listed_dirs(&list), vec![real]);
     }
 
     #[test]
