@@ -347,6 +347,9 @@ pub fn render(event: &SessionEvent, level: Level) -> Vec<String> {
         }
         SessionEvent::LateText { text } => said(text.trim().lines(), level),
         SessionEvent::CompactionStart { reason } => vec![format!("  ⇢ compaction: {reason}")],
+        SessionEvent::QuotaExhausted { limit } => {
+            vec![format!("  ✗ usage limit reached; {limit}")]
+        }
         SessionEvent::PromptRejected { reason } => {
             vec![format!("  ✗ prompt rejected: {}", fit(reason))]
         }
@@ -355,16 +358,19 @@ pub fn render(event: &SessionEvent, level: Level) -> Vec<String> {
         } else {
             "  ■ settled".to_owned()
         }],
-        SessionEvent::Exited { code } => vec![format!(
-            "  ■ harness exited ({})",
-            code.map_or_else(|| "signal".to_owned(), |c| format!("code {c}"))
-        )],
+        SessionEvent::Exited { code } => vec![exited_line(*code)],
         SessionEvent::PermissionRequest { tool, .. } if level == Level::Debug => {
             vec![format!("    permission: {tool}")]
         }
         SessionEvent::TurnStart if level == Level::Debug => vec!["    turn".to_owned()],
         _ => Vec::new(),
     }
+}
+
+/// The line of a harness that exited with `code`, or by a signal.
+fn exited_line(code: Option<i32>) -> String {
+    let how = code.map_or_else(|| "signal".to_owned(), |c| format!("code {c}"));
+    format!("  ■ harness exited ({how})")
 }
 
 /// A tool result at `full`: its first lines or, for a JSON envelope (fx's
@@ -538,6 +544,23 @@ mod tests {
             ["  → shell: interact shell-9"]
         );
         assert!(render(&call, Level::Summary).is_empty());
+    }
+
+    #[test]
+    fn a_usage_limit_shows_when_it_resets() {
+        let at = time::macros::datetime!(2026-12-10 13:00:00 UTC);
+        let quota = |resets_at| SessionEvent::QuotaExhausted {
+            limit: tenaz_core::session::UsageLimit { resets_at },
+        };
+        assert_eq!(
+            render(&quota(Some(at)), Level::Actions),
+            ["  ✗ usage limit reached; resets at 2026-12-10T13:00:00Z"]
+        );
+        assert_eq!(
+            render(&quota(None), Level::Actions),
+            ["  ✗ usage limit reached; no reset time given"]
+        );
+        assert!(render(&quota(None), Level::Summary).is_empty());
     }
 
     #[test]

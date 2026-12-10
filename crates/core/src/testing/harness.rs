@@ -124,6 +124,9 @@ pub struct ScriptedHarness {
     /// Each bootstrap session writes only the files of the step its prompt
     /// names. Otherwise the first one writes them all.
     pub stepwise_bootstrap: bool,
+    /// The first reviews or builds of a task report their agent's usage
+    /// limit, as a subscription agent does (ADR 0054).
+    pub quota: Option<ScriptedQuota>,
     /// Every review of this task is refused before its first turn, as fx
     /// refuses a prompt larger than the model's window.
     pub oversize_review: Option<String>,
@@ -351,6 +354,26 @@ pub struct ScriptedUnstartable {
     pub task: String,
     pub times: u32,
     pub engine_down: Option<(u32, Arc<std::sync::atomic::AtomicBool>)>,
+}
+
+/// The first `times` sessions of `role` (reviewer or builder) on `task`
+/// report their agent's usage limit, which resets at `resets_at` if they
+/// say, and end once the runner has handled it: as the agent's prompt
+/// failing with it, or, `at_open`, as `session/new` refusing it.
+#[derive(Clone, Debug)]
+pub struct ScriptedQuota {
+    pub role: crate::role::Role,
+    pub task: String,
+    pub times: u32,
+    pub resets_at: Option<time::OffsetDateTime>,
+    pub at_open: bool,
+}
+
+impl ScriptedQuota {
+    /// Whether session number `nth` of `role` on `task` reports the limit.
+    pub(crate) fn limits(&self, role: crate::role::Role, task: &str, nth: u32) -> bool {
+        self.role == role && self.task == task && nth <= self.times
+    }
 }
 
 /// What one scripted final review does.

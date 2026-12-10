@@ -5,6 +5,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::trail::Trail;
 
@@ -165,6 +166,31 @@ pub enum SessionEvent {
     Exited {
         code: Option<i32>,
     },
+    /// The agent said its subscription's usage limit is reached, and when
+    /// it resets if it said so (ADR 0054). The session is stopped; the run
+    /// waits for the reset or blocks, and counts no failure.
+    QuotaExhausted {
+        #[serde(flatten)]
+        limit: UsageLimit,
+    },
+}
+
+/// An agent's usage limit, reached: when its window resets, when the
+/// agent said (ADR 0054).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UsageLimit {
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub resets_at: Option<OffsetDateTime>,
+}
+
+impl std::fmt::Display for UsageLimit {
+    /// When it resets, or that the agent did not say.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.resets_at {
+            Some(at) => write!(f, "resets at {}", crate::rfc3339::exact(at)),
+            None => f.write_str("no reset time given"),
+        }
+    }
 }
 
 /// The engine's own figures for one request, from the `timings` object an
@@ -347,6 +373,10 @@ pub struct SessionMetrics {
     /// A turn started: Pi started one, or an ACP agent was sent a prompt.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub turn_started: bool,
+    /// The agent reached its usage limit (ADR 0054): the session is rerun
+    /// after it resets, or the run blocks, and nothing else is judged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage_limit: Option<UsageLimit>,
     /// What the session did, for the session that continues its work. Not
     /// a metric: carried in memory to the recovery, never journaled. Boxed,
     /// so the futures that hold the metrics stay under
@@ -479,6 +509,13 @@ impl SessionMetrics {
 /// The kind of the watchdog event recorded for each request the engine
 /// failed.
 pub(crate) const PROVIDER_ERROR: &str = "provider-error";
+
+/// The kind of the watchdog event recorded when the agent reports its
+/// usage limit (ADR 0054).
+pub(crate) const QUOTA_EXHAUSTED: &str = "quota-exhausted";
+
+/// Why a session whose agent reached its usage limit was stopped.
+pub(crate) const USAGE_LIMIT_REACHED: &str = "usage limit reached";
 
 /// The kind of the watchdog event recorded for each request the engine
 /// proxy sent again with a lower output limit.
@@ -639,6 +676,24 @@ pub fn is_image_refusal(error: &str) -> bool {
 mod tests {
     use super::*;
     use crate::testing::SUSHI_OUTPUT_LIMIT_REFUSAL;
+
+    /// The raw log writes a usage limit with its reset flat beside the
+    /// kind, and reads it back, with a reset or without.
+    #[test]
+    fn a_usage_limit_round_trips_through_json() {
+        let at = time::macros::datetime!(2026-12-10 13:00:00 UTC);
+        for resets_at in [Some(at), None] {
+            let event = SessionEvent::QuotaExhausted {
+                limit: UsageLimit { resets_at },
+            };
+            let json = serde_json::to_value(&event).unwrap();
+            assert_eq!(json["kind"], "quota_exhausted");
+            let expected =
+                resets_at.map_or(serde_json::Value::Null, |_| "2026-12-10T13:00:00Z".into());
+            assert_eq!(json["resets_at"], expected);
+            assert_eq!(serde_json::from_value::<SessionEvent>(json).unwrap(), event);
+        }
+    }
 
     #[test]
     fn each_agents_file_tools_have_their_effect() {

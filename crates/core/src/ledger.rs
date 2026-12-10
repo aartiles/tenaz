@@ -816,6 +816,16 @@ pub enum JournalRecord {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<String>,
     },
+    /// A session's agent reached its usage limit, and the run waits
+    /// `wait_s` seconds, past the reset at `resets_at` (RFC 3339, UTC),
+    /// before it reruns the session (ADR 0054). `harness` is the kind.
+    QuotaWait {
+        label: String,
+        role: Role,
+        harness: HarnessKind,
+        resets_at: String,
+        wait_s: u64,
+    },
     SkillChanged {
         skill: String,
     },

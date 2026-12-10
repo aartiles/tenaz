@@ -84,6 +84,10 @@ pub struct RunParams {
     /// in a row (8 to 32 sessions by default), it is raised past it. 0
     /// keeps it lowered.
     pub capacity_recover_sessions: u32,
+    /// The most seconds one session waits, in all, for a subscription
+    /// agent's usage limit to reset before it is rerun (ADR 0054). A reset
+    /// further off, or none given, blocks the run (0 always blocks).
+    pub quota_wait_max_sec: u64,
     /// A single tool result above this (about 4 characters per token) gets a steer.
     pub big_output_tokens: usize,
     /// A session past this multiple of its context budget is stopped.
@@ -220,6 +224,7 @@ impl Default for RunParams {
             capacity_retries: 4,
             capacity_retry_wait_sec: 10,
             capacity_recover_sessions: 4,
+            quota_wait_max_sec: 21_600,
             big_output_tokens: 8000,
             context_abort: 1.3,
             context_continuations: 3,
@@ -626,6 +631,7 @@ mod tests {
         let json = serde_json::to_value(RunParams::default()).unwrap();
         assert_eq!(json["engineRetryBaseSec"], 60);
         assert_eq!(json["capacityRetryWaitSec"], 10);
+        assert_eq!(json["quotaWaitMaxSec"], 21_600);
         assert_eq!(json["bigOutputTokens"], 8000);
     }
 }

@@ -13,6 +13,7 @@ use std::sync::Arc;
 
 use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::{HarnessInfo, SessionModel, SessionSpec};
+use tenaz_core::session::UsageLimit;
 use tenaz_core::util::wrap_command;
 
 use crate::{AcpHarness, AgentEnv, ConfiguredHarness};
@@ -40,6 +41,14 @@ pub trait AgentProfile: Send + Sync + 'static {
 
     /// Writes its configuration for `model`, before a session on it starts.
     fn write_config(&self, model: &SessionModel) -> io::Result<()>;
+
+    /// The usage limit `error`, an error the agent answered with, reports,
+    /// when it is one: a subscription agent's profile tells its limit from
+    /// its other errors, so the run waits for it to reset rather than
+    /// counting a failure (ADR 0054). Other agents have none.
+    fn usage_limit(&self, _error: &agent_client_protocol::Error) -> Option<UsageLimit> {
+        None
+    }
 }
 
 /// The agent as a subprocess per session, through its wrapper, reporting
@@ -53,12 +62,14 @@ pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<Stri
     };
     let (program, _) = wrap_command(agent.wrapper(), agent.program(), Vec::new());
     let env = AgentEnv::new(agent.env(), key_vars);
+    let limits = agent.clone();
     AcpHarness::subprocess_with(
         info,
         program,
         Arc::new(move |spec| wrap_command(agent.wrapper(), agent.program(), agent.args(spec)).1),
         env,
     )
+    .with_usage_limit(Arc::new(move |error| limits.usage_limit(error)))
 }
 
 /// `acp` with the agent's configuration written for each session's model

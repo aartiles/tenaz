@@ -56,12 +56,14 @@ pub fn stop_reason_for_finish(finish_reason: Option<&str>) -> StopReason {
     }
 }
 
-/// Where a session's figures come from: the proxy's observations, when
-/// it has a feed, and the translator, which reads the agent's own
-/// (ADR 0054).
+/// What a session reads of the engine and the agent: the proxy's
+/// observations, when it has a feed; the translator, which reads the
+/// agent's own figures; and what tells the agent's usage limit from its
+/// other errors (ADR 0054).
 pub(crate) struct Figures {
     pub feed: Option<broadcast::Receiver<EngineObservation>>,
     pub translator: Translator,
+    pub usage_limit: Option<crate::UsageLimitCheck>,
 }
 
 /// Fan-out of proxy observations to the open sessions.
@@ -96,15 +98,18 @@ impl AcpSession {
         let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
         let cwd = spec.cwd.clone();
         let thinking = ThinkingLog::open(spec.thinking_log.as_deref());
+        let usage_limit = figures.usage_limit;
+        // Kept past the connection, so a usage limit in the error that
+        // ends it comes before the end of the events.
+        let quota_events = event_tx.clone();
         let task = tokio::spawn(async move {
             let mut ready = Some(ready_tx);
-            Client
+            let mut command_rx = Some(command_rx);
+            let ended = Client
                 .builder()
                 .name("tenaz")
                 .connect_with(transport, async |cx| {
-                    let capabilities = ClientCapabilities::new().fs(FileSystemCapabilities::new().read_text_file(false).write_text_file(false)).terminal(false);
-                    let init = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(capabilities).client_info(Implementation::new("tenaz", env!("CARGO_PKG_VERSION")));
-                    let steering = match cx.send_request(init).block_task().await {
+                    let steering = match cx.send_request(initialize_request()).block_task().await {
                         Ok(response) => advertises_steering(&response),
                         Err(error) => {
                             if let Some(ready) = ready.take() {
@@ -119,18 +124,15 @@ impl AcpSession {
                     }
                     let mut session = match cx.build_session_from(request).block_task().start_session().await {
                         Ok(session) => session,
-                        Err(error) => {
-                            if let Some(ready) = ready.take() {
-                                let _ = ready.send(Err(format!("session/new: {error}")));
-                            }
-                            return Err(error);
-                        }
+                        Err(error) => return Err(refused(&mut ready, usage_limit.as_ref(), error)),
                     };
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(Ok(()));
                     }
                     let mut state = Running { translator: figures.translator, pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking };
-                    let mut commands = command_rx;
+                    let Some(mut commands) = command_rx.take() else {
+                        return Ok(());
+                    };
                     let mut observations = figures.feed;
                     loop {
                         // Biased, in causal order: a prompt is sent before the
@@ -157,15 +159,7 @@ impl AcpSession {
                                         }
                                     }
                                 }
-                                Some(Command::Steer(text)) => {
-                                    if !state.steering {
-                                        tracing::debug!("steer dropped: the agent does not advertise fx steering");
-                                    } else if !state.prompting {
-                                        tracing::debug!("steer dropped: no prompt in flight");
-                                    } else if let Err(error) = send_steer(&cx, session.session_id().clone(), text) {
-                                        tracing::warn!(%error, "steer prompt could not be sent");
-                                    }
-                                }
+                                Some(Command::Steer(text)) => state.steer(&cx, session.session_id().clone(), text),
                                 Some(Command::Abort) => {
                                     let _ = cx.send_notification(CancelNotification::new(session.session_id().clone()));
                                 }
@@ -207,7 +201,12 @@ impl AcpSession {
                         }
                     }
                 })
-                .await
+                .await;
+            let opening = Opening {
+                ready: ready.take(),
+                commands: command_rx.take(),
+            };
+            report_usage_limit(ended, usage_limit.as_ref(), &quota_events, opening).await
         });
         match ready_rx.await {
             Ok(Ok(())) => Ok(Self {
@@ -218,16 +217,126 @@ impl AcpSession {
                 task: Some(task),
             }),
             Ok(Err(message)) => Err(HarnessError::Spawn(message)),
-            Err(_) => {
-                let error = match task.await {
-                    Ok(Err(error)) => error.to_string(),
-                    Ok(Ok(())) => {
-                        "the agent connection ended before the session started".to_owned()
-                    }
-                    Err(join) => join.to_string(),
-                };
-                Err(HarnessError::Spawn(error))
-            }
+            Err(_) => Err(HarnessError::Spawn(never_started(task).await)),
+        }
+    }
+}
+
+/// Why the connection `task` ended before its session started, once it
+/// has.
+async fn never_started(
+    task: tokio::task::JoinHandle<Result<(), agent_client_protocol::Error>>,
+) -> String {
+    match task.await {
+        Ok(Err(error)) => error.to_string(),
+        Ok(Ok(())) => "the agent connection ended before the session started".to_owned(),
+        Err(join) => join.to_string(),
+    }
+}
+
+/// The `initialize` request: no file system or terminal of the client's.
+fn initialize_request() -> InitializeRequest {
+    let capabilities = ClientCapabilities::new()
+        .fs(FileSystemCapabilities::new()
+            .read_text_file(false)
+            .write_text_file(false))
+        .terminal(false);
+    InitializeRequest::new(ProtocolVersion::V1)
+        .client_capabilities(capabilities)
+        .client_info(Implementation::new("tenaz", env!("CARGO_PKG_VERSION")))
+}
+
+/// `error`, which refused `session/new`, after the opening is told,
+/// unless `check` finds a usage limit in it: that is reported once the
+/// connection has ended ([`report_usage_limit`]).
+fn refused(
+    ready: &mut Option<oneshot::Sender<Result<(), String>>>,
+    check: Option<&crate::UsageLimitCheck>,
+    error: agent_client_protocol::Error,
+) -> agent_client_protocol::Error {
+    if limit_in(check, &error).is_none()
+        && let Some(ready) = ready.take()
+    {
+        let _ = ready.send(Err(format!("session/new: {error}")));
+    }
+    error
+}
+
+/// What is left of a session's opening once its connection has ended:
+/// both are still there when it never started.
+struct Opening {
+    ready: Option<oneshot::Sender<Result<(), String>>>,
+    commands: Option<mpsc::UnboundedReceiver<Command>>,
+}
+
+/// After the connection ended with `ended`: when `check` finds a usage
+/// limit in its error, reports it on `events`, so it comes before their
+/// end. A session refused before it started then opens only to report it,
+/// and ends cleanly when it is closed (ADR 0054).
+async fn report_usage_limit(
+    ended: Result<(), agent_client_protocol::Error>,
+    check: Option<&crate::UsageLimitCheck>,
+    events: &mpsc::UnboundedSender<SessionEvent>,
+    opening: Opening,
+) -> Result<(), agent_client_protocol::Error> {
+    let Some(limit) = ended
+        .as_ref()
+        .err()
+        .and_then(|error| limit_in(check, error))
+    else {
+        return ended;
+    };
+    let _ = events.send(SessionEvent::QuotaExhausted { limit });
+    let (Some(ready), Some(commands)) = (opening.ready, opening.commands) else {
+        return ended;
+    };
+    let _ = events.send(SessionEvent::Settled { aborted: true });
+    let _ = ready.send(Ok(()));
+    closed(commands).await;
+    Ok(())
+}
+
+/// The usage limit `check` finds in `error`, as the agent sent it.
+fn limit_in(
+    check: Option<&crate::UsageLimitCheck>,
+    error: &agent_client_protocol::Error,
+) -> Option<tenaz_core::session::UsageLimit> {
+    check.and_then(|check| check(&agent_error(error)))
+}
+
+/// `error` as the agent sent it: the ACP library wraps the `data` of an
+/// error that passes through one of its tasks as
+/// `{"spawned_at": ..., "data": <the agent's>}`, once per task. This
+/// leans on the library's internals: `tests/usage_limit.rs` runs it
+/// through the real library, so a version that changes the wrapping
+/// fails there.
+fn agent_error(error: &agent_client_protocol::Error) -> agent_client_protocol::Error {
+    let mut data = error.data.clone();
+    while let Some(inner) = data.as_ref().and_then(spawned_data) {
+        data = Some(inner.clone()).filter(|inner| !inner.is_null());
+    }
+    let mut own = error.clone();
+    own.data = data;
+    own
+}
+
+/// The `data` inside one layer of the library's `{"spawned_at", "data"}`
+/// wrapping; `None` when `value` is not that wrapping.
+fn spawned_data(value: &serde_json::Value) -> Option<&serde_json::Value> {
+    let wrapper = value.as_object()?;
+    if wrapper.len() != 2 || !wrapper.contains_key("spawned_at") {
+        return None;
+    }
+    wrapper.get("data")
+}
+
+/// Waits until the session is closed, or dropped, answering nothing:
+/// for a session that only reports why it could not start.
+async fn closed(mut commands: mpsc::UnboundedReceiver<Command>) {
+    while let Some(command) = commands.recv().await {
+        if let Command::Close(done) = command {
+            let _ = done.send(());
+            return;
         }
     }
 }
@@ -339,6 +448,18 @@ impl ThinkingLog {
 }
 
 impl Running {
+    /// Sends `text` as fx's steer for `session`, when the agent advertises
+    /// it and a prompt is in flight; otherwise drops it.
+    fn steer(&self, cx: &ConnectionTo<Agent>, session: SessionId, text: String) {
+        if !self.steering {
+            tracing::debug!("steer dropped: the agent does not advertise fx steering");
+        } else if !self.prompting {
+            tracing::debug!("steer dropped: no prompt in flight");
+        } else if let Err(error) = send_steer(cx, session, text) {
+            tracing::warn!(%error, "steer prompt could not be sent");
+        }
+    }
+
     fn emit(&self, event: SessionEvent) {
         let _ = self.events.send(event);
     }
@@ -527,6 +648,24 @@ mod tests {
         assert_eq!(
             serde_json::Value::Object(steer_meta()),
             serde_json::json!({"fx": {"steer": true}})
+        );
+    }
+
+    #[test]
+    fn an_agent_s_error_is_read_without_the_library_s_wrapping() {
+        let own = serde_json::json!({ "resets_at": "2026-12-10T13:00:00Z" });
+        let wrap =
+            |data| serde_json::json!({ "spawned_at": "src/session.rs:1018:28", "data": data });
+        let error = |data| agent_client_protocol::Error::new(-32_001, "limit").data(data);
+        let read = |data| agent_error(&error(data)).data;
+        assert_eq!(read(wrap(wrap(own.clone()))), Some(own.clone()));
+        assert_eq!(read(own.clone()), Some(own));
+        assert_eq!(read(wrap(serde_json::Value::Null)), None);
+        let other = serde_json::json!({ "spawned_at": "here", "data": 1, "more": 2 });
+        assert_eq!(read(other.clone()), Some(other));
+        assert_eq!(
+            agent_error(&error(serde_json::Value::Null)).message,
+            "limit"
         );
     }
 

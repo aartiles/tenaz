@@ -7,9 +7,10 @@ use crate::briefing::count_turns;
 use crate::novelty::Novelty;
 use crate::params::RunParams;
 use crate::session::{
-    HARNESS_COMPACTION, OUTPUT_LIMIT_LOWERED, PROVIDER_ERROR, SECOND_COMPACTION, SessionEvent,
-    SessionMetrics, StopReason, ToolEffect, WatchdogEvent, capacity_limit, command_arg,
-    is_image_refusal, is_out_of_memory, is_request_refusal, path_arg, tool_effect,
+    HARNESS_COMPACTION, OUTPUT_LIMIT_LOWERED, PROVIDER_ERROR, QUOTA_EXHAUSTED, SECOND_COMPACTION,
+    SessionEvent, SessionMetrics, StopReason, ToolEffect, USAGE_LIMIT_REACHED, UsageLimit,
+    WatchdogEvent, capacity_limit, command_arg, is_image_refusal, is_out_of_memory,
+    is_request_refusal, path_arg, tool_effect,
 };
 use crate::util::{approx_tokens, sha256_hex};
 use crate::write_scope::WriteScope;
@@ -323,6 +324,9 @@ impl Watchdog {
             }
             SessionEvent::Settled { aborted } => self.settled(*aborted),
             SessionEvent::TurnStart => self.metrics.turn_started = true,
+            SessionEvent::QuotaExhausted { limit } => {
+                self.quota_exhausted(*limit, elapsed_ms, &mut actions);
+            }
             SessionEvent::FirstToken
             | SessionEvent::PermissionRequest { .. }
             | SessionEvent::Exited { .. } => {}
@@ -397,6 +401,18 @@ impl Watchdog {
         if self.watch.is_some() {
             self.abort(HARNESS_COMPACTION, elapsed_ms, actions);
         }
+    }
+
+    /// The agent reached its usage limit: the session can do nothing more,
+    /// so it is stopped, watched or not, and the run decides what follows
+    /// (ADR 0054).
+    fn quota_exhausted(&mut self, limit: UsageLimit, elapsed_ms: u64, actions: &mut Vec<Action>) {
+        if self.metrics.usage_limit.is_some() {
+            return;
+        }
+        self.metrics.usage_limit = Some(limit);
+        self.event(QUOTA_EXHAUSTED, Some(&limit.to_string()), elapsed_ms);
+        self.abort(USAGE_LIMIT_REACHED, elapsed_ms, actions);
     }
 
     fn output_limit_lowered(&mut self, asked: u64, fits: u64, elapsed_ms: u64) {
@@ -1108,6 +1124,38 @@ mod tests {
         assert!(w.metrics().context_stopped());
         assert_eq!(w.metrics().reasoning_chars, 28);
         assert_eq!(w.metrics().texts.len(), 4);
+    }
+
+    /// An agent's usage limit stops the session, watched or not, once,
+    /// and is kept with its reset for the run to decide (ADR 0054).
+    #[test]
+    fn a_usage_limit_stops_the_session_with_its_reset() {
+        let at = time::macros::datetime!(2026-12-10 13:00:00 UTC);
+        for mut w in [watched(), Watchdog::new(RunParams::default(), None)] {
+            let limit = UsageLimit {
+                resets_at: Some(at),
+            };
+            let quota = SessionEvent::QuotaExhausted { limit };
+            assert_eq!(
+                w.handle(&quota, 5, String::new),
+                vec![Action::Abort {
+                    reason: USAGE_LIMIT_REACHED.into()
+                }]
+            );
+            assert!(w.handle(&quota, 6, String::new).is_empty());
+            let m = w.metrics();
+            assert_eq!(m.usage_limit, Some(limit));
+            let events: Vec<_> = m
+                .events
+                .iter()
+                .filter(|e| e.kind == QUOTA_EXHAUSTED)
+                .collect();
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert_eq!(
+                events[0].detail.as_deref(),
+                Some("resets at 2026-12-10T13:00:00Z")
+            );
+        }
     }
 
     /// An unmetered agent's context, reported after its one turn, is its

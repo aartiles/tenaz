@@ -58,6 +58,8 @@ Pure modules, each unit-tested without I/O:
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
 | `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` and the harness kind and version of each role pinned in `run.json`, and whether the run counts its tokens (`metered`; ADR 0054). An unmetered role is `ServedBy::Agent`: its failures are its own, as an endpoint's are. |
 | `agent_host` | What each harness kind's agent needs of the machine when it keeps the user's `HOME`: its state folders, which the sandbox lets every session write, its configuration files, which it protects, and its vendor's key variables, which the agent starts without; and whether a `sandboxDenyRead` folder hides a state folder (ADR 0054). No kind needs anything yet. |
+| `quota` | Whether the run waits for a subscription agent's usage limit to reset and how long, or blocks: the reset plus a margin, within `quotaWaitMaxSec` for a session's waits in all (ADR 0054). |
+| `rfc3339` | Times as RFC 3339 text in UTC, written and read. |
 | `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
 | `cache_report` | Whether the engine's usage names its cached tokens, noted by the engine proxy for the preflight. |
 | `effort` | A thinking level's reasoning effort, one step lower after a reply cut at the output limit, and the dial that carries each session's to the engine proxy (ADR 0042). |
@@ -103,8 +105,10 @@ steps, see ADR 0003; loop; final). Each bootstrap step validates its files
 before opening a session. A complete bootstrap written by the delegating
 agent after `init` uses this path without local bootstrap sessions; invalid
 files still need local repair. The orchestrator also owns
-the session wrapper with engine retries, capacity caps and continuations
-(which one comes next is decided by the pure `orchestrator::recovery`),
+the session wrapper with engine retries, capacity caps, continuations
+and waits for an agent's usage limit (which one comes next is decided
+by the pure `orchestrator::recovery`, and how long a wait is by
+`quota`),
 and the check that a prompt fits its role's budget before the session
 opens (ADR 0012),
 what a failed bootstrap attempt tells the next one and whether it counts
@@ -147,6 +151,7 @@ module with unit tests turns the harness's own records into those events.
 | Usage per request | from the engine proxy's observation feed | from Pi's `message_end.message.usage` (input, output, cacheRead, cacheWrite) |
 | Permissions | `request_permission`, answered by the runner | none: Pi's built-in tools run unasked in RPC mode |
 | Raw log | the translated events, one JSON line each; the reasoning text goes to `<label>.thinking.md` | Pi's own stdout lines, verbatim |
+| Usage limit | an error the agent answered with that its profile's `usage_limit` reads as one becomes `QuotaExhausted` (ADR 0054); no profile reads one yet | none: Pi is never unmetered |
 | Close | end the connection, wait, kill after the grace | end stdin (Pi's orderly shutdown), wait, kill after the grace |
 | Engine path | through the proxy (usage, hold while swapping) | the `baseUrl` of the run's own agent directory (`pi-agent/models.json` in the private folder), which points at the proxy, or at the engine with `--no-proxy` |
 

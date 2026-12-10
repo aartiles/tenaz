@@ -766,6 +766,7 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::PermissionRequest { .. } => "permission_request",
         SessionEvent::Settled { .. } => "settled",
         SessionEvent::Exited { .. } => "exited",
+        SessionEvent::QuotaExhausted { .. } => "quota_exhausted",
     }
 }
 

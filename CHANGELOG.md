@@ -35,6 +35,16 @@ uses [Semantic Versioning](https://semver.org/).
   that agent alone starts without. `init` names the folders, and `init`
   and `tenaz run` refuse a `sandboxDenyRead` that would hide one. No
   kind needs any of it yet, so no run changes. Tested with fakes only.
+- A run waits out a subscription agent's usage limit (ADR 0054, step 3).
+  When an agent says its limit is reached and when it resets, the run
+  waits until then plus a minute and reruns the session, counting no
+  failure or attempt, and `journal.jsonl` gains a `quota-wait` record
+  (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset
+  given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
+  default, for one session's waits in all), the run blocks as
+  `quota exhausted: <role> on <kind>`; `tenaz run --resume` starts it
+  again. `tenaz watch` shows the limit. No agent's profile reads a usage
+  limit yet, so no run changes. Tested with fakes only.
 
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by

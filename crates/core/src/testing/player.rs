@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use super::abort::Abort;
 use super::paced::PacedSender;
-use super::{ScriptedHarness, ScriptedJob};
-use crate::session::{SessionEvent, StopReason, Usage};
+use super::{ScriptedHarness, ScriptedJob, ScriptedQuota};
+use crate::role::Role;
+use crate::session::{SessionEvent, StopReason, Usage, UsageLimit};
 
 mod conflict;
 mod final_review;
@@ -389,6 +390,15 @@ impl Player {
             self.crash(true).await;
             return None;
         }
+        if let Some(quota) = self
+            .script
+            .quota
+            .clone()
+            .filter(|quota| quota.limits(Role::Reviewer, task, review))
+        {
+            self.usage_limit(&quota).await;
+            return None;
+        }
         Some(review)
     }
 
@@ -427,6 +437,34 @@ impl Player {
             self.tamper_card(&task).await;
         }
         self.finish("Done.");
+    }
+
+    /// Reports the agent's usage limit as the ACP adapter does. When the
+    /// agent's prompt fails with it: during a shell call, with no settle,
+    /// then exit 1, which must not read as a crash in a tool call. When
+    /// `session/new` refuses it: with no turn, settled, then exit 0.
+    async fn usage_limit(&mut self, quota: &ScriptedQuota) {
+        let limit = UsageLimit {
+            resets_at: quota.resets_at,
+        };
+        if quota.at_open {
+            self.emit(SessionEvent::QuotaExhausted { limit });
+            self.emit(SessionEvent::Settled { aborted: true });
+            self.events.handled().await;
+            self.emit(SessionEvent::Exited { code: Some(0) });
+            return;
+        }
+        self.emit(SessionEvent::TurnStart);
+        self.call += 1;
+        self.emit(SessionEvent::ToolCallStart {
+            id: format!("call_{}", self.call),
+            name: "shell".to_owned(),
+            args: serde_json::json!({ "command": "cargo test" }),
+            effect: None,
+        });
+        self.emit(SessionEvent::QuotaExhausted { limit });
+        self.events.handled().await;
+        self.emit(SessionEvent::Exited { code: Some(1) });
     }
 
     /// Dies mid-turn, during a shell call when `in_tool`: stderr, then exit 1.
@@ -846,8 +884,28 @@ impl Player {
         true
     }
 
-    /// A session stopped by a test, crashed, or cut at the output limit.
+    /// A build that reports its agent's usage limit. True when it did.
+    async fn build_limited(&mut self, task: &str) -> bool {
+        let Some(quota) = self.script.quota.clone() else {
+            return false;
+        };
+        if !quota.limits(
+            Role::Builder,
+            task,
+            self.bump(&format!("quota-build-{task}")),
+        ) {
+            return false;
+        }
+        self.usage_limit(&quota).await;
+        true
+    }
+
+    /// A session stopped by a test or a usage limit, crashed, or cut at
+    /// the output limit.
     async fn cut_short(&mut self, task: &str) -> bool {
+        if self.build_limited(task).await {
+            return true;
+        }
         if self.stops_at(task) {
             self.hang().await;
         } else if self.first(self.script.crash_task.as_deref(), "crash", task) {

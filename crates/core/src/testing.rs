@@ -29,7 +29,7 @@ pub use clock::VirtualClock;
 pub use endpoints::ListedEndpoints;
 pub use harness::{
     Removed, Routing, ScriptedConflict, ScriptedFinal, ScriptedHarness, ScriptedJob,
-    ScriptedPassingConflict, ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
+    ScriptedPassingConflict, ScriptedQuota, ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
 };
 pub use jobs::ScriptedJobs;
 pub use notifier::SilentNotifier;

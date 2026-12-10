@@ -203,7 +203,9 @@ Some of this is already in place:
   `quotaWaitMaxSec` (a new run parameter, default 21600: six hours), the
   run waits for it and reruns the session. Otherwise the run blocks as
   `quota exhausted: <role> on <kind>`, `tenaz run` exits 4 as for any
-  block, and `--resume` starts it again.
+  block, and `--resume` starts it again. The bound covers a session's
+  waits in all, each to the reset plus a margin of 60 s (amended in
+  step 3).
 
 **What scripts read**
 
@@ -220,7 +222,9 @@ Some of this is already in place:
     run's, as `endpoint` is written when not the run's engine, and
     `metered: false` when it is unmetered;
   - a new record, `quota-wait`, has `label`, `role`, `harness`,
-    `resets_at` (RFC 3339, UTC) and `wait_s`;
+    `resets_at` (RFC 3339, UTC) and `wait_s`. It is written before the
+    wait, so `wait_s` is the wait planned, not the time waited when a
+    stop cut it short, as with `engine-retry`;
   - an unmetered session's own error, when it is not a usage limit, is
     an `engine-retry` with the cause `agent`, beside `engine`,
     `endpoint` and `harness`.
@@ -305,7 +309,29 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    step 2).
 3. Quota: `QuotaExhausted`, `quotaWaitMaxSec`, the `quota-wait` record
    and the block, in `tenaz-core` with unit tests and the virtual clock
-   (ADR 0006).
+   (ADR 0006). In code, the event stops the session, watched or not,
+   and is all that is judged of it: no continuation, retry or attempt
+   is counted. `tenaz_core::quota` decides: the run waits until the
+   reset plus 60 s, since a vendor may round the time it shows, and a
+   reset that has passed waits the 60 s alone. `quotaWaitMaxSec` bounds
+   the waits of one session and its reruns in all, not each one, so an
+   agent that keeps giving a passed reset cannot hold the run for ever;
+   0 always blocks. The block reads `quota exhausted: <role> on <kind>:`
+   with the session and why the run does not wait. The run notifies when
+   it starts to wait, and a stop during the wait pauses it as a stop
+   during an engine retry's backoff does. `AgentProfile::usage_limit`
+   is the profile's hook: it reads an error the agent answered with,
+   and every existing profile reads none. The adapter hands it the
+   agent's own error, without the `{"spawned_at", "data"}` wrapping the
+   ACP library adds, for an error that ends a prompt and for one that
+   refuses `session/new`. That refusal ends the connection, so its
+   session opens only to report the limit and ends when it is closed:
+   an open error of its own, which the runner would turn into the same
+   step, would give the port a variant and the runner a session result
+   built with no session, for the same outcome.
+   A limit an agent reports in any other way, as a message or a stop
+   reason, is not read: step 4 finds out how Codex reports it. Tested
+   with fakes and the scripted harness only (amended in step 3).
 4. The Codex profile and the sign-in check's port and fake. A real run
    with Codex as the reviewer while a local model builds, written up in
    `docs/COMPATIBILITY.md`.
@@ -365,4 +391,13 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
   field or a variant, and `tenaz_core::agent_host` and
   `tenaz_acp::AgentEnv` are new; `child_env::env_wrapper` becomes
   `env_wrapper_without`, and `agent::harness` takes the key variables
-  (amended in step 2). Nothing that scripts read is renamed or removed.
+  (amended in step 2). `tenaz_core::quota`, `session::UsageLimit`,
+  `RunError::QuotaExhausted`, `SessionEvent::QuotaExhausted`,
+  `JournalRecord::QuotaWait`, `AgentProfile::usage_limit`,
+  `AcpHarness::with_usage_limit`, `tenaz_acp::UsageLimitCheck` and the
+  scripted harness's `quota` and `ScriptedQuota`
+  are new; the `Clock` port gives the time itself (`now`), with
+  `now_rfc3339` formatting it, and the RFC 3339 helpers are
+  `tenaz_core::rfc3339`; `time` serializes with its RFC 3339 support
+  (amended in step 3). Nothing that scripts read is
+  renamed or removed.

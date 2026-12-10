@@ -2461,6 +2461,7 @@ dependencies = [
  "tenaz-mcp",
  "tenaz-pi",
  "tenaz-proxy",
+ "time",
  "tokio",
  "tokio-util",
  "tracing",
@@ -2479,6 +2480,7 @@ dependencies = [
  "tenaz-adapters",
  "tenaz-core",
  "thiserror",
+ "time",
  "tokio",
  "tracing",
 ]

@@ -221,8 +221,12 @@ pub trait JobRunner: Send + Sync {
 /// Wall-clock and monotonic time, and sleeping.
 #[async_trait]
 pub trait Clock: Send + Sync {
-    /// RFC 3339 UTC, millisecond precision.
-    fn now_rfc3339(&self) -> String;
+    /// The wall-clock time.
+    fn now(&self) -> time::OffsetDateTime;
+    /// The wall-clock time as RFC 3339 UTC, millisecond precision.
+    fn now_rfc3339(&self) -> String {
+        crate::rfc3339::millis(self.now())
+    }
     fn monotonic_ms(&self) -> u64;
     async fn sleep(&self, duration: Duration);
 }

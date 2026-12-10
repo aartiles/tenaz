@@ -9,8 +9,9 @@ use crate::briefing::{
 };
 use crate::ledger::ServedBy;
 use crate::params::RunParams;
+use crate::quota::{QuotaStep, QuotaWaits};
 use crate::role::Role;
-use crate::session::{SessionMetrics, StopReason};
+use crate::session::{SessionMetrics, StopReason, UsageLimit};
 use crate::trail::Trail;
 
 /// Why a fresh session continues the same work.
@@ -85,6 +86,10 @@ pub(crate) enum Step {
     Retry { retry: u32, cause: FailureCause },
     /// Stop rerunning: the run cannot go on with what serves the role.
     GiveUp(GiveUp),
+    /// The agent reached its usage limit: wait for it to reset and rerun
+    /// the same session, or block ([`crate::quota`], ADR 0054). Neither
+    /// counts as a failure.
+    Quota(UsageLimit),
 }
 
 /// The prompt note a continued session gets. A context stop keeps an image
@@ -120,6 +125,8 @@ pub(crate) struct Recovery {
     /// ([`continuation_digest`]). A session resumed after a pause starts
     /// with none and gets the note alone.
     trail: Trail,
+    /// The usage-limit waits of this session so far (ADR 0054).
+    quota: QuotaWaits,
     /// What serves the session's role: the engine, or another endpoint
     /// (ADR 0049) or an unmetered agent (ADR 0054), whose errors are
     /// their own, not the engine's.
@@ -155,6 +162,12 @@ impl Recovery {
             },
             ..Self::default()
         }
+    }
+
+    /// What follows the usage limit `limit` reached at `now`, when this
+    /// session's waits may add up to `max_s` seconds (ADR 0054).
+    pub fn quota(&mut self, limit: UsageLimit, now: time::OffsetDateTime, max_s: u64) -> QuotaStep {
+        self.quota.next(limit, now, max_s)
     }
 
     /// Whether the next prompt carries a note: the session continues a
@@ -195,6 +208,15 @@ impl Recovery {
     /// and counts it.
     pub fn next(&mut self, metrics: &SessionMetrics, role: Role, params: &RunParams) -> Step {
         self.trail.extend(&metrics.trail);
+        // A usage limit is all that stopped the session: its agent reached
+        // its backend, and nothing else it did is judged. The rerun gets the
+        // prompt the limited session had, less a refusal note; its trail
+        // joins the digest of any continuation.
+        if let Some(limit) = metrics.usage_limit {
+            self.unstarted = 0;
+            self.note = std::mem::take(&mut self.note).without_refusal();
+            return Step::Quota(limit);
+        }
         self.unstarted = if metrics.exit_before_engine().is_some() {
             self.unstarted + 1
         } else {

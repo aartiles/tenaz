@@ -102,6 +102,10 @@ in another agent than `--harness`, for example `--harness pi
 `--*-bin` flag when it is not on PATH. Not `fake`, not the run's own
 agent. When that agent cannot open a session the run blocks: fix it and
 `tenaz run --resume`. Tried with the scripted harness only (ADR 0054).
+A run blocked as `quota exhausted` hit an agent's usage limit that gave
+no reset, or whose waits for one session would pass `quotaWaitMaxSec`
+(default 21600 s, the reset plus a minute each):
+`tenaz run --resume` once it resets.
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role

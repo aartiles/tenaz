@@ -487,6 +487,11 @@ roles with an agent of their own, and the journal names it on each of
 their sessions. When such an agent cannot open a session, the run
 blocks; fix it and `tenaz run --resume`. Tested with the scripted
 harness only (see Known gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
+When such an agent says it reached its subscription's usage limit and
+when the limit resets, the run waits until a minute past it and reruns
+the session; with no reset, or when the waits of one session would add
+up to more than `--set quotaWaitMaxSec` (six hours by default), it
+blocks as `quota exhausted` and `tenaz run --resume` starts it again. No agent reports its limit to Tenaz yet.
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;

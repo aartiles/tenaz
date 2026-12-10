@@ -173,6 +173,16 @@ above), so a 32k context is the practical floor (`contextFloor`).
   The sandbox's guard keeps an agent's configuration files as they were
   when the run started: an edit the user makes to one during the run is
   put back after the next session, and logged as that session's.
+- **Waiting out a usage limit** (ADR 0054, step 3). Tested with fakes
+  only: an in-process fake ACP agent that answers a prompt or
+  `session/new` with an error, and the scripted harness on the virtual
+  clock. No profile tells a usage limit from other errors yet, so no
+  real run waits or blocks on one; Codex's profile comes in step 4.
+  Only an error the agent answers a prompt or `session/new` with is
+  read: a limit reported as a message, a stop reason or an error to
+  `initialize` is not, and the last blocks the run as a failed
+  harness. The reset is taken as the agent gives it, and the user's
+  own use of the same account shares the window with the run.
 
 - **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
   run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by

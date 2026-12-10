@@ -12,6 +12,8 @@ use crate::lease::{LeaseError, LeaseManager};
 use crate::ledger::{JournalRecord, ModelConfig, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::ownership::builder_reverted_note;
+use crate::quota::QuotaStep;
+use crate::rfc3339;
 use crate::role::Role;
 use crate::session::{OUTPUT_LIMIT_LOWERED, SessionMetrics, WatchdogEvent};
 use crate::task::TaskId;
@@ -73,9 +75,10 @@ pub(crate) struct SessionResult {
 
 impl Runner {
     /// A session with the task loop's recovery around it: continuations
-    /// after context stops and refused images, capacity caps, and engine
-    /// retries with backoff. None of these charge an attempt. A continuation
-    /// a pause left is owed until the session is done.
+    /// after context stops and refused images, capacity caps, engine
+    /// retries with backoff, and waits for an agent's usage limit to
+    /// reset. None of these charge an attempt. A continuation a pause left
+    /// is owed until the session is done.
     pub(crate) async fn session(
         &mut self,
         role: Role,
@@ -100,9 +103,7 @@ impl Runner {
             let result = self.session_once(role, &text, ctx).await?;
             let label = result.record.label.clone();
             last = Some(label.clone());
-            if self.stopping() {
-                return Err(self.pause(&label, role, ctx)?);
-            }
+            self.pause_if_stopping(&label, role, ctx)?;
             if !result.metrics.engine_failed() {
                 self.note_engine_held(&result.record)?;
             }
@@ -116,14 +117,14 @@ impl Runner {
                 Step::Continue { kind, count } => self.continue_session(&result, kind, count),
                 Step::LowerCap { limit, count } => {
                     self.lower_context_cap(&label, limit, count)?;
-                    self.capacity_wait(&label, role, ctx).await?;
+                    self.sleep_unless_stopped(self.params.capacity_retry_wait())
+                        .await;
+                    self.pause_if_stopping(&label, role, ctx)?;
                 }
                 Step::Retry { retry, cause } => {
                     let failure = Failure { cause, served_by };
                     self.retry_backoff(&label, retry, failure).await;
-                    if self.stopping() {
-                        return Err(self.pause(&label, role, ctx)?);
-                    }
+                    self.pause_if_stopping(&label, role, ctx)?;
                     // The next session meets the engine as it is: a failure
                     // there counts toward the same retries. Another
                     // endpoint's error says nothing of the engine.
@@ -133,6 +134,13 @@ impl Runner {
                 }
                 Step::PromptRefused => return Err(self.prompt_refused(&result.record, role)),
                 Step::GiveUp(why) => return Err(self.give_up(&label, role, why)),
+                Step::Quota(limit) => {
+                    let now = self.deps.clock.now();
+                    let step = recovery.quota(limit, now, self.params.quota_wait_max_sec);
+                    let wait = self.quota_wait(&label, role, step)?;
+                    self.sleep_unless_stopped(wait).await;
+                    self.pause_if_stopping(&label, role, ctx)?;
+                }
             }
         }
     }
@@ -378,20 +386,51 @@ impl Runner {
         Ok(RunError::Paused(label.to_owned()))
     }
 
-    /// Waits `capacityRetryWaitSec` before a session is rerun at a lowered
-    /// budget; a stop during the wait pauses the run instead.
-    async fn capacity_wait(
+    /// Pauses the run at `label` when it is stopping: after a session,
+    /// or during a wait before the session is rerun.
+    fn pause_if_stopping(
         &mut self,
         label: &str,
         role: Role,
         ctx: &SessionCtx,
     ) -> Result<(), RunError> {
-        self.sleep_unless_stopped(self.params.capacity_retry_wait())
-            .await;
         if self.stopping() {
             return Err(self.pause(label, role, ctx)?);
         }
         Ok(())
+    }
+
+    /// How long to wait, after `step`, for the usage limit that stopped
+    /// the session at `label` to reset before the same session is rerun,
+    /// journaled and told; or the block, when the agent gave no reset or
+    /// the session's waits would pass `quotaWaitMaxSec` (ADR 0054).
+    fn quota_wait(&self, label: &str, role: Role, step: QuotaStep) -> Result<Duration, RunError> {
+        let kind = self.ledger.config.harness_for(role);
+        let (wait_s, resets_at, until) = match step {
+            QuotaStep::Wait {
+                wait_s,
+                resets_at,
+                until,
+            } => (wait_s, rfc3339::exact(resets_at), rfc3339::exact(until)),
+            QuotaStep::Block(why) => {
+                return Err(RunError::QuotaExhausted(format!(
+                    "{role} on {kind}: {label} reached the agent's usage limit, and {}",
+                    why.why()
+                )));
+            }
+        };
+        self.journal(JournalRecord::QuotaWait {
+            label: label.to_owned(),
+            role,
+            harness: kind,
+            resets_at: resets_at.clone(),
+            wait_s,
+        });
+        self.log(&format!("  {label}: {kind} reached its usage limit, which resets at {resets_at}; rerunning the same session at {until} (not counted as an attempt)"));
+        self.notify(&format!(
+            "The {role} on {kind} reached its usage limit; waiting until {until}."
+        ));
+        Ok(Duration::from_secs(wait_s))
     }
 
     /// Lowers the run's context budget to a share of what the engine said it can hold.

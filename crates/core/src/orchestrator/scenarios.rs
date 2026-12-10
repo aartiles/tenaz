@@ -14,6 +14,7 @@ mod paused_continuation;
 mod preflight;
 mod private_removed;
 mod prompt_fit;
+mod quota;
 mod reopen;
 mod review_retry;
 mod role_harnesses;
@@ -181,8 +182,8 @@ struct StopOnEngineWait {
 
 #[async_trait]
 impl Clock for StopOnEngineWait {
-    fn now_rfc3339(&self) -> String {
-        self.clock.now_rfc3339()
+    fn now(&self) -> time::OffsetDateTime {
+        self.clock.now()
     }
 
     fn monotonic_ms(&self) -> u64 {
@@ -269,8 +270,8 @@ struct StopOnWait {
 
 #[async_trait]
 impl Clock for StopOnWait {
-    fn now_rfc3339(&self) -> String {
-        self.clock.now_rfc3339()
+    fn now(&self) -> time::OffsetDateTime {
+        self.clock.now()
     }
 
     fn monotonic_ms(&self) -> u64 {

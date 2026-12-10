@@ -24,6 +24,7 @@ use agent_client_protocol::{AcpAgent, AcpAgentConfig, Client, DynConnectTo, Line
 use async_trait::async_trait;
 use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::{Harness, HarnessError, HarnessInfo, Session, SessionModel, SessionSpec};
+use tenaz_core::session::UsageLimit;
 
 pub use session::{EngineObservation, ObservationFeed, stop_reason_for_finish};
 pub use translate::Translator;
@@ -33,6 +34,11 @@ pub type Connector = Arc<dyn Fn(&SessionSpec) -> DynConnectTo<Client> + Send + S
 
 /// The command-line arguments of one session's agent process.
 pub type ArgsFor = Arc<dyn Fn(&SessionSpec) -> Vec<String> + Send + Sync>;
+
+/// The usage limit an error the agent answered with reports, when it is
+/// one ([`agent::AgentProfile::usage_limit`], ADR 0054).
+pub type UsageLimitCheck =
+    Arc<dyn Fn(&agent_client_protocol::Error) -> Option<UsageLimit> + Send + Sync>;
 
 /// The environment an agent starts with: the variables it is given, and
 /// the inherited ones it starts without (its vendor's API keys, ADR 0054)
@@ -76,6 +82,8 @@ pub struct AcpHarness {
     observations: Option<ObservationFeed>,
     /// The agent talks to its vendor's own backend (ADR 0054).
     unmetered: bool,
+    /// Tells the agent's usage limit from its other errors (ADR 0054).
+    usage_limit: Option<UsageLimitCheck>,
 }
 
 impl std::fmt::Debug for AcpHarness {
@@ -97,6 +105,7 @@ impl AcpHarness {
             session_meta: None,
             observations: None,
             unmetered: false,
+            usage_limit: None,
         }
     }
 
@@ -178,6 +187,16 @@ impl AcpHarness {
     #[must_use]
     pub fn unmetered(mut self) -> Self {
         self.unmetered = true;
+        self
+    }
+
+    /// Errors of the agent that `check` finds a usage limit in become a
+    /// [`tenaz_core::session::SessionEvent::QuotaExhausted`]: one that
+    /// ends a prompt, and one that refuses `session/new`, whose session
+    /// then opens only to report it (ADR 0054).
+    #[must_use]
+    pub fn with_usage_limit(mut self, check: UsageLimitCheck) -> Self {
+        self.usage_limit = Some(check);
         self
     }
 
@@ -390,6 +409,7 @@ impl Harness for AcpHarness {
                 } else {
                     translate::Translator::new()
                 },
+                usage_limit: self.usage_limit.clone(),
             },
         )
         .await?;
