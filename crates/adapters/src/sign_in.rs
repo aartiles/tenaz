@@ -154,7 +154,8 @@ impl SignInCheck for VendorCli {
 mod tests {
     use super::*;
     use crate::testing::{
-        KillOnDrop, detached_sleep_keeping_output, gone_within, reaped_within, write_executable,
+        KillOnDrop, detached_sleep_keeping_output, gone_within, reaped_within, within,
+        write_executable,
     };
 
     /// Codex CLI as a script that says `script` to `login status`.
@@ -248,7 +249,7 @@ mod tests {
         let (cli, pid) = leaving_a_sleep(dir.path(), "echo 'Logged in using ChatGPT' >&2");
         let never = std::future::pending::<()>();
         // Without the group stopped, its output would stay open 30 s.
-        let read = tokio::time::timeout(Duration::from_secs(20), cli.codex(never)).await;
+        let read = within(Duration::from_secs(20), cli.codex(never)).await;
         let _sleep = KillOnDrop::read(&pid);
         assert_eq!(read.expect("read when it exits"), Ok(SignIn::Subscription));
         assert!(
@@ -281,7 +282,7 @@ mod tests {
                 tokio::task::spawn_blocking(move || reaped_within(cli, Duration::from_secs(10)));
             assert!(reaped.await.unwrap(), "the CLI is reaped");
         };
-        let read = tokio::time::timeout(Duration::from_secs(20), cli.codex(after_exit)).await;
+        let read = within(Duration::from_secs(20), cli.codex(after_exit)).await;
         let _sleep = KillOnDrop::read(&pid);
         assert_eq!(read.expect("no wait for ever"), Err(SignInError::NoAnswer));
     }

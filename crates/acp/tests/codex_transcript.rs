@@ -14,6 +14,7 @@ use std::time::Duration;
 use tenaz_acp::McpEndpoint;
 use tenaz_acp::agent::{AgentProfile, harness};
 use tenaz_acp::codex::CodexAgent;
+use tenaz_adapters::testing::within;
 use tenaz_core::ports::{Harness, SessionModel, SessionSpec};
 use tenaz_core::session::{SessionEvent, UsageLimit};
 use time::macros::datetime;
@@ -64,13 +65,13 @@ fn spec(cwd: &std::path::Path, id: &str, thinking: Option<&str>) -> SessionSpec 
 
 /// The events of one prompt in a session `codex` opens for `spec`.
 async fn prompted(codex: &dyn Harness, spec: SessionSpec) -> Vec<SessionEvent> {
-    let mut session = tokio::time::timeout(Duration::from_secs(10), codex.open(spec))
+    let mut session = within(Duration::from_secs(10), codex.open(spec))
         .await
         .expect("the handshake ends")
         .expect("the session opens");
     session.prompt("review T001").await.unwrap();
     let mut events = Vec::new();
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+    while let Some(event) = within(Duration::from_secs(10), session.next_event())
         .await
         .expect("an event within 10 s")
     {

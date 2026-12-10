@@ -294,7 +294,7 @@ done
             let envfile = envfile.clone();
             async move {
                 let _ = std::fs::remove_file(&envfile);
-                let opened = tokio::time::timeout(
+                let opened = tenaz_adapters::testing::within(
                     std::time::Duration::from_secs(10),
                     harness(agent, "1".into(), key_vars).open(spec),
                 )

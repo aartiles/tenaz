@@ -573,7 +573,7 @@ mod tests {
             async move {
                 // A launch that never reaches the recorder leaves no file.
                 let _ = std::fs::remove_file(&argv);
-                let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+                let opened = within(Duration::from_secs(10), harness.open(spec))
                     .await
                     .expect("the launch ends");
                 assert!(opened.is_err(), "the recorder is not an ACP agent");
@@ -636,7 +636,7 @@ mod tests {
             let seen = seen.clone();
             async move {
                 let _ = std::fs::remove_file(&seen);
-                let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+                let opened = within(Duration::from_secs(10), harness.open(spec))
                     .await
                     .expect("the launch ends");
                 assert!(opened.is_err(), "the recorder is not an ACP agent");
