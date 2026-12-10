@@ -1,0 +1,325 @@
+# ADR 0054: A harness per role
+
+Status: proposed, 2026-12-10. Builds on ADRs 0011 (a model per role),
+0027 (ACP agents behind one trait) and 0049 (an endpoint per role).
+Departs from ADR 0019 for the agents it adds (see B).
+
+## Context
+
+A run has one harness. `tenaz init --harness` pins it, and every role's
+session runs in it. ADR 0011 gave each role a model, ADR 0042 a thinking
+level and ADR 0049 an endpoint, so a frontier model can already review
+while a local model builds. It does so through a cloud API, paid per
+token with a key, and driven by the run's harness through the proxy.
+
+The maintainer pays for subscriptions whose models are reached through
+the vendor's own coding agent: OpenAI's Codex CLI, Anthropic's Claude
+Code, Google's Gemini CLI. A subscription is paid already; a review on
+it costs no extra money, only quota. As far as their documentation goes
+(to be checked against each tool), these agents are not endpoints:
+
+- Each signs in with its own account and keeps the credentials itself:
+  under the user's `HOME` (`~/.codex`, `~/.gemini`), or in the macOS
+  Keychain (Claude Code, to be checked). It talks to its vendor's own
+  backend. Pointed at another base URL, it needs an API key, which is
+  ADR 0049 again.
+- So Tenaz's proxy cannot stand between the agent and its model. Nothing
+  the proxy does reaches such a session: usage per request, the effort
+  dial, the refused compaction (ADRs 0022, 0030), the tool-call repair,
+  the output limit fix (ADR 0046), reasoning removal (ADRs 0023, 0028).
+- Each agent adds its own system prompt, tools and compaction around
+  Tenaz's prompt.
+- A subscription has a usage limit per window (hours, or a week). An
+  unattended run of many hours can reach it. Through ACP today, where
+  the agent reports it decides the outcome: an error at `session/new`
+  fails `open` and ends the run; an error answer to the prompt ends the
+  connection, which is taken for an engine failure (reruns, then
+  `engine unavailable`). Neither says what happened.
+
+Some of this is already in place:
+
+- These agents speak ACP, through an adapter or natively. At the time of
+  writing: Zed's adapters for Codex (`codex-acp`) and Claude Code
+  (`claude-code-acp`, possibly renamed `claude-agent-acp`), and Gemini
+  CLI's own ACP mode, behind a flag. Names, versions and flags are to be
+  checked against the real tools.
+- The ACP translator already handles a session with no proxy feed
+  (`--no-proxy`): the whole prompt is one turn, with one `MessageEnd` at
+  its end, and its `usage.input` is the agent's last `usage_update`.
+- The generic agent (`--harness acp`) keeps the user's `HOME`; the named
+  profiles get an isolated one with the configuration Tenaz writes (ADR
+  0019).
+- Ownership is checked on the files a session leaves, whatever harness
+  wrote them, and `verify` runs outside the harness.
+
+## Options
+
+### A. Keep one harness per run
+
+- No change. A frontier model reviews through a cloud API and a key
+  (ADR 0049), or works outside the run, before or after it.
+- The subscriptions the maintainer already pays for are not used.
+
+### B. A harness per role; a subscription agent runs unmetered
+
+**Roles and harnesses**
+
+- `tenaz init --harness-for ROLE=KIND` gives a role a harness other than
+  the run's. The kinds are the existing ones but `fake`, plus one
+  profile per subscription agent: `codex`, `claude`, `gemini`.
+- `init` refuses:
+  - a subscription kind in `--harness`;
+  - a run where every role is on a subscription: the run's harness
+    drives at least one role on the local model;
+  - `--harness-for` with `--harness fake`, which turns off the sweep,
+    the engine adapter and the lease for the whole run;
+  - a role harness of the run's own kind, which would make its bin and
+    args flags ambiguous;
+  - `--endpoint-for` on a role with a subscription harness, which never
+    uses the proxy. An existing kind as a role harness works with an
+    endpoint, as the run's harness does.
+- `init` warns when the builder is on a subscription: it has the most
+  sessions and the longest, and spends the quota first.
+- Each role harness has `--<kind>-bin` and `--<kind>-args`, as
+  `--acp-bin` and `--acp-args` are now. For a subscription kind the bin
+  is the ACP program (`codex-acp`, or `gemini` with its ACP flag in the
+  args), and `--<kind>-cli` names the vendor's CLI when it is another
+  program not on `PATH`. A bin or args flag given to `tenaz run`
+  replaces the pinned one and is saved, as the run's harness's is now.
+- `--model-for` names the vendor's model. The profile passes `id` to the
+  agent, not `<provider>/<id>`; status and the journal show
+  `<kind>/<id>`. `--context-window-for` is required, as for an endpoint,
+  so the briefing is checked to fit the role's budget. That is all it
+  bounds (see unmetered).
+
+**Ports and wiring**
+
+- A harness that routes by role holds one harness per kind in use and
+  opens each session in its role's harness. Ports change, each with the
+  scripted harness updated:
+  - `SessionSpec` gains the session's `role`.
+  - `Harness` gains `info_for(role)`, with no default: every wrapper
+    (the sandbox, the sweep, the configured ACP harness) forwards it, so
+    a role never reports the run harness's version. The run checks each
+    role's pinned versions against it, where it now checks the one
+    harness's.
+  - `SessionEvent` gains `QuotaExhausted { resets_at }`, an optional UTC
+    instant. The scripted harness can emit it. `tenaz watch` and the
+    session's event handling handle it.
+  Tests use the scripted harness for every role unless they name
+  another.
+- What is now set from the run's one harness is set from the session's:
+  - the proxy's compaction refusal, through a dial set as the session
+    starts, as the endpoint and the effort are (ADRs 0042, 0049);
+  - the MCP check (`check_servers`);
+  - the harness named in the preflight's details and in the bootstrap's
+    block reason;
+  - `harnessReserveTokens` stays the run's harness's; a subscription
+    profile has a reserve of its own, larger, since its agent's prompt
+    and tools are larger;
+  - the Pi defaults of `init` (`--provider`, the window from
+    `models.json`) apply to Pi as a role harness too.
+- A role harness that fails `open` blocks the run as `harness failed:`
+  with its error, rather than ending it.
+
+**Unmetered sessions**
+
+- A subscription session is given no proxy URL and sets no dial. The
+  proxy sees none of its requests.
+- It is not capped by `context_cap`, does not raise or lower it, and
+  does not count toward raising it, as a session on another endpoint
+  (ADR 0049). `ServedBy` gains `Agent`, so the engine check, the lease
+  and `--swap-models` leave its model out.
+- Its tokens spent are unknown: the translator writes a zero `usage` for
+  it, and puts the agent's last `usage_update` in `context_peak` only.
+  Its session record says `metered: false`, so a script that adds up
+  `usage` does not count a context size as tokens.
+- The whole prompt is one turn, so every rule counted in turns or driven
+  by usage per request never fires during the session: the turn budget
+  and its stop (ADRs 0036, 0044), `idleSteer` and `idleAbort`,
+  `contextBudget`, `contextAbort`, `contextSteerTurns`,
+  `providerErrorAbort`. What bounds it is `sessionMinutes`,
+  `toolMinutes`, the loop and repeat rules, and the agent's own
+  compaction. These agents do not advertise steering, so the loop and
+  repeat rules bound it only by aborting it.
+- `init` refuses an explicit `--thinking-for` for an agent with no
+  setting of its own. The run's `--thinking` (`medium` by default) is
+  not passed to such an agent.
+
+**The agent's environment, sign-in and sandbox**
+
+- The agent keeps the user's `HOME`, as the generic agent does, so it
+  finds its own sign-in. This departs from ADR 0019, which keeps the
+  user's own configuration out of a session: the vendor agent may load
+  the user's global instructions, memories, skills, plugins, MCP servers
+  and hooks. Where the agent has flags that turn these off, the profile
+  passes them (to be checked per agent). `agentSkills` does not apply to
+  these roles.
+- Each profile lists its vendor's API key variables (`OPENAI_API_KEY`
+  and the like, to be checked per agent), and the agent starts without
+  them through `child_env` (ADR 0049), as it starts without an
+  endpoint's key. An agent that found such a key might use it in place
+  of the subscription and bill per token.
+- Tenaz writes no configuration into that `HOME`, and never reads,
+  copies or logs the credentials. The model and its settings go on the
+  command line or in ACP's `session/new`.
+- The sandbox policy is one per run. Under it, the agent must write its
+  own state (token refresh, its session logs), so the profile names
+  those folders, `init` prints them, and they are writable by every
+  session of the run, the builder's included. `init` refuses a
+  `sandboxDenyRead` that covers them.
+- The profile names the agent's configuration files, and they are
+  protected as the git hooks are (`deny_write`). On Linux, Landlock
+  cannot deny a file inside a writable folder, and the guard that puts
+  it back keeps a copy of it. The guard copies only the named
+  configuration files, never a credentials file.
+- The agent is started in the mode where every permission is asked over
+  ACP, never at its own prompt, so Tenaz answers it as it answers any
+  ACP agent. A profile that cannot start that way is refused.
+- Every subscription profile has a sign-in check, run with the vendor's
+  CLI before the first session, through a new port with a fake. A
+  vendor CLI without one cannot have a profile. A session that fails
+  anyway blocks as `harness failed:`, as above.
+
+**`AgentProfile`**
+
+- The trait gains what a profile needs beyond writing a configuration:
+  whether it keeps the user's `HOME`, the state folders it writes, its
+  configuration files, the key variables it drops, its sign-in check,
+  its reserve, and how it tells a usage limit from its other errors. The
+  existing profiles keep their behaviour.
+
+**Quota**
+
+- The profile tells a usage limit from the agent's other errors and
+  emits `QuotaExhausted`. It does not count as an engine failure, an
+  engine retry or a task attempt.
+- When the agent says when the window resets and that is within
+  `quotaWaitMaxSec` (a new run parameter, default 21600: six hours), the
+  run waits for it and reruns the session. Otherwise the run blocks as
+  `quota exhausted: <role> on <kind>`, `tenaz run` exits 4 as for any
+  block, and `--resume` starts it again.
+
+**What scripts read**
+
+- `run.json` gains `roleHarnesses`, beside `roleModels`: each role on
+  another harness, with its `kind`, `bin`, `args`, `version` and, for a
+  subscription kind, `cli` and `cliVersion`. A `run.json` without it
+  loads as before.
+- `tenaz status --json` gains `role_harnesses`, beside `role_models`:
+  per role, `kind`, `version`, `cli_version` and `metered`.
+- `journal.jsonl`:
+  - a session record gains `harness` (`<kind>`) when it is not the
+    run's, as `endpoint` is written when not the run's engine, and
+    `metered: false` when it is unmetered;
+  - a new record, `quota-wait`, has `label`, `role`, `harness`,
+    `resets_at` (RFC 3339, UTC) and `wait_s`;
+  - an unmetered session's own error, when it is not a usage limit, is
+    an `engine-retry` with the cause `agent`, beside `engine`,
+    `endpoint` and `harness`.
+
+### C. The subscription agent behind the proxy
+
+- Point the agent's base URL at the proxy, as Tenaz does for its own
+  harnesses, and keep every proxy feature.
+- As far as their documentation goes, these agents use the subscription
+  only with their own backend. Given another base URL they need an API
+  key, so this is ADR 0049 with another harness.
+- Forwarding the agent's own sign-in token through Tenaz is not an
+  option: Tenaz would hold the user's account credentials.
+
+### D. The agents' non-interactive modes, without ACP
+
+- `codex exec`, `claude -p`, `gemini -p`, each with its own output
+  format (to be checked), through a new adapter per vendor.
+- No ACP permission requests: the agent runs with its own approvals, and
+  Tenaz learns about writes only after the session. Tool effects (ADR
+  0021) would be read from each vendor's own format, which changes with
+  its releases.
+- Three formats to keep up with, where ACP is one.
+
+### E. One harness per run, chosen by the frontier role
+
+- The whole run uses the subscription agent, builder included.
+- That is not what Tenaz is for: the local model would not build, and
+  the builder's sessions would spend the quota soonest.
+
+## Decision
+
+**B**, built in steps. Each step that changes a flag or what the CLI
+does updates `skills/tenaz/SKILL.md`, the README, `CHANGELOG.md` and,
+for a port or a core module, `docs/ARCHITECTURE.md`.
+
+1. `--harness-for` with the existing kinds and its refusals; the harness
+   that routes by role, `SessionSpec::role` and `Harness::info_for`
+   forwarded by every wrapper; the compaction dial and the other
+   settings above set per session; an `open` failure that blocks;
+   `roleHarnesses`, `role_harnesses` and the journal's `harness`.
+   Useful by itself: a reviewer in OpenCode while Pi builds. Tested with
+   two scripted harnesses.
+2. Before this step, read OpenAI's terms on driving Codex CLI unattended
+   with a subscription: steps 2 and 3 serve subscription agents alone.
+   Unmetered sessions: no proxy URL and no dial, `ServedBy::Agent`, the
+   zero `usage`, `metered` and the cause `agent`; the `AgentProfile`
+   additions; the user's `HOME`, the dropped key variables and the
+   sandbox's folders and protected files. Tested with a fake ACP agent.
+3. Quota: `QuotaExhausted`, `quotaWaitMaxSec`, the `quota-wait` record
+   and the block, in `tenaz-core` with unit tests and the virtual clock
+   (ADR 0006).
+4. The Codex profile and the sign-in check's port and fake. A real run
+   with Codex as the reviewer while a local model builds, written up in
+   `docs/COMPATIBILITY.md`.
+5. The Claude Code and Gemini CLI profiles, each with its terms read and
+   a real run written up.
+
+## Out of scope
+
+- A run where every role is on a subscription. Option E; `init` refuses
+  it.
+- Accounting for a subscription's quota across runs, or between a run
+  and the user's own use of the same account at the same time. The user
+  shares one quota with the run.
+- Prompt templates of their own for a frontier agent. A role's prompt
+  stays the one in `crates/cli/templates/`; the agent adds its own
+  around it. Worth its own ADR if reviews show it matters (ADR 0012).
+- Hiding the agent's credentials from the model. The agent reads them
+  under the same sandbox policy as the model's shell, so
+  `sandboxDenyRead` cannot cover them, and the model can read them as it
+  can read the user's shell files (ADR 0049, Out of scope).
+
+## Consequences
+
+- An unattended run can review, split and replan with a frontier model
+  on a subscription the maintainer already pays, while a local model
+  builds.
+- Those sessions are unmetered: no tokens, no cache share, no effort
+  dial, no tool-call repair, and no turn or context rule during the
+  session; only time, the loop rules (by aborting) and the agent itself
+  bound it. The journal marks them `metered: false`.
+- Those sessions are not clean as ADR 0019 means it: the vendor agent
+  may read the user's own instructions, memories and plugins, as far as
+  its flags cannot turn them off.
+- Every session of the run, the local builder's included, can write the
+  agent's state folders and read its credentials. The agent's
+  configuration files are protected; on Linux, by putting them back
+  after the session.
+- The run's MCP servers (media tools, `--mcp`) are offered to a
+  subscription agent in ACP's `session/new`, as to any ACP agent.
+  Untested until step 4; until then a known gap.
+- The project's code and prompts leave the machine for those roles, as
+  with a cloud endpoint. The README says so where it shows the flag.
+- Each vendor's agent is a compatibility surface that changes with its
+  releases. `run.json` pins the ACP program's and the vendor CLI's
+  versions, and `docs/COMPATIBILITY.md` records the versions tested.
+- A run can stop on quota. It blocks with a reason that names the role
+  and the agent, not the engine, and resumes like any blocked run.
+- The vendor's terms bind how its subscription is used. Tenaz runs the
+  vendor's own agent, signed in by the user; the steps read those terms
+  before building for them.
+- What scripts read gains and loses nothing else: new `HarnessKind`
+  values (`codex`, `claude`, `gemini`) in `roleHarnesses`; `run.json`'s
+  `roleHarnesses` and the parameter `quotaWaitMaxSec`; `tenaz status
+  --json`'s `role_harnesses`; the journal's `harness`, `metered`,
+  `quota-wait` record and the cause `agent`. In code, `SessionSpec`,
+  `Harness`, `SessionEvent`, `ServedBy` and `AgentProfile` gain a field,
+  a method or a variant. Nothing is renamed or removed.
