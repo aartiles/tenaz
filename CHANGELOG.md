@@ -8,6 +8,31 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz init --final-cycles N` sets how many final reviews the run may
+  take before it ends with gaps: the `maxFinalCycles` parameter (2 by
+  default), pinned in `run.json` like the others. It cannot be given
+  together with `--set maxFinalCycles`.
+- A final review that follows no task done since the final review before
+  ends the run `COMPLETE_WITH_GAPS`, even with cycles left (ADR 0053),
+  so extra cycles cannot run on a gap nothing closes. The journal's
+  `final-review` record says `stalled: true`, and `run.json` gains
+  `done_at_final_review`. With the default two cycles nothing changes.
+  Tested with the scripted harness; not yet on a real run.
+- `tenaz run --reopen --final-cycles N` grants a run that ended with
+  gaps up to N more final reviews instead of one (ADR 0053): the loop
+  builds what each but the last adds, without another reopen by hand.
+  `run.json` gains `final_cycle_limit` and the `run-reopened` record
+  gains `granted`. `--reopen` alone still grants one. Tested with the
+  scripted harness; not yet on a real run.
+- `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
+  (ADR 0052): the loop builds the tasks still `todo` (usually those the
+  last final review added), then one more final review decides, the last. It journals
+  `run-reopened` with the tasks; `run.json` keeps its pinned values. A complete run, one with no `todo` task, or one that has not
+  ended is refused with a message that says why. A plain `tenaz run` on
+  such a run now says that `--reopen` can build its tasks. Tested with
+  the scripted harness, and on the Pocket Roads run of 2026-12-10,
+  reopened twice by hand until its fourth final review accepted.
+
 - `tenaz run` starts a run that gives roles to other endpoints (ADR
   0049), which it used to refuse: the proxy sends each such role's
   sessions to its endpoint with its key. `tenaz run --no-proxy` is

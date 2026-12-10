@@ -131,7 +131,10 @@ Write the brief outside the repository so it does not dirty the checkout.
    `--mcp name=url` offers the agent an MCP server of the user's own that
    speaks HTTP (repeat it for more; fx, OpenCode, Qwen Code or `--harness
    acp`, not Pi or dsh). The user starts that server; `tenaz run --no-mcp`
-   drops the pinned ones. `--set turnBudget=50` changes the turn budget
+   drops the pinned ones. `--final-cycles 4` allows up to 4 final
+   reviews (2 by default) before the run ends with gaps; tasks the last
+   one adds wait for `tenaz run --reopen` (`--final-cycles N` with it
+   grants N more reviews). `--set turnBudget=50` changes the turn budget
    (40) of builder, bootstrap, replan and split sessions; reviewers keep
    25 turns and the final review 60. `--set turnAbort=2` stops every
    session at twice its budget (1.5 by default). A builder or bootstrap
@@ -277,5 +280,17 @@ met. Before reporting success:
    for.
 3. Tell the user what was delivered, what you checked, and what is missing or
    doubtful. With `complete_with_gaps`, say which requirements are open.
+   If its last final review added tasks that are still `todo`
+   (`.tenaz/tasks/`), ask the user whether to build them in the same
+   run: `tenaz run --project <dir> --reopen` in the background builds
+   them and reviews the product once more; with `--final-cycles 3` up to
+   three more final reviews follow, and the run builds what each but the
+   last adds, without asking again. A review that does not complete the
+   run, and follows no task done since the one before, ends the run with
+   gaps early. It needs the run's worktree, so reopen before
+   `tenaz finish --remove-worktree`. Check the new
+   result as above; `tenaz finish --project <dir> --force` (with the same
+   `--branch`, if one was given) moves the branch to it.
+   It is refused when no task is `todo`; that takes a new run.
 
 Merging, pushing and removing the worktree are the user's call.

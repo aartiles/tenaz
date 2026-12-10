@@ -9,7 +9,7 @@ use crate::orchestrator::session::SessionCtx;
 use crate::orchestrator::{RunError, Runner};
 use crate::role::Role;
 use crate::spec::{Coverage, coverage};
-use crate::task::TaskId;
+use crate::task::{TaskId, TaskStatus};
 use crate::verify::VerifyOutcome;
 
 use super::{PromptParts, clip_lines};
@@ -21,21 +21,37 @@ impl Runner {
     /// One final review and what it leads to.
     pub(crate) async fn final_phase(&mut self) -> Result<(), RunError> {
         let tasks = self.project.load_backlog().backlog;
+        let done = tasks
+            .cards()
+            .filter(|card| card.status == TaskStatus::Done)
+            .map(|card| card.id.clone())
+            .collect();
+        // Read now, written once the review is over: a review paused and
+        // resumed is checked against the review before it, not itself.
+        // A review that left no verdict is not one to check against.
+        let progressed = self.ledger.progressed_since_final_review(&done);
         let all = self.run_verify(&["--all"]).await;
         let cov = coverage(&self.project.requirements(), tasks.cards(), true);
         self.final_review_session(&tasks, &all, &cov).await?;
         let (verdict, _) = self.project.verdict(FINAL_REVIEW);
         let added = self.reset_added(&tasks)?;
         self.ledger.final_cycles += 1;
+        if verdict.is_some() {
+            self.ledger.done_at_final_review = Some(done);
+        }
         self.deps
             .vcs
             .commit_all(&format!("tenaz: final review {}", self.ledger.final_cycles))?;
-        let outcome = final_outcome(
-            verdict == Some(Verdict::Accept),
+        let review = Review {
+            accepted: verdict == Some(Verdict::Accept),
             // The suite passes and every non-manual requirement is covered by a done task.
-            all.ok && cov.missing.is_empty(),
-            added.len(),
-            self.ledger.final_cycles < self.params.max_final_cycles,
+            product_ok: all.ok && cov.missing.is_empty(),
+            added: added.len(),
+        };
+        let outcome = final_outcome(
+            &review,
+            self.ledger.final_cycles < self.ledger.final_cycles_allowed(),
+            progressed,
         );
         let added_count = added.len();
         self.journal(JournalRecord::FinalReview {
@@ -44,10 +60,25 @@ impl Runner {
             verify_ok: all.ok,
             coverage: cov,
             added,
+            stalled: outcome == FinalOutcome::Stalled,
         });
         match outcome {
             FinalOutcome::Complete => self.finish(Phase::Complete),
             FinalOutcome::Gaps => self.finish(Phase::CompleteWithGaps),
+            FinalOutcome::Stalled => {
+                let todo = if added_count > 0 {
+                    format!(
+                        "; the {added_count} task(s) it added are todo for `tenaz run --reopen`"
+                    )
+                } else {
+                    String::new()
+                };
+                self.log(&format!(
+                    "No task was done since the final review before: the run ends with \
+                     gaps, with final reviews left{todo}"
+                ));
+                self.finish(Phase::CompleteWithGaps)
+            }
             FinalOutcome::Loop => {
                 self.ledger.phase = Phase::Loop;
                 self.save()?;
@@ -55,6 +86,8 @@ impl Runner {
                 Ok(())
             }
             FinalOutcome::Retry => {
+                // Keeps the tasks done now for the next review's check.
+                self.save()?;
                 self.log("Final review did not produce a verdict or new tasks; retrying");
                 Ok(())
             }
@@ -131,23 +164,34 @@ enum FinalOutcome {
     Loop,
     /// Out of final cycles: the run is complete with gaps.
     Gaps,
+    /// No task was done since the final review before: the run is
+    /// complete with gaps, whatever cycles are left.
+    Stalled,
     /// Another final review.
     Retry,
 }
 
-/// The outcome of a final review that `accepted` (or not) a product that is
-/// `product_ok` (or not), and `added` tasks, with `cycles_left` (or not).
-fn final_outcome(
+/// What one final review found.
+struct Review {
+    /// The reviewer accepted the product.
     accepted: bool,
+    /// The suite passes and every non-manual requirement is covered by a
+    /// done task.
     product_ok: bool,
+    /// The tasks the reviewer added.
     added: usize,
-    cycles_left: bool,
-) -> FinalOutcome {
-    if accepted && product_ok {
+}
+
+/// The outcome of `review`, with `cycles_left` (or not), after a task was
+/// done since the review before, or as the first (`progressed`).
+fn final_outcome(review: &Review, cycles_left: bool, progressed: bool) -> FinalOutcome {
+    if review.accepted && review.product_ok {
         FinalOutcome::Complete
     } else if !cycles_left {
         FinalOutcome::Gaps
-    } else if added > 0 {
+    } else if !progressed {
+        FinalOutcome::Stalled
+    } else if review.added > 0 {
         FinalOutcome::Loop
     } else {
         FinalOutcome::Retry
@@ -188,6 +232,16 @@ fn coverage_report(cov: &Coverage) -> String {
 mod tests {
     use super::*;
 
+    /// A final review that `accepted` (or not) a product that is
+    /// `product_ok` (or not) and added `added` tasks.
+    fn review(accepted: bool, product_ok: bool, added: usize) -> Review {
+        Review {
+            accepted,
+            product_ok,
+            added,
+        }
+    }
+
     #[test]
     fn the_unreviewed_tasks_are_listed_with_why() {
         let unreviewed = BTreeMap::from([
@@ -227,26 +281,69 @@ mod tests {
 
     #[test]
     fn an_accepted_review_of_a_passing_product_completes_the_run() {
-        assert_eq!(final_outcome(true, true, 2, false), FinalOutcome::Complete);
+        assert_eq!(
+            final_outcome(&review(true, true, 2), false, true),
+            FinalOutcome::Complete
+        );
     }
 
     #[test]
     fn an_accepted_review_of_a_failing_product_is_not_complete() {
-        assert_eq!(final_outcome(true, false, 0, true), FinalOutcome::Retry);
+        assert_eq!(
+            final_outcome(&review(true, false, 0), true, true),
+            FinalOutcome::Retry
+        );
     }
 
     #[test]
     fn a_rejecting_review_that_adds_nothing_runs_again_while_cycles_are_left() {
-        assert_eq!(final_outcome(false, true, 0, true), FinalOutcome::Retry);
+        assert_eq!(
+            final_outcome(&review(false, true, 0), true, true),
+            FinalOutcome::Retry
+        );
     }
 
     #[test]
     fn added_tasks_go_back_to_the_loop_while_cycles_are_left() {
-        assert_eq!(final_outcome(false, true, 2, true), FinalOutcome::Loop);
+        assert_eq!(
+            final_outcome(&review(false, true, 2), true, true),
+            FinalOutcome::Loop
+        );
+    }
+
+    #[test]
+    fn a_review_after_no_task_was_done_ends_with_gaps_whatever_cycles_are_left() {
+        assert_eq!(
+            final_outcome(&review(false, true, 2), true, false),
+            FinalOutcome::Stalled
+        );
+        assert_eq!(
+            final_outcome(&review(false, true, 0), true, false),
+            FinalOutcome::Stalled
+        );
+    }
+
+    #[test]
+    fn an_accepted_review_completes_the_run_even_after_no_task_was_done() {
+        assert_eq!(
+            final_outcome(&review(true, true, 0), true, false),
+            FinalOutcome::Complete
+        );
+    }
+
+    #[test]
+    fn out_of_cycles_is_gaps_whether_or_not_a_task_was_done() {
+        assert_eq!(
+            final_outcome(&review(false, true, 0), false, false),
+            FinalOutcome::Gaps
+        );
     }
 
     #[test]
     fn out_of_cycles_the_run_completes_with_gaps() {
-        assert_eq!(final_outcome(false, true, 2, false), FinalOutcome::Gaps);
+        assert_eq!(
+            final_outcome(&review(false, true, 2), false, true),
+            FinalOutcome::Gaps
+        );
     }
 }

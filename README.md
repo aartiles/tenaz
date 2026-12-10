@@ -77,7 +77,14 @@ by the builder in `.tenaz/jobs/<TASK>.json`; Tenaz runs it between
 sessions, with the engine's memory freed where it can, for at most
 `jobMinutes` (60), and the next session of the attempt reads how it went
 (ADR 0010). When every task is done, a final review checks the whole goal
-against the brief.
+against the brief. It may add tasks for the loop to build, up to
+`maxFinalCycles` (2) reviews, which `init --final-cycles N` changes; if
+the last one still finds work missing, the run is complete with gaps,
+and `tenaz run --reopen` builds the tasks it left `todo`, then reviews
+once more (ADR 0052), or up to M times with `--reopen --final-cycles M`
+(ADR 0053). A final review that does not complete the run, and
+follows no task done since the one before, ends the run with gaps, even
+with cycles left.
 
 **`verify` decides when the work is done.** It is an executable at the
 project root, in any language, that runs every check and ends its output
@@ -375,7 +382,15 @@ interface the skill relies on:
 - `run` reads all of that from `run.json`. A launch flag given to `run`
   (`--comfyui`, `--engine-start`, ...) replaces the pinned value and is
   saved. `--resume` continues a blocked run after you have fixed what
-  blocked it; a run blocked with no task ready gets a replan again. A
+  blocked it; a run blocked with no task ready gets a replan again.
+  `--reopen` continues a run that ended `COMPLETE_WITH_GAPS` with tasks
+  still `todo`: the loop builds them, then one more final review decides,
+  and the journal records `run-reopened`. `--reopen --final-cycles N`
+  grants up to N more final reviews instead; the loop builds what each
+  but the last adds
+  ([ADR 0053](docs/adr/0053-grant-several-final-cycles-at-once.md)).
+  It is refused for a complete run, for one with no task to build, and
+  for one that has not ended (`--resume` continues a blocked run). A
   second `run` on a project that is already running is refused.
 - `status` reads files only and is safe while a run works.
 - `watch` follows the run as it works, session by session: with
