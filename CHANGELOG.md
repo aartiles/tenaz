@@ -285,6 +285,13 @@ uses [Semantic Versioning](https://semver.org/).
   to declare heavy work as a job. In the Last Delivery run of 2026-11-18
   none of 7 such refusals, in 6 builder sessions, was read.
 
+### Security
+
+- serde_json goes from 1.0.154 to 1.0.157 for RUSTSEC-2026-0649:
+  deserializing a `RawValue` from a map skipped JSON validation. Tenaz's
+  own code does not use `RawValue`; the ACP schema crate does, for
+  extension methods and notifications an agent sends.
+
 ## [0.9.0] - 2026-11-25
 
 ### Added
