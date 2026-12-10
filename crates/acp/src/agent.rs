@@ -154,7 +154,7 @@ mod tests {
                 thinking: None,
             },
         };
-        let opened = tokio::time::timeout(
+        let opened = tenaz_adapters::testing::within(
             std::time::Duration::from_secs(10),
             harness(agent, "1".into()).open(spec),
         )

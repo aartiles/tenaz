@@ -76,6 +76,14 @@ with a single test (`crates/acp/tests/subprocess_exit.rs`) does not need it.
 The scripted harness in `tenaz-core`, which may not start processes, still
 writes its `verify` in-process.
 
+A test that must fail rather than hang waits with
+`tenaz_adapters::testing::within`, not `tokio::time::timeout`, when what
+it waits for is learned on another thread, as an ACP agent's exit and
+output are (`async-process` learns of them on threads of its own). The
+timeout counts all the time that passes: a test process stalled past it,
+swapped out on a busy machine, fails though nothing hung. `within`
+counts a stall as at most a twentieth of its limit.
+
 ## License
 
 By contributing you agree that your contributions are licensed under

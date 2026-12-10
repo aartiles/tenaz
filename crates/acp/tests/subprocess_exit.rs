@@ -10,6 +10,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::time::Duration;
 
 use tenaz_acp::AcpHarness;
+use tenaz_adapters::testing::within;
 use tenaz_core::ports::{Harness, HarnessInfo, SessionModel, SessionSpec};
 use tenaz_core::session::SessionEvent;
 
@@ -63,7 +64,7 @@ async fn an_agent_that_exits_mid_turn_leaves_its_stderr_and_exit_code() {
     let mut session = harness.open(spec).await.expect("the handshake succeeds");
     session.prompt("build T001").await.unwrap();
     let mut events = Vec::new();
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+    while let Some(event) = within(Duration::from_secs(10), session.next_event())
         .await
         .expect("the stream ends within 10 s")
     {

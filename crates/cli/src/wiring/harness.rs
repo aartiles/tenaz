@@ -400,6 +400,8 @@ fn pi_template(
 
 #[cfg(test)]
 mod tests {
+    use tenaz_adapters::testing::within;
+
     use super::*;
 
     fn pin(name: &str) -> SkillPin {
@@ -601,7 +603,7 @@ mod tests {
             };
             let harness = build_with(dir.path(), kind, &extras).unwrap();
             let spec = session_spec(dir.path());
-            let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+            let opened = within(Duration::from_secs(10), harness.open(spec))
                 .await
                 .expect("the launch ends");
             assert!(opened.is_err(), "{kind}: the recorder is not an ACP agent");
@@ -649,7 +651,7 @@ mod tests {
             };
             let harness = build_with(dir.path(), kind, &extras).unwrap();
             let spec = session_spec(dir.path());
-            let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+            let opened = within(Duration::from_secs(10), harness.open(spec))
                 .await
                 .expect("the launch ends");
             assert!(opened.is_err(), "{kind}: the recorder is not an ACP agent");
@@ -866,7 +868,7 @@ mod tests {
             let harness = build_with(dir.path(), kind, &extras).unwrap();
             let private = Project::new(dir.path()).private_dir();
             std::fs::remove_dir_all(&private).unwrap();
-            let opened = tokio::time::timeout(
+            let opened = within(
                 Duration::from_secs(10),
                 harness.open(session_spec(dir.path())),
             )

@@ -21,6 +21,7 @@ use tenaz_acp::fx::{FxAgent, FxLaunch, FxSettings};
 use tenaz_acp::opencode::{OpenCodeAgent, OpenCodeConfig, OpenCodeLaunch};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
 use tenaz_acp::{AcpHarness, EngineObservation, McpEndpoint};
+use tenaz_adapters::testing::within;
 use tenaz_core::ports::{
     Harness, HarnessError, HarnessInfo, PermissionDecision, SessionModel, SessionSpec,
 };
@@ -200,7 +201,7 @@ async fn drain(
 ) -> Vec<SessionEvent> {
     let mut events = Vec::new();
     loop {
-        let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+        let Some(event) = within(Duration::from_secs(10), session.next_event())
             .await
             .expect("event within 10 s")
         else {
@@ -311,7 +312,7 @@ async fn abort_cancels_the_running_prompt() {
     session.prompt("loop").await.unwrap();
     let mut calls = 0;
     let mut settled = None;
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+    while let Some(event) = within(Duration::from_secs(10), session.next_event())
         .await
         .unwrap()
     {
@@ -453,9 +454,7 @@ async fn loop_with_steer(
     let mut calls = 0;
     let mut settled = Vec::new();
     loop {
-        let Ok(Some(event)) =
-            tokio::time::timeout(Duration::from_secs(10), session.next_event()).await
-        else {
+        let Some(Some(event)) = within(Duration::from_secs(10), session.next_event()).await else {
             break;
         };
         match event {
