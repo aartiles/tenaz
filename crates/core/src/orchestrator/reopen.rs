@@ -10,6 +10,8 @@ use crate::ledger::{JournalRecord, Phase};
 use crate::orchestrator::{RESUME_ADVICE, RunError, Runner};
 use crate::task::{TaskId, TaskStatus};
 
+use super::phases::tasks_named;
+
 impl Runner {
     /// Sends the run back to the loop with its `todo` tasks; or refuses a
     /// run it cannot reopen, with its ledger as it was. Once the loop has
@@ -128,15 +130,6 @@ fn reviews_allowed(taken: u32, limit: u32) -> String {
         format!("final review {next} follows, the last")
     } else {
         format!("final reviews {next} to {limit} may follow")
-    }
-}
-
-/// `task T014` or `tasks T014, T015`.
-pub(crate) fn tasks_named(tasks: &[TaskId]) -> String {
-    let ids: Vec<&str> = tasks.iter().map(TaskId::as_str).collect();
-    match ids.as_slice() {
-        [one] => format!("task {one}"),
-        _ => format!("tasks {}", ids.join(", ")),
     }
 }
 
@@ -300,11 +293,5 @@ mod tests {
             "final review 3 follows, the last"
         );
         assert_eq!(reviews_allowed(taken, 5), "final reviews 3 to 5 may follow");
-    }
-
-    #[test]
-    fn the_reopened_tasks_are_named_in_one_phrase() {
-        assert_eq!(tasks_named(&ids(&["T014"])), "task T014");
-        assert_eq!(tasks_named(&ids(&["T014", "T015"])), "tasks T014, T015");
     }
 }

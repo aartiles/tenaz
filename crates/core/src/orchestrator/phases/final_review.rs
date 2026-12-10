@@ -5,7 +5,6 @@ use std::collections::BTreeMap;
 
 use crate::backlog::Backlog;
 use crate::ledger::{JournalRecord, Phase, Verdict};
-use crate::orchestrator::reopen::tasks_named;
 use crate::orchestrator::session::SessionCtx;
 use crate::orchestrator::{RunError, Runner};
 use crate::role::Role;
@@ -13,7 +12,7 @@ use crate::spec::{Coverage, coverage};
 use crate::task::{TaskId, TaskStatus};
 use crate::verify::VerifyOutcome;
 
-use super::{PromptParts, clip_lines};
+use super::{PromptParts, clip_lines, tasks_named};
 
 /// Where the final reviewer writes its review.
 const FINAL_REVIEW: &str = ".tenaz/reviews/FINAL.md";
@@ -47,19 +46,21 @@ impl Runner {
             cycles_left: self.ledger.final_cycles < self.ledger.final_cycles_allowed(),
             progressed,
         });
+        let stalled = matches!(outcome, FinalOutcome::Gaps { stalled: true });
+        let note = stalled.then(|| stalled_note(&added));
         self.journal(JournalRecord::FinalReview {
             cycle: self.ledger.final_cycles,
             verdict,
             verify_ok: all.ok,
             coverage: cov,
-            added: added.clone(),
-            stalled: matches!(outcome, FinalOutcome::Gaps { stalled: true }),
+            added,
+            stalled,
         });
         match outcome {
             FinalOutcome::Complete => self.finish(Phase::Complete),
-            FinalOutcome::Gaps { stalled } => {
-                if stalled {
-                    self.log(&stalled_note(&added));
+            FinalOutcome::Gaps { .. } => {
+                if let Some(note) = &note {
+                    self.log(note);
                 }
                 self.finish(Phase::CompleteWithGaps)
             }

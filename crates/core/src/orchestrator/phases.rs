@@ -317,6 +317,15 @@ pub(crate) fn error_list(errors: &[String], limit: usize) -> String {
     clip_lines(&listed.join("\n"), limit)
 }
 
+/// `task T014` or `tasks T014, T015`.
+pub(crate) fn tasks_named(tasks: &[TaskId]) -> String {
+    let ids: Vec<&str> = tasks.iter().map(TaskId::as_str).collect();
+    match ids.as_slice() {
+        [one] => format!("task {one}"),
+        _ => format!("tasks {}", ids.join(", ")),
+    }
+}
+
 /// Cuts `text` to the whole lines that fit in `limit` bytes and says how
 /// many lines were left out, for a list such as a diff's file stat.
 pub(crate) fn clip_lines(text: &str, limit: usize) -> String {
@@ -337,7 +346,17 @@ pub(crate) fn clip_lines(text: &str, limit: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::clip_lines;
+    use super::{clip_lines, tasks_named};
+    use crate::task::TaskId;
+
+    #[test]
+    fn tasks_are_named_in_one_phrase() {
+        let ids = |ids: &[&str]| -> Vec<TaskId> {
+            ids.iter().map(|id| TaskId::parse(id).unwrap()).collect()
+        };
+        assert_eq!(tasks_named(&ids(&["T014"])), "task T014");
+        assert_eq!(tasks_named(&ids(&["T014", "T015"])), "tasks T014, T015");
+    }
 
     #[test]
     fn clip_lines_keeps_whole_lines_and_counts_the_rest() {
