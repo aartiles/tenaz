@@ -78,9 +78,10 @@ sessions, with the engine's memory freed where it can, for at most
 `jobMinutes` (60), and the next session of the attempt reads how it went
 (ADR 0010). When every task is done, a final review checks the whole goal
 against the brief. It may add tasks for the loop to build, up to
-`maxFinalCycles` (2) reviews; if the last one still finds work missing,
-the run is complete with gaps, and `tenaz run --reopen` builds the
-tasks it left `todo`, then reviews once more (ADR 0052).
+`maxFinalCycles` (2) reviews, which `init --final-cycles N` changes; if
+the last one still finds work missing, the run is complete with gaps,
+and `tenaz run --reopen` builds the tasks it left `todo`, then reviews
+once more (ADR 0052).
 
 **`verify` decides when the work is done.** It is an executable at the
 project root, in any language, that runs every check and ends its output

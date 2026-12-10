@@ -149,6 +149,10 @@ pub(crate) struct InitArgs {
     /// Parameter overrides, `key=value` (see `tenaz params`).
     #[arg(long = "set")]
     pub(crate) sets: Vec<String>,
+    /// The final reviews the run may take before it ends with gaps
+    /// (the `maxFinalCycles` parameter, default 2); at least 1.
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
+    pub(crate) final_cycles: Option<u32>,
     /// Skill directories to pin read-only into .tenaz/skills/.
     #[arg(long = "skill")]
     pub(crate) skills: Vec<PathBuf>,
@@ -239,6 +243,7 @@ impl InitArgs {
                 .map(|p| ("thinking-for", Some(p.clone()))),
         );
         flags.extend(self.sets.iter().map(|pair| ("set", Some(pair.clone()))));
+        flags.push(("final-cycles", self.final_cycles.map(|n| n.to_string())));
         flags.extend(
             self.skills
                 .iter()
@@ -525,6 +530,27 @@ pub(super) fn init_from_plan(plan: InitPlan) -> anyhow::Result<()> {
     result
 }
 
+/// The run's parameters: the defaults, the `--set` overrides and
+/// `--final-cycles`, which cannot be given with `--set maxFinalCycles`.
+fn run_params(args: &InitArgs) -> anyhow::Result<RunParams> {
+    let mut params = RunParams::default();
+    for pair in &args.sets {
+        params.apply_override(pair)?;
+    }
+    if let Some(cycles) = args.final_cycles {
+        let set_too = args.sets.iter().any(|pair| {
+            pair.split_once('=')
+                .is_some_and(|(key, _)| key == "maxFinalCycles")
+        });
+        anyhow::ensure!(
+            !set_too,
+            "--final-cycles and --set maxFinalCycles set the same parameter: give one"
+        );
+        params.max_final_cycles = cycles;
+    }
+    Ok(params)
+}
+
 fn init_at(
     plan: InitPlan,
     given: &Path,
@@ -532,10 +558,7 @@ fn init_at(
     brief: Option<PathBuf>,
 ) -> anyhow::Result<()> {
     let project = Project::new(placement.project_dir(given));
-    let mut params = RunParams::default();
-    for pair in &plan.args.sets {
-        params.apply_override(pair)?;
-    }
+    let params = run_params(&plan.args)?;
     let config = model_config(&plan)?;
     let launch = launch(&plan)?;
     let brief = match placement {

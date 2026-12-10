@@ -502,3 +502,65 @@ fn the_plan_refuses_an_endpoint_without_the_proxy() {
         plan_error(&no_proxy)
     );
 }
+
+#[test]
+fn final_cycles_is_given_back_between_set_and_skill() {
+    let args = init_args(&[
+        "tenaz",
+        "init",
+        "--skill",
+        "s1",
+        "--final-cycles",
+        "4",
+        "--set",
+        "a=1",
+    ]);
+    assert_eq!(
+        args.command_line(),
+        "tenaz init --set a=1 --final-cycles 4 --skill s1"
+    );
+}
+
+#[test]
+fn final_cycles_pins_max_final_cycles() {
+    let args = init_args(&["tenaz", "init", "--model", "m", "--final-cycles", "5"]);
+    assert_eq!(run_params(&args).unwrap().max_final_cycles, 5);
+}
+
+#[test]
+fn set_max_final_cycles_alone_still_sets_it() {
+    let args = init_args(&["tenaz", "init", "--model", "m", "--set", "maxFinalCycles=3"]);
+    assert_eq!(run_params(&args).unwrap().max_final_cycles, 3);
+}
+
+#[test]
+fn final_cycles_with_set_max_final_cycles_is_refused() {
+    let args = init_args(&[
+        "tenaz",
+        "init",
+        "--model",
+        "m",
+        "--set",
+        "maxFinalCycles=3",
+        "--final-cycles",
+        "5",
+    ]);
+    let error = run_params(&args).unwrap_err().to_string();
+    assert!(
+        error.contains("--final-cycles and --set maxFinalCycles"),
+        "{error}"
+    );
+}
+
+#[test]
+fn final_cycles_takes_one() {
+    let one = init_args(&["tenaz", "init", "--model", "m", "--final-cycles", "1"]);
+    assert_eq!(run_params(&one).unwrap().max_final_cycles, 1);
+}
+
+#[test]
+fn final_cycles_refuses_zero() {
+    let zero = ["tenaz", "init", "--model", "m", "--final-cycles", "0"];
+    let error = crate::Cli::try_parse_from(zero).err().unwrap();
+    assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
+}

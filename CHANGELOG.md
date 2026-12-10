@@ -8,6 +8,10 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz init --final-cycles N` sets how many final reviews the run may
+  take before it ends with gaps: the `maxFinalCycles` parameter (2 by
+  default), pinned in `run.json` like the others. It cannot be given
+  together with `--set maxFinalCycles`.
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
   (ADR 0052): the loop builds the tasks still `todo` (usually those the
   last final review added), then one more final review decides, the last. It journals

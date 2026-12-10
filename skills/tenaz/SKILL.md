@@ -131,7 +131,9 @@ Write the brief outside the repository so it does not dirty the checkout.
    `--mcp name=url` offers the agent an MCP server of the user's own that
    speaks HTTP (repeat it for more; fx, OpenCode, Qwen Code or `--harness
    acp`, not Pi or dsh). The user starts that server; `tenaz run --no-mcp`
-   drops the pinned ones. `--set turnBudget=50` changes the turn budget
+   drops the pinned ones. `--final-cycles 4` allows up to 4 final
+   reviews (2 by default) before the run ends with gaps; tasks the last
+   one adds wait for `tenaz run --reopen`. `--set turnBudget=50` changes the turn budget
    (40) of builder, bootstrap, replan and split sessions; reviewers keep
    25 turns and the final review 60. `--set turnAbort=2` stops every
    session at twice its budget (1.5 by default). A builder or bootstrap
