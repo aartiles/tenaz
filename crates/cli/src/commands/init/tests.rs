@@ -522,9 +522,12 @@ fn final_cycles_is_given_back_between_set_and_skill() {
 }
 
 #[test]
-fn final_cycles_pins_max_final_cycles() {
-    let args = init_args(&["tenaz", "init", "--model", "m", "--final-cycles", "5"]);
-    assert_eq!(run_params(&args).unwrap().max_final_cycles, 5);
+fn final_cycles_pins_max_final_cycles_from_one_up() {
+    for (flag, want) in [("1", 1), ("5", 5)] {
+        let args = init_args(&["tenaz", "init", "--model", "m", "--final-cycles", flag]);
+        let pinned = run_params(&args).unwrap().max_final_cycles;
+        assert_eq!(pinned, want, "--final-cycles {flag}");
+    }
 }
 
 #[test]
@@ -550,12 +553,6 @@ fn final_cycles_with_set_max_final_cycles_is_refused() {
         error.contains("--final-cycles and --set maxFinalCycles"),
         "{error}"
     );
-}
-
-#[test]
-fn final_cycles_takes_one() {
-    let one = init_args(&["tenaz", "init", "--model", "m", "--final-cycles", "1"]);
-    assert_eq!(run_params(&one).unwrap().max_final_cycles, 1);
 }
 
 #[test]

@@ -15,6 +15,9 @@ pub const PAST_REASONING_TOKENS: u64 = 8192;
 /// [`RunParams::max_output_tokens`] (ADR 0041).
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 16_384;
 
+/// The name of [`RunParams::max_final_cycles`] in `run.json` and `--set`.
+pub const MAX_FINAL_CYCLES: &str = "maxFinalCycles";
+
 /// Tunable parameters of a run. Defaults are the task loop's.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -419,6 +422,13 @@ fn share_of(tokens: u64, fraction: f64) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn max_final_cycles_is_the_name_of_its_parameter() {
+        let mut params = RunParams::default();
+        params.set(MAX_FINAL_CYCLES, "4").unwrap();
+        assert_eq!(params.max_final_cycles, 4);
+    }
 
     #[test]
     fn defaults_are_the_documented_ones() {

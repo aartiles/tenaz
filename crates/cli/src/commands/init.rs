@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -11,7 +12,7 @@ use tenaz_core::endpoints::{EndpointFlags, Endpoints};
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, ModelConfig, swap_refusal};
 use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{InitOptions, init};
-use tenaz_core::params::RunParams;
+use tenaz_core::params::{MAX_FINAL_CYCLES, RunParams};
 use tenaz_core::project::Project;
 use tenaz_core::role::Role;
 use tenaz_core::role_models::{self, Known, RoleFlags, RolePick, RunDefaults};
@@ -151,8 +152,8 @@ pub(crate) struct InitArgs {
     pub(crate) sets: Vec<String>,
     /// The final reviews the run may take before it ends with gaps
     /// (the `maxFinalCycles` parameter, default 2); at least 1.
-    #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
-    pub(crate) final_cycles: Option<u32>,
+    #[arg(long, value_name = "N", value_parser = clap::value_parser!(NonZeroU32))]
+    pub(crate) final_cycles: Option<NonZeroU32>,
     /// Skill directories to pin read-only into .tenaz/skills/.
     #[arg(long = "skill")]
     pub(crate) skills: Vec<PathBuf>,
@@ -540,13 +541,13 @@ fn run_params(args: &InitArgs) -> anyhow::Result<RunParams> {
     if let Some(cycles) = args.final_cycles {
         let set_too = args.sets.iter().any(|pair| {
             pair.split_once('=')
-                .is_some_and(|(key, _)| key == "maxFinalCycles")
+                .is_some_and(|(key, _)| key == MAX_FINAL_CYCLES)
         });
         anyhow::ensure!(
             !set_too,
-            "--final-cycles and --set maxFinalCycles set the same parameter: give one"
+            "--final-cycles and --set {MAX_FINAL_CYCLES} set the same parameter: give one"
         );
-        params.max_final_cycles = cycles;
+        params.max_final_cycles = cycles.get();
     }
     Ok(params)
 }
