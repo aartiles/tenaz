@@ -275,6 +275,20 @@ pub enum EndpointCheckError {
     NoList(String),
 }
 
+// ---------- subscription agents ----------
+
+/// Asks a subscription agent's own CLI how the user is signed in to it
+/// (ADR 0054), never signing in and never reading the credentials.
+#[async_trait]
+pub trait SignInCheck: Send + Sync {
+    /// How the user is signed in to the agent of `kind`; `Err` with why
+    /// its CLI could not say.
+    async fn sign_in(
+        &self,
+        kind: crate::ledger::HarnessKind,
+    ) -> Result<crate::sign_in::SignIn, crate::sign_in::SignInError>;
+}
+
 // ---------- engines under the lease ----------
 
 #[derive(Debug, Error)]

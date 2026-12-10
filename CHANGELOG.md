@@ -63,6 +63,15 @@ uses [Semantic Versioning](https://semver.org/).
   with `resetsAt`) makes the run wait or block as step 3 does. Tested
   with a fake adapter only: `codex-acp` was not installed here (see
   Known gaps in `docs/COMPATIBILITY.md`).
+- `tenaz run` asks `codex login status` how you are signed in before
+  the first session of a run with a role on Codex (ADR 0054, step 4),
+  with Codex's API key variables dropped as its agent drops them. A
+  ChatGPT sign-in lets the run go on; no sign-in, an API key (billed per
+  token), or no answer (`codex` not on PATH, say) stops it before any
+  session, naming the roles and `codex login`. Tenaz never signs in and
+  keeps none of what the command prints. Tested with a fake `codex`;
+  the real Codex CLI 0.170.0 gave the ChatGPT and not-signed-in answers
+  by hand; the API key answer is from Codex's source only.
 
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by

@@ -254,7 +254,7 @@ fn output(program: &str, args: &[&str], until: Instant) -> Option<String> {
 
 /// Kills process group `group`. Through `kill(1)`, as the crate has no
 /// unsafe code; a group already empty is no error.
-async fn kill_group(group: u32) {
+pub(crate) async fn kill_group(group: u32) {
     let mut kill = tokio_command("kill");
     let _ = kill
         .args(["-KILL", "--", &format!("-{group}")])

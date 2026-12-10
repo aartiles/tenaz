@@ -106,8 +106,11 @@ agent. When that agent cannot open a session the run blocks: fix it and
 user's own ChatGPT subscription: it needs `--model-for ROLE=<Codex model
 id>` and `--context-window-for ROLE=N`, no `--endpoint-for`, and at least
 one role left on the local model. Setup the user does themselves: `npm
-install -g @agentclientprotocol/codex-acp` (or `--codex-bin PATH`) and
-`codex login`; never sign in for them or read `~/.codex`. Its sessions
+install -g @openai/codex @agentclientprotocol/codex-acp` (or
+`--codex-bin PATH` for the adapter; `codex` must be on PATH) and `codex
+login`; never sign in for them or read `~/.codex`. `tenaz run`
+stops before any session unless `codex login status` says ChatGPT:
+the fix is the user's `codex login`. Its sessions
 are unmetered and send the project's code to OpenAI: ask the user
 first. Tried against a fake adapter only (ADR 0054).
 A run blocked as `quota exhausted` hit an agent's usage limit that gave

@@ -20,6 +20,7 @@ mod review_retry;
 mod role_harnesses;
 mod role_models;
 mod scripted_run;
+mod sign_in;
 mod stop_grace;
 mod swap;
 
@@ -117,6 +118,7 @@ fn deps(
         cache_report: None,
         endpoint: None,
         endpoint_check: None,
+        sign_in: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
 }
@@ -163,12 +165,12 @@ async fn try_run(
     options: RunOptions,
 ) -> Result<(), super::RunError> {
     let mut runner = Runner::open(project.clone(), deps, stop).unwrap();
-    runner
-        .run(RunOptions {
-            runner_version: "test".into(),
-            ..options
-        })
-        .await
+    // Boxed, so that a scenario's own future stays small.
+    Box::pin(runner.run(RunOptions {
+        runner_version: "test".into(),
+        ..options
+    }))
+    .await
 }
 
 /// The virtual clock, except that a wait as long as [`ENGINE_WAIT`] stops

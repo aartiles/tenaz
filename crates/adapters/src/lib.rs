@@ -17,6 +17,7 @@ pub mod probe_macos;
 mod process;
 pub mod routed;
 pub mod sandbox;
+pub mod sign_in;
 pub mod swept;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;

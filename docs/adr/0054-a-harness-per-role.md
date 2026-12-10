@@ -370,9 +370,13 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    real session measures Codex's own prompt. No flag turns off the
    user's own instructions, skills and MCP servers in `~/.codex`: the
    keys that would are not confirmed to pass through `CODEX_CONFIG`.
-   The sign-in check, the step's other half, lands as its own change;
-   until then a Codex role that is not signed in fails its first
-   session. `codex-acp` was not installed where this step was built, so
+   The sign-in check is the port `SignInCheck`, with the fake
+   `SignedIn` and the adapter `VendorCli`, which runs `codex login
+   status` without the variables the agent drops. The runner asks it
+   once per subscription agent before the first session
+   (`Runner::agents_signed_in`), and stops the run unless the answer is
+   a ChatGPT sign-in: an API key would bill per token, against this
+   ADR's premise. `codex-acp` was not installed where this step was built, so
    its real check is a known gap in `docs/COMPATIBILITY.md` (amended in
    step 4).
 5. The Claude Code and Gemini CLI profiles, each with its terms read and

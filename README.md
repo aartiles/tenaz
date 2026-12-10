@@ -498,7 +498,7 @@ See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 ChatGPT subscription, for example a reviewer while a local model builds:
 
 ```bash
-npm install -g @agentclientprotocol/codex-acp
+npm install -g @openai/codex @agentclientprotocol/codex-acp
 codex login
 tenaz init --project app --model qwen3.8-27b --harness-for reviewer=codex \
   --model-for reviewer=gpt-5.5 --context-window-for reviewer=400000
@@ -520,7 +520,10 @@ starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
 per token, and without a relative `CODEX_HOME`, which it would read from
 the project. When
 Codex reports its usage limit, the run waits for the reset or blocks as
-above. Codex's terms bind this use: it runs as you, signed in by you.
+above. Before the first session, `tenaz run` asks `codex login status`
+(so `codex` must be on PATH) and stops unless you are signed in with
+ChatGPT, not with an API key. Codex's terms bind this use: it runs as
+you, signed in by you.
 Tried only against a fake adapter so far (see Known gaps in
 [COMPATIBILITY](docs/COMPATIBILITY.md)).
 

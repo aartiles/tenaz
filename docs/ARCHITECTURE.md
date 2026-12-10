@@ -74,9 +74,11 @@ Pure modules, each unit-tested without I/O:
 `Session`, `Vcs`, `VerifyRunner`, `JobRunner`, `Clock`, `Notifier`,
 `MemoryProbe`, `EngineAdapter`, `MediaAdapter`, `EngineMetricsSource`,
 `EndpointCheck` (another endpoint's models, asked with its key; ADR
-0049), and `ProcessTable`, which the orchestration does not use: the
-adapters' `process` module reads the machine's processes through it, so
-that `leftover`'s sweep is tested on a fake. `lease::Gate` is
+0049), `SignInCheck` (how the user is signed in to a subscription
+agent, asked of its own CLI; ADR 0054), and `ProcessTable`, which the
+orchestration does not use: the adapters' `process` module reads the
+machine's processes through it, so that `leftover`'s sweep is tested on
+a fake. `lease::Gate` is
 what the proxy awaits while the LLM is away. `testing` (feature `testing`)
 holds the scripted harness, which plays the happy path of a small goal
 with each recovery opt-in (`every_recovery` is what `tenaz demo` plays),

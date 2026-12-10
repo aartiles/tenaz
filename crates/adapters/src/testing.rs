@@ -33,6 +33,20 @@ pub fn write_executable(path: &Path, text: &str) {
 /// only waiting to be reaped (`kill -0` still succeeds on one of those).
 /// A number, so that a pid a test failed to read cannot count as gone.
 pub fn gone_within(pid: u32, limit: std::time::Duration) -> bool {
+    state_within(pid, limit, |state| {
+        state.is_empty() || state.starts_with('Z')
+    })
+}
+
+/// Whether process `pid` has been reaped within `limit`: gone, not even a
+/// zombie.
+pub fn reaped_within(pid: u32, limit: std::time::Duration) -> bool {
+    state_within(pid, limit, str::is_empty)
+}
+
+/// Whether `ps`'s state of process `pid` (empty once it is reaped) is
+/// `done` within `limit`.
+fn state_within(pid: u32, limit: std::time::Duration, done: impl Fn(&str) -> bool) -> bool {
     let pid = pid.to_string();
     let started = std::time::Instant::now();
     loop {
@@ -41,14 +55,26 @@ pub fn gone_within(pid: u32, limit: std::time::Duration) -> bool {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .expect("ps runs");
-        if state.is_empty() || state.starts_with('Z') {
+        if done(&state) {
             return true;
         }
         if started.elapsed() >= limit {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
+}
+
+/// Shell lines that start `sleep 30` in a session of its own that keeps
+/// the caller's output open, as a daemon a CLI starts may, and wait until
+/// its pid is a line in `pidfile`, written once it has left the caller's
+/// process group. They exit 1 after about 5 s if it never does.
+pub fn detached_sleep_keeping_output(pidfile: &Path) -> String {
+    let pidfile = pidfile.display();
+    format!(
+        "perl -MPOSIX -e 'POSIX::setsid() or die; open my $f, \">\", shift or die; print $f \"$$\\n\"; close $f; exec @ARGV' '{pidfile}' sleep 30 &\n\
+         tries=0; while [ ! -s '{pidfile}' ]; do tries=$((tries+1)); [ $tries -gt 500 ] && {{ echo 'the sleep did not detach' >&2; exit 1; }}; sleep 0.01; done\n"
+    )
 }
 
 /// Shell lines that start `sleep 30` in a session of its own, as Node's

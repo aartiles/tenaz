@@ -32,6 +32,7 @@ pub mod role;
 pub mod role_harnesses;
 pub mod role_models;
 pub mod session;
+pub mod sign_in;
 pub mod spec;
 pub mod task;
 #[cfg(any(test, feature = "testing"))]

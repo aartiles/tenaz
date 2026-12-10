@@ -21,6 +21,7 @@ use tenaz_adapters::metrics::PrometheusMetrics;
 use tenaz_adapters::notify::DesktopNotifier;
 use tenaz_adapters::probe_macos::MacMemoryProbe;
 use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify, Policy};
+use tenaz_adapters::sign_in::VendorCli;
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
 use tenaz_core::agent_host::{AgentHost, UserHome};
@@ -416,16 +417,22 @@ pub async fn wire(
         notifier: Arc::new(notifier(project)),
         engine: real.then_some(engine_adapter),
         lease: real.then_some(lease),
-        engine_metrics: PrometheusMetrics::from_base_url(&base_url)
-            .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>),
+        engine_metrics: engine_metrics(&base_url),
         memory: memory_probe(&base_url)?,
         endpoint: dials.endpoint(),
         endpoint_check: dials.check.clone(),
+        sign_in: Some(Arc::new(VendorCli::new(&user_home()))),
         effort: dials.effort,
         cache_report,
         write_scope: outside_write_scope(project, &ledger.params),
     };
     Ok(Wired { deps, services })
+}
+
+/// The engine's Prometheus counters at `base_url`, when it has them.
+fn engine_metrics(base_url: &str) -> Option<Arc<dyn tenaz_core::ports::EngineMetricsSource>> {
+    PrometheusMetrics::from_base_url(base_url)
+        .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>)
 }
 
 /// What the engine at `base_url` holds in memory, read on macOS only.

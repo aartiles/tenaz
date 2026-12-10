@@ -219,8 +219,14 @@ above), so a 32k context is the practical floor (`contextFloor`).
   - what of the user's own `~/.codex` (instructions, skills, plugins,
     MCP servers, hooks) it loads; Tenaz passes no flag to turn them off.
 
-  Nothing checks the sign-in before the run yet: a Codex role that is
-  not signed in fails its first session.
+  The sign-in check runs `codex login status` (Codex CLI 0.170.0
+  answers `Logged in using ChatGPT` here, exit 0; `Not logged in`,
+  exit 1, with an empty `CODEX_HOME`). It needs `codex` on PATH beside
+  the adapter, with no flag to name another path. When the run says
+  Tenaz does not know the answer, run `codex login status` yourself:
+  Tenaz does not repeat what it printed. Not checked: that `codex-acp`
+  uses the same sign-in as the CLI, and the exact words for an API key,
+  which come from Codex's source, not a real key.
 
   To check it, with the user signed in (`codex login status` says
   `Logged in using ChatGPT`), in a scratch project:

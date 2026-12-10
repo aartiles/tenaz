@@ -108,6 +108,7 @@ fn deps(harness: ScriptedHarness, root: &Path, verify_path: &str) -> Deps {
         cache_report: None,
         endpoint: None,
         endpoint_check: None,
+        sign_in: None,
         write_scope: None,
     }
 }

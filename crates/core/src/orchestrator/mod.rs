@@ -12,6 +12,7 @@ mod sampler;
 #[cfg(test)]
 mod scenarios;
 mod session;
+mod sign_in_check;
 mod status;
 
 use std::io;
@@ -74,6 +75,9 @@ pub struct Deps {
     /// Asks the run's other endpoints for their models with their keys
     /// (ADR 0049); `None` checks none.
     pub endpoint_check: Option<Arc<dyn crate::ports::EndpointCheck>>,
+    /// Asks each subscription agent's CLI how the user is signed in
+    /// (ADR 0054); `None` asks none.
+    pub sign_in: Option<Arc<dyn crate::ports::SignInCheck>>,
     /// Where sessions may write, checked in a run without the sandbox
     /// (ADR 0008); `None` checks nothing.
     pub write_scope: Option<crate::write_scope::WriteScope>,
@@ -335,9 +339,11 @@ impl Runner {
         self.serving_after(load_error).await
     }
 
-    /// Before the first session of a `tenaz run`: the engine serves the
-    /// run's models, and each other endpoint those of its roles (ADR 0049).
+    /// Before the first session of a `tenaz run`: each subscription agent
+    /// is signed in (ADR 0054), the engine serves the run's models, and
+    /// each other endpoint those of its roles (ADR 0049).
     async fn servers_ready(&self) -> Result<(), RunError> {
+        self.agents_signed_in().await?;
         self.engine_ready().await?;
         self.endpoints_ready().await
     }
