@@ -293,6 +293,8 @@ mod tests {
     const TENAZ: u32 = 500;
     const SHELL: u32 = 400;
     const GROUP: u32 = 700;
+    /// A group whose leader is gone: no row has this pid.
+    const GONE_LEADER: u32 = 900;
     const ME: u32 = 501;
     const RAN: Duration = Duration::from_secs(4);
 
@@ -428,18 +430,21 @@ mod tests {
                 },
                 "a job with a terminal",
             ),
-            (
-                ProcessRow {
-                    terminal: true,
-                    ..row(807, 1, 900, 1)
-                },
-                "a job with a terminal, left by a shell that has exited",
-            ),
         ];
+        // Each case leads its own group, and then is left in a group
+        // whose leader is gone.
         for (process, why) in cases {
             let pid = process.pid;
-            let rows = with(vec![process]);
-            assert!(!candidates_in(&rows, RAN).contains(&pid), "{why}");
+            for pgid in [pid, GONE_LEADER] {
+                let rows = with(vec![ProcessRow {
+                    pgid,
+                    ..process.clone()
+                }]);
+                assert!(
+                    !candidates_in(&rows, RAN).contains(&pid),
+                    "{why}, in group {pgid}"
+                );
+            }
         }
     }
 
@@ -449,7 +454,7 @@ mod tests {
     /// adopted by launchd, still in the shell's group (ADR 0051).
     #[test]
     fn what_was_left_in_a_group_whose_leader_is_gone_is_a_candidate() {
-        let rows = with(vec![row(806, 1, 900, 1)]);
+        let rows = with(vec![row(806, 1, GONE_LEADER, 1)]);
         assert_eq!(candidates_in(&rows, RAN), vec![806]);
     }
 

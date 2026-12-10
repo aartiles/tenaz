@@ -245,20 +245,36 @@ mod tests {
             "{message}"
         );
         assert!(message.contains(&listed), "{message}");
-        let ends_with_a_stop = refused(&Refusal::NothingTodo, &["x: broken.".to_owned()]);
-        assert!(
-            ends_with_a_stop.contains("cards: x: broken. A card"),
-            "{ends_with_a_stop}"
-        );
+    }
+
+    #[test]
+    fn a_card_problem_that_ends_with_a_stop_is_listed_with_one_stop() {
+        let message = refused(&Refusal::NothingTodo, &["x: broken.".to_owned()]);
+        assert!(message.contains("cards: x: broken. A card"), "{message}");
+    }
+
+    #[test]
+    fn a_refusal_with_nothing_todo_and_no_card_problem_is_the_plain_refusal() {
         assert_eq!(
             refused(&Refusal::NothingTodo, &[]),
             Refusal::NothingTodo.to_string()
         );
-        let errors = &loaded.errors;
-        assert_eq!(
-            refused(&Refusal::Complete, errors),
-            Refusal::Complete.to_string()
-        );
+    }
+
+    #[test]
+    fn only_a_refusal_with_nothing_todo_lists_card_problems() {
+        let problems = ["x: broken".to_owned()];
+        for refusal in [
+            Refusal::Complete,
+            Refusal::Blocked,
+            Refusal::NotEnded(Phase::Loop),
+        ] {
+            assert_eq!(
+                refused(&refusal, &problems),
+                refusal.to_string(),
+                "{refusal:?}"
+            );
+        }
     }
 
     #[test]

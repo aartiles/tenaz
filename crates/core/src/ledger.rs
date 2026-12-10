@@ -1187,8 +1187,29 @@ mod tests {
         );
         let back: Ledger = serde_json::from_value(json).unwrap();
         assert_eq!(back.done_at_final_review, Some(done(&["T001", "T005"])));
-        let first = serde_json::to_value(fresh_ledger()).unwrap();
-        assert!(first.get("done_at_final_review").is_none(), "{first}");
+    }
+
+    #[test]
+    fn the_final_review_fields_are_left_out_of_run_json_until_set() {
+        let json = serde_json::to_value(fresh_ledger()).unwrap();
+        assert!(json.get("done_at_final_review").is_none(), "{json}");
+        assert!(json.get("final_cycle_limit").is_none(), "{json}");
+    }
+
+    #[test]
+    fn a_run_json_from_before_the_final_review_fields_reads_with_max_final_cycles() {
+        let mut ledger = fresh_ledger();
+        ledger.params.max_final_cycles = 3;
+        ledger.final_cycle_limit = Some(6);
+        ledger.done_at_final_review = Some(done(&["T001"]));
+        let mut json = serde_json::to_value(&ledger).unwrap();
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("final_cycle_limit");
+        fields.remove("done_at_final_review");
+        let old: Ledger = serde_json::from_value(json).unwrap();
+        assert_eq!(old.final_cycle_limit, None);
+        assert_eq!(old.done_at_final_review, None);
+        assert_eq!(old.final_cycles_allowed(), 3);
     }
 
     #[test]
