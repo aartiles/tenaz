@@ -12,12 +12,6 @@ uses [Semantic Versioning](https://semver.org/).
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by
   default), pinned in `run.json` like the others. It cannot be given
   together with `--set maxFinalCycles`.
-- A final review that follows no task done since the final review before
-  ends the run `COMPLETE_WITH_GAPS`, even with cycles left (ADR 0053),
-  so extra cycles cannot run on a gap nothing closes. The journal's
-  `final-review` record says `stalled: true`, and `run.json` gains
-  `done_at_final_review`. With the default two cycles nothing changes.
-  Tested with the scripted harness; not yet on a real run.
 - `tenaz run --reopen --final-cycles N` grants a run that ended with
   gaps up to N more final reviews instead of one (ADR 0053): the loop
   builds what each but the last adds, without another reopen by hand.
@@ -27,13 +21,14 @@ uses [Semantic Versioning](https://semver.org/).
   Tested with the scripted harness; not yet on a real run.
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
   (ADR 0052): the loop builds the tasks still `todo` (usually those the
-  last final review added), then one more final review decides, the last. It journals
-  `run-reopened` with the tasks; `run.json` keeps its pinned values. A complete run, one with no `todo` task, or one that has not
-  ended is refused with a message that says why. A plain `tenaz run` on
-  such a run now says that `--reopen` can build its tasks. Tested with
-  the scripted harness, and on the Pocket Roads run of 2026-12-10,
-  reopened twice by hand until its fourth final review accepted.
-
+  last final review added), then one more final review decides, the
+  last. It journals `run-reopened` with the tasks; `run.json` keeps its
+  pinned values. A complete run, one with no `todo` task, or one that
+  has not ended is refused with a message that says why. A plain
+  `tenaz run` on such a run now says that `--reopen` can build its
+  tasks. Tested with the scripted harness, and on the Pocket Roads run
+  of 2026-12-10, reopened twice by hand until its fourth final review
+  accepted.
 - `tenaz run` starts a run that gives roles to other endpoints (ADR
   0049), which it used to refuse: the proxy sends each such role's
   sessions to its endpoint with its key. `tenaz run --no-proxy` is
@@ -180,11 +175,23 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A final review that does not complete the run, and follows no task
+  done since the final review before, ends it `COMPLETE_WITH_GAPS` even
+  with cycles left (ADR 0053), so extra cycles cannot run on a gap
+  nothing closes. The log names the tasks it added, still `todo` for
+  `--reopen`; the journal's `final-review` record says `stalled: true`,
+  and `run.json` gains `done_at_final_review`. This changes runs with
+  `maxFinalCycles` 3 or more: a review that asks for changes and adds
+  no task, or accepts a product that fails `verify --all` or leaves a
+  requirement uncovered and adds no task, used to be retried until the
+  cycles ran out, and is now retried once. With the default two cycles
+  nothing changes. A review that leaves no verdict is retried as
+  before. Tested with the scripted harness; not yet on a real run.
 - A plain `&` job started without a terminal from inside the project
   during an agent session or `verify`, by a shell that has since
-  exited, is now stopped afterwards (ADR 0051), as a `nohup setsid ...` daemon already
-  was. A job of a shell that still runs, or one with a terminal, is
-  still left alone.
+  exited, is now stopped afterwards (ADR 0051), as a `nohup setsid ...`
+  daemon already was. A job of a shell that still runs, or one with a
+  terminal, is still left alone.
 - A session the engine held well past (over 1.25 times) a lowered
   context budget, with no engine error, now raises the budget to its
   peak, not to 0.8 of it. Before, each session stopped at 1.3 times the
