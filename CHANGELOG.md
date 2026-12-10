@@ -9,7 +9,7 @@ uses [Semantic Versioning](https://semver.org/).
 ### Added
 
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
-  (ADR 0050): the loop builds the tasks still `todo` (usually those the
+  (ADR 0052): the loop builds the tasks still `todo` (usually those the
   last final review added), then one more final review decides, the last. It journals
   `run-reopened` with the tasks; `run.json` keeps its pinned values. A complete run, one with no `todo` task, or one that has not
   ended is refused with a message that says why. A plain `tenaz run` on

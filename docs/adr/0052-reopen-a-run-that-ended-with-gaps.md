@@ -1,4 +1,4 @@
-# ADR 0050: Reopen a run that ended with gaps
+# ADR 0052: Reopen a run that ended with gaps
 
 Status: accepted, 2026-12-10.
 

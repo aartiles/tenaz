@@ -144,7 +144,7 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
-- **`tenaz run --reopen`** (ADR 0050). Tested with the scripted harness
+- **`tenaz run --reopen`** (ADR 0052). Tested with the scripted harness
   only: a run that ended with gaps built the task its last final review
   added and completed after one more review, and a second reopen
   covered a review that added a task again. Not yet tried on a real run,

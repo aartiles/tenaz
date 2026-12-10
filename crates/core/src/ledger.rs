@@ -837,7 +837,7 @@ pub enum JournalRecord {
     },
     /// `tenaz run --reopen` sent a run that ended with gaps back to the
     /// loop with these `todo` tasks, after `final_cycles` final reviews;
-    /// one more follows them (ADR 0050).
+    /// one more follows them (ADR 0052).
     RunReopened {
         tasks: Vec<TaskId>,
         final_cycles: u32,

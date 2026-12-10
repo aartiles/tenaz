@@ -131,7 +131,7 @@ pub enum Restart {
     Resume,
     /// `--reopen`: send a run that ended `COMPLETE_WITH_GAPS` back to the
     /// loop with its `todo` tasks, and one more final review; refuse any
-    /// other (ADR 0050).
+    /// other (ADR 0052).
     Reopen,
 }
 

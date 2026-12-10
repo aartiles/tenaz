@@ -1,6 +1,6 @@
 //! `tenaz run --reopen`: a run that ended with gaps goes back to the loop
 //! with its tasks still `todo` (usually those its last final review added),
-//! and one more final review (ADR 0050). Not a replan's reopen of a
+//! and one more final review (ADR 0052). Not a replan's reopen of a
 //! blocked task (ADR 0018).
 
 use crate::backlog::Backlog;

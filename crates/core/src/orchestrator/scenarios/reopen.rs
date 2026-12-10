@@ -1,4 +1,4 @@
-//! `tenaz run --reopen` (ADR 0050): a run whose last final review added a
+//! `tenaz run --reopen` (ADR 0052): a run whose last final review added a
 //! task and ran out of cycles builds that task, is reviewed once more and
 //! ends; a complete run is refused.
 
