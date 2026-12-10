@@ -66,6 +66,21 @@ pub fn detached_sleep(pidfile: &Path) -> String {
     )
 }
 
+/// Shell lines that, as Pi's bash tool does, run a command in a session
+/// of its own; the command starts `sleep 30` without detaching it and
+/// exits, as a check that starts a browser and exits without stopping
+/// it. The `sleep` is left, adopted, in a group whose leader is gone
+/// (ADR 0050). Its pid is in `pidfile` once the lines end, written only
+/// once `sleep` runs: the pipe's end in the child closes when it execs,
+/// and a child that cannot exec writes to it. The caveat of
+/// [`detached_sleep`] applies.
+pub fn orphaned_sleep(pidfile: &Path) -> String {
+    let pidfile = pidfile.display();
+    format!(
+        "perl -MPOSIX -e 'POSIX::setsid() or die; pipe my $r, my $w or die; my $pid = fork() // die; if (!$pid) {{ close $r; exec qw(sleep 30); print $w \"x\"; exit 1 }} close $w; die \"no sleep\" if sysread $r, my $b, 1; open my $f, \">\", shift or die; print $f $pid; close $f' '{pidfile}' </dev/null >/dev/null 2>&1 || {{ echo 'the sleep was not left' >&2; exit 1; }}\n"
+    )
+}
+
 /// The pid in `pidfile`, killed when dropped, so a failed test leaves
 /// nothing running; `None` when there is no pid to read.
 #[derive(Debug)]
@@ -154,5 +169,36 @@ mod tests {
             }
         }
         assert!(failures.is_empty(), "{failures:?}");
+    }
+
+    /// `ps -o <column>=` of `pid`, trimmed; empty when it is gone.
+    fn ps(column: &str, pid: &str) -> String {
+        let out = Command::new("ps")
+            .args(["-o", &format!("{column}="), "-p", pid])
+            .output()
+            .expect("ps runs");
+        String::from_utf8_lossy(&out.stdout).trim().to_owned()
+    }
+
+    /// What the sweep tests rely on: the `sleep` runs, does not lead its
+    /// group, the group's leader is gone, and its parent, the `perl` that
+    /// forked it, is gone too: it was adopted.
+    #[test]
+    fn an_orphaned_sleep_is_left_in_a_group_whose_leader_is_gone() {
+        let dir = tempfile::tempdir().unwrap();
+        let pidfile = dir.path().join("sleep.pid");
+        let mut sh = Command::new("sh")
+            .args(["-c", &orphaned_sleep(&pidfile)])
+            .spawn()
+            .unwrap();
+        assert!(sh.wait().unwrap().success());
+        let sleep = KillOnDrop::read(&pidfile);
+        let pid = sleep.pid().to_string();
+        let group = ps("pgid", &pid);
+        assert!(!group.is_empty(), "the sleep does not run");
+        assert_ne!(group, pid, "the sleep leads its group");
+        assert!(ps("pid", &group).is_empty(), "the group's leader runs");
+        let parent = ps("comm", &ps("ppid", &pid));
+        assert!(!parent.ends_with("perl"), "the sleep was not adopted");
     }
 }

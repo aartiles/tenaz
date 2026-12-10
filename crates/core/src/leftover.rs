@@ -7,9 +7,12 @@
 //! or `init` (pid 1), or on Linux by a `systemd --user` above Tenaz. Such a
 //! process is left behind when it was born while the command ran, leads
 //! a process group of its own (`setsid` makes it lead one; a shell's `&`
-//! job does not), its parent is one of those adopters or a member of the
-//! command's own group, it has no controlling terminal, it runs as the
-//! same user as Tenaz, and its working directory is inside the project.
+//! job does not) or was left in a group whose leader is gone (as a
+//! command an agent's shell ran in a session of its own leaves; never
+//! Tenaz's own group, ADR 0050), its parent is one of those adopters or
+//! a member of the command's own group, it has no controlling terminal,
+//! it runs as the same user as Tenaz, and its working directory is
+//! inside the project.
 //! It is stopped with its descendants. `git` is left alone: `git gc
 //! --auto` detaches the same way, and one killed mid-write leaves its
 //! locks behind. So is what was born while one of Tenaz's own engine
@@ -181,7 +184,7 @@ fn round(
 /// The processes that may have been left behind, before their working
 /// directory is known: born within the window's `ran` (rounded up to
 /// whole seconds, as `ps` rounds ages down) and not in one of its spared
-/// spans, detached (see [`detached`]), run by Tenaz's user, and with a
+/// spans, cut loose (see [`cut_loose`]), run by Tenaz's user, and with a
 /// parent that adopts orphans or is in the command's `group`. `own` is
 /// Tenaz's row. Never Tenaz or one of its ancestors: a supervisor that
 /// started Tenaz detached, in the project, a moment before its first
@@ -197,6 +200,8 @@ fn candidates(
     let adopters = adopters(&by_pid, &above, own);
     let spared: BTreeSet<u32> = above.iter().copied().chain([own.pid]).collect();
     let ran = round_up(window.ran);
+    // Tenaz's own group is its launcher's: never taken, even leaderless.
+    let leader_gone = |pgid: u32| pgid != own.pgid && !by_pid.contains_key(&pgid);
     let in_group =
         |pid: u32| group.is_some_and(|group| by_pid.get(&pid).is_some_and(|p| p.pgid == group));
     rows.iter()
@@ -204,7 +209,7 @@ fn candidates(
             r.age <= ran
                 && !window.spares(r.age)
                 && !spared.contains(&r.pid)
-                && detached(r)
+                && cut_loose(r, leader_gone)
                 && r.uid == own.uid
                 && (adopters.contains(&r.ppid) || in_group(r.ppid))
         })
@@ -217,10 +222,14 @@ fn round_up(time: Duration) -> Duration {
     Duration::from_secs(time.as_secs() + u64::from(time.subsec_nanos() > 0))
 }
 
-/// It leads a process group of its own and has no terminal, as a daemon
-/// does, and is not [`NEVER_STOPPED`].
-fn detached(row: &ProcessRow) -> bool {
-    row.pgid == row.pid && !row.terminal && row.name != NEVER_STOPPED
+/// It has no terminal, as a daemon has, is not [`NEVER_STOPPED`], and
+/// was cut loose from what started it: it leads a process group of its
+/// own, as `setsid` makes it, or `leader_gone` says its group's leader
+/// is gone. Pi runs each shell command in a session of its own; a
+/// browser a check started there and never stopped stays in that group
+/// once the shell exits (ADR 0050).
+fn cut_loose(row: &ProcessRow, leader_gone: impl Fn(u32) -> bool) -> bool {
+    (row.pgid == row.pid || leader_gone(row.pgid)) && !row.terminal && row.name != NEVER_STOPPED
 }
 
 /// The processes above Tenaz in `by_pid`, its parent first, up to one
@@ -479,8 +488,11 @@ mod tests {
                 "a job with a terminal",
             ),
             (
-                row(806, 1, 900, 1),
-                "an orphaned `&` job of another shell, in that shell's group",
+                ProcessRow {
+                    terminal: true,
+                    ..row(807, 1, 900, 1)
+                },
+                "a job with a terminal, left by a shell that has exited",
             ),
         ];
         for (process, why) in cases {
@@ -488,6 +500,39 @@ mod tests {
             let rows = with(vec![process]);
             assert!(!candidates_in(&rows, RAN).contains(&pid), "{why}");
         }
+    }
+
+    /// The Pocket Roads run of 2026-12-09: Pi ran a check in a shell of
+    /// its own session (group 900), the check started headless Chrome
+    /// and exited without stopping it, and the shell exited. Chrome was
+    /// adopted by launchd, still in the shell's group (ADR 0050).
+    #[test]
+    fn what_was_left_in_a_group_whose_leader_is_gone_is_a_candidate() {
+        let rows = with(vec![row(806, 1, 900, 1)]);
+        assert_eq!(candidates_in(&rows, RAN), vec![806]);
+    }
+
+    /// The same orphan, but left in the group of a shell that still
+    /// runs, which may still stop it.
+    #[test]
+    fn what_was_left_in_a_group_whose_leader_runs_is_not_a_candidate() {
+        let rows = with(vec![
+            ProcessRow {
+                name: "sh".to_owned(),
+                ..row(900, SHELL, 900, 60)
+            },
+            row(806, 1, 900, 1),
+        ]);
+        assert!(candidates_in(&rows, RAN).is_empty());
+    }
+
+    /// Tenaz's own group is its launcher's: what was left there is
+    /// spared, even once its leader is gone.
+    #[test]
+    fn what_was_left_in_tenaz_s_own_group_is_not_a_candidate() {
+        let mut rows = with(vec![row(806, 1, 600, 1)]);
+        rows.iter_mut().find(|r| r.pid == TENAZ).unwrap().pgid = 600;
+        assert!(candidates_in(&rows, RAN).is_empty());
     }
 
     #[test]

@@ -154,6 +154,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A plain `&` job started without a terminal from inside the project
+  during an agent session or `verify`, by a shell that has since
+  exited, is now stopped afterwards (ADR 0050), as a `nohup setsid ...` daemon already
+  was. A job of a shell that still runs, or one with a terminal, is
+  still left alone.
 - A session the engine held well past (over 1.25 times) a lowered
   context budget, with no engine error, now raises the budget to its
   peak, not to 0.8 of it. Before, each session stopped at 1.3 times the
@@ -201,6 +206,16 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- After `verify`, a heavy job or an agent session, Tenaz also stops what
+  was left running in a process group whose leader is gone, not only
+  what leads a group of its own (ADR 0050). Pi's bash tool runs each
+  command in a session of its own; in the Pocket Roads run of
+  2026-12-09 checks run there left 11 headless Chrome processes, which
+  held the user's default Chrome profile until killed by hand. Rules
+  otherwise as before (born in the window, adopted, no terminal, from
+  the project), and never in Tenaz's own group. Tested with a real
+  orphaned `sleep` from `verify` and from a test harness's session on
+  macOS; not yet in CI on Linux nor in a real run with Pi and Chrome.
 - A role at `off` works on an engine that names "no reasoning"
   differently from the harness. Pi sends what its thinking map gives
   for `off`, and a map written for Sushi says `off`, which Splash 1.7.6

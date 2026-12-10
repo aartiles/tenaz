@@ -86,7 +86,8 @@ const SWEEP_LIMIT: Duration = Duration::from_secs(10);
 /// Kills the command if it still runs, and whatever it left running in
 /// its process group: a server a check started, a render a job left
 /// behind. Then stops what it left from its root in a session of its own
-/// (ADR 0031), giving up after [`SWEEP_LIMIT`].
+/// or in a group whose leader is gone (ADR 0031, ADR 0050), giving up
+/// after [`SWEEP_LIMIT`].
 pub(crate) async fn reap(spawned: &mut Spawned) {
     let _ = spawned.child.kill().await;
     let Some(group) = spawned.group else { return };
@@ -101,9 +102,9 @@ pub(crate) async fn reap(spawned: &mut Spawned) {
 }
 
 /// What a command or a session may have left: what was born since `at`
-/// from `root`, in a session of its own, with `group` the command's
-/// process group, except what was born while one of the engine
-/// commands in `spared` ran (ADR 0039).
+/// from `root`, in a session of its own or in a group whose leader is
+/// gone, with `group` the command's process group, except what was born
+/// while one of the engine commands in `spared` ran (ADR 0039, ADR 0050).
 ///
 /// Times are the wall clock's, as `ps` ages are: `Instant` stops while
 /// the machine sleeps, and a span read from it would drift away from the

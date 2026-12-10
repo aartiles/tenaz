@@ -223,6 +223,30 @@ mod tests {
         );
     }
 
+    /// A check run in a session of its own starts a browser, here a
+    /// `sleep`, and exits without stopping it: the check's grandchild is
+    /// left in a group whose leader is gone, and is stopped (ADR 0050).
+    #[tokio::test]
+    async fn stops_the_grandchild_a_check_left_in_a_group_whose_leader_is_gone() {
+        use crate::testing::{KillOnDrop, gone_within, orphaned_sleep};
+        let (dir, verify) = project("");
+        let pidfile = dir.path().join("browser.pid");
+        write_executable(
+            &dir.path().join("verify"),
+            &format!(
+                "#!/bin/sh\n{}echo '{{\"ok\":true,\"passed\":1,\"failed\":[]}}'\n",
+                orphaned_sleep(&pidfile),
+            ),
+        );
+        let raw = verify.run(&["--all"], Duration::from_secs(20)).await;
+        let browser = KillOnDrop::read(&pidfile);
+        assert_eq!(raw.status, Some(0), "{}", raw.stderr);
+        assert!(
+            gone_within(browser.pid(), Duration::from_secs(5)),
+            "the check's grandchild still runs"
+        );
+    }
+
     #[tokio::test]
     async fn times_out_and_reports_missing() {
         let (_dir, verify) = project("#!/bin/sh\nsleep 5\n");

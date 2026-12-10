@@ -348,10 +348,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
   historical run.
 
 - **What verify or an agent session leaves in a session of its own is
-  found by its age, group, parent and directory** (ADR 0031, ADR 0039).
-  A process `verify`, a heavy job or an agent session started is
-  stopped afterwards only if it was born while the command or the
-  session ran, leads a process group of its own, pid 1 or a `systemd`
+  found by its age, group, parent and directory** (ADR 0031, ADR 0039,
+  ADR 0050). A process `verify`, a heavy job or an agent session
+  started is stopped afterwards only if it was born while the command
+  or the session ran, leads a process group of its own or was left in
+  a group whose leader is gone (not Tenaz's own), pid 1 or a `systemd`
   above Tenaz adopted it (or, for `verify` and heavy jobs, its parent
   is still in the command's group), it has no terminal, it runs as
   Tenaz's user, it is not `git`, and its working directory is inside
@@ -382,6 +383,18 @@ above), so a 32k context is the practical floor (`contextFloor`).
   with `npx vite preview` (the 2026-11-19 reviewer that left nine of
   them ran before this sweep), nor with a real engine restarted during a
   session, nor on a Linux desktop with a `systemd --user` subreaper.
+  A group whose leader is gone is what Pi's bash tool leaves: it runs
+  each command in a session of its own, and in the Pocket Roads run of
+  2026-12-09 a check run there left 11 headless Chrome processes,
+  without `--user-data-dir`, holding the user's default Chrome profile.
+  On macOS with Chrome 158 (a temporary profile) the left main process
+  had parent 1, the dead shell's group, no terminal and the project as
+  its directory; its helpers were its children. Tested with a `sleep`
+  left that way; not yet seen in a real run with Pi and Chrome, nor in
+  CI on Linux. A browser left during a session holds the profile until
+  the session ends. A leader `ps` does not list (another user's, on a
+  Linux `/proc` mounted with `hidepid`), or on a line Tenaz cannot
+  parse, counts as gone.
   Never stopped: Tenaz or a process above it. In the Hardball 3D run
   (2026-11-13) a supervisor started Tenaz detached, from the project,
   and Tenaz, resumed straight into a review, ran `verify` a moment

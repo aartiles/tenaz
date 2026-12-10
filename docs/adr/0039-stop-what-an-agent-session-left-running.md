@@ -137,6 +137,10 @@ the engine.
   before that sweep's window.
 - A run killed by a signal Tenaz does not handle, or one that crashes,
   sweeps nothing after its last session.
+- (2026-12-10) What the agent's shell tool leaves in the group of a
+  command that ran in a session of its own and exited, as Pi's does, is
+  stopped too (ADR 0050). A plain `&` job then is no longer left alone
+  once its shell has exited.
 - Tested with the scripted process table; with a real detached process
   started during a session of a test harness (it stays without the
   sweep), and by a harness that then failed to open; with one started

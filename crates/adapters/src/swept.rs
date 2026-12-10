@@ -16,9 +16,9 @@ use crate::engine::spans::EngineSpans;
 use crate::process::{Left, sweep};
 
 /// Wraps a harness: once one of its sessions is closed, what was born
-/// since it opened, from its working directory, in a session of its own,
-/// is stopped, except what was born while one of the engine's commands in
-/// `spared` ran.
+/// since it opened, from its working directory, in a session of its own
+/// or in a group whose leader is gone (ADR 0050), is stopped, except
+/// what was born while one of the engine's commands in `spared` ran.
 pub struct SweptHarness {
     inner: Arc<dyn Harness>,
     spared: EngineSpans,
@@ -131,7 +131,7 @@ mod tests {
     use tenaz_core::ports::SessionModel;
 
     use super::*;
-    use crate::testing::{KillOnDrop, detached_sleep, gone_within};
+    use crate::testing::{KillOnDrop, detached_sleep, gone_within, orphaned_sleep};
 
     /// A harness whose session, when opened, runs `script` in the
     /// session's directory and waits for it, as an agent's shell tool runs
@@ -257,6 +257,28 @@ mod tests {
         let harness = SweptHarness::new(shell, EngineSpans::default());
         run_session(&harness, project.path()).await.unwrap();
         assert!(gone(&pidfile), "the server the session left still runs");
+    }
+
+    /// The Pocket Roads run of 2026-12-09: Pi ran a check from its bash
+    /// tool, in a session of its own, and the check left headless Chrome
+    /// running when it failed. Here the check's `sleep`, left in the
+    /// group of the shell that ran it, is gone once the session is
+    /// closed (ADR 0050).
+    #[tokio::test]
+    async fn stops_what_a_command_of_the_session_left_in_its_group() {
+        let project = tempfile::tempdir().unwrap();
+        let pidfile = project.path().join("browser.pid");
+        let harness = SweptHarness::new(
+            Shell::running(orphaned_sleep(&pidfile)),
+            EngineSpans::default(),
+        );
+        let opened = run_session(&harness, project.path()).await;
+        let browser = KillOnDrop::read(&pidfile);
+        opened.unwrap();
+        assert!(
+            gone_within(browser.pid(), Duration::from_secs(5)),
+            "the browser the check left still runs"
+        );
     }
 
     /// A harness that started the server and then failed to open the
