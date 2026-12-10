@@ -154,6 +154,16 @@ above), so a 32k context is the practical floor (`contextFloor`).
   its first session, and blocks the run if it cannot open one. Its
   version is pinned at `init` and not checked again at `tenaz run`, as
   the run's harness's is not.
+- **Unmetered sessions** (ADR 0054, step 2). Tested with fakes only (a
+  fake ACP agent and the scripted harness). No kind talks to its
+  vendor's own backend yet, so `metered: false` is only a hand-edited
+  `run.json`, and the agent still gets the proxy's URL its profile
+  writes. Only the feed of the proxy's observations is left off; the
+  effort dial is cleared for its sessions, and no request of theirs is
+  recorded. Its requests still reach the engine, even when the role
+  names an endpoint, and its model is left out of the lease and of
+  `--swap-models`: the engine serves whatever model it holds when the
+  session starts. A pin on the run's own kind stays metered.
 
 - **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
   run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by

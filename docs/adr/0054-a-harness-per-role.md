@@ -270,6 +270,21 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    zero `usage`, `metered` and the cause `agent`; the `AgentProfile`
    additions; the user's `HOME`, the dropped key variables and the
    sandbox's folders and protected files. Tested with a fake ACP agent.
+   OpenAI's terms, read on 2026-12-10, do not forbid it: Codex's
+   documentation recommends an API key for automation and advises
+   against a ChatGPT sign-in in public repositories, and the Terms of
+   Use forbid sharing the account and extracting output
+   programmatically, with no carve-out for Codex CLI. Like Orca, Tenaz
+   starts the vendor's own CLI with the user's own sign-in; the user
+   answers for that use. Sign in with ChatGPT for apps (an
+   `ACCESS_TOKEN` passed to `codex app-server`) is the sanctioned route,
+   in preview. In code, `RoleHarness.metered` (written only when
+   `false`) makes a role `ServedBy::Agent`, and the translator reports
+   the agent's figure as a `context_used` event after the prompt's one
+   turn, so no context rule acts on it. Until step 4 no kind is
+   unmetered: only a hand-edited `run.json`, for an ACP agent, which
+   keeps the proxy URL its profile writes, so its requests reach an
+   engine that leases and swaps nothing for it (amended in step 2).
 3. Quota: `QuotaExhausted`, `quotaWaitMaxSec`, the `quota-wait` record
    and the block, in `tenaz-core` with unit tests and the virtual clock
    (ADR 0006).

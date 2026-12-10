@@ -82,6 +82,9 @@ impl HarnessInputs<'_> {
         let mut acp: AcpHarness =
             agent::harness(agent.clone(), self.config.harness_version.clone())
                 .with_observations(self.feed.clone());
+        if self.options.unmetered {
+            acp = acp.unmetered();
+        }
         if let Some(meta) = meta {
             acp = acp.with_session_meta(meta);
         }
@@ -433,6 +436,8 @@ mod tests {
         caches: &'a [(String, String)],
         max_output_tokens: Option<NonZeroU64>,
         role_harnesses: &'a [(Role, HarnessKind)],
+        /// Every role harness talks to its vendor's backend (ADR 0054).
+        unmetered: bool,
     }
 
     /// The same, with `extras`.
@@ -461,6 +466,7 @@ mod tests {
                     let pinned = RoleHarness {
                         kind: *kind,
                         version: "2".into(),
+                        metered: !extras.unmetered,
                     };
                     (*role, pinned)
                 })
@@ -472,6 +478,7 @@ mod tests {
             fx_args: Vec::new(),
             acp_args: Vec::new(),
             role_bins: std::collections::BTreeMap::new(),
+            unmetered: false,
         };
         let (feed, _) = tokio::sync::broadcast::channel(1);
         let params = RunParams {
@@ -550,6 +557,30 @@ mod tests {
         assert_eq!(program(Some(Role::Builder)).await, run_s);
         assert_eq!(program(Some(Role::Split)).await, run_s);
         assert_eq!(program(None).await, run_s);
+    }
+
+    /// Pi and the fake have no figure of their own to report: a hand-edited
+    /// `run.json` that runs one unmetered is refused (ADR 0054).
+    #[test]
+    fn only_an_acp_agent_runs_unmetered() {
+        let dir = tempfile::tempdir().unwrap();
+        let build = |kind| {
+            let extras = Extras {
+                role_harnesses: &[(Role::Reviewer, kind)],
+                unmetered: true,
+                ..Extras::default()
+            };
+            build_with(dir.path(), HarnessKind::Qwen, &extras).map(|_| ())
+        };
+        assert_eq!(
+            build(HarnessKind::Pi).unwrap_err().to_string(),
+            "run.json: pi cannot run unmetered; only an ACP agent can"
+        );
+        assert_eq!(
+            build(HarnessKind::Fake).unwrap_err().to_string(),
+            "run.json: fake cannot run unmetered; only an ACP agent can"
+        );
+        assert!(build(HarnessKind::OpenCode).is_ok());
     }
 
     /// Pi's `models.json` marks a model as reasoning when the run's level

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledger::HarnessKind;
 use crate::session::StopReason;
 
 /// Each budget differs, so a test fails if one is read for another.
@@ -730,4 +731,38 @@ fn mixed_failures_on_an_endpoint_share_their_retries() {
             give_up
         ]
     );
+}
+
+/// An unmetered agent is its own harness and what serves its role
+/// (ADR 0054): whatever ended its session, an error, an overflow or an
+/// exit, is the agent's, lowers no cap and asks for no job.
+#[test]
+fn an_agent_s_failures_are_the_agent_s() {
+    let agent = |sessions: &[SessionMetrics]| {
+        played(
+            Recovery::resuming(false, ServedBy::Agent(HarnessKind::OpenCode)),
+            &params(),
+            Role::Reviewer,
+            sessions,
+        )
+        .1
+    };
+    let cause = FailureCause::Agent;
+    assert_eq!(agent(&[overflow(&[60_000])]), [retry(0, cause)]);
+    assert_eq!(agent(&[out_of_memory()]), [retry(0, cause)]);
+    assert_eq!(
+        agent(&[
+            engine_error(),
+            harness_ended(),
+            engine_error(),
+            harness_ended()
+        ]),
+        [
+            retry(0, cause),
+            retry(1, cause),
+            retry(2, cause),
+            Step::GiveUp(GiveUp::Failures { sessions: 4, cause })
+        ]
+    );
+    assert_eq!(cause.as_str(), "agent");
 }

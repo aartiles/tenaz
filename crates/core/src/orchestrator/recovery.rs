@@ -42,6 +42,9 @@ pub(crate) enum FailureCause {
     /// error (ADR 0049): whatever it said, it says nothing of the run's
     /// engine or its memory.
     Endpoint,
+    /// An unmetered agent, which is both the harness and what serves the
+    /// session's role, failed it (ADR 0054).
+    Agent,
 }
 
 impl FailureCause {
@@ -50,6 +53,7 @@ impl FailureCause {
             Self::Harness => "harness",
             Self::Engine | Self::OutOfMemory => "engine",
             Self::Endpoint => "endpoint",
+            Self::Agent => "agent",
         }
     }
 }
@@ -116,9 +120,19 @@ pub(crate) struct Recovery {
     /// ([`continuation_digest`]). A session resumed after a pause starts
     /// with none and gets the note alone.
     trail: Trail,
-    /// Another endpoint serves the session's role (ADR 0049): its errors
-    /// are its own, not the engine's.
-    on_endpoint: bool,
+    /// What serves the session's role: the engine, or another endpoint
+    /// (ADR 0049) or an unmetered agent (ADR 0054), whose errors are
+    /// their own, not the engine's.
+    server: Server,
+}
+
+/// What serves a session's role, as [`ServedBy`] without the names.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Server {
+    #[default]
+    Engine,
+    Endpoint,
+    Agent,
 }
 
 /// Sessions in a row whose harness never reached the engine before the
@@ -134,7 +148,11 @@ impl Recovery {
     pub fn resuming(resumed: bool, served_by: ServedBy<'_>) -> Self {
         Self {
             resumed,
-            on_endpoint: served_by != ServedBy::Engine,
+            server: match served_by {
+                ServedBy::Engine => Server::Engine,
+                ServedBy::Endpoint(_) => Server::Endpoint,
+                ServedBy::Agent(_) => Server::Agent,
+            },
             ..Self::default()
         }
     }
@@ -205,7 +223,7 @@ impl Recovery {
         // Another endpoint's maximum says nothing of the engine's memory:
         // its session is rerun as after any of its errors.
         match metrics.capacity_limit() {
-            Some(limit) if limit >= params.context_floor && !self.on_endpoint => {
+            Some(limit) if limit >= params.context_floor && self.server == Server::Engine => {
                 self.lower_cap(limit, params)
             }
             _ => self.retry(metrics, role, params),
@@ -234,7 +252,7 @@ impl Recovery {
 
     fn retry(&mut self, metrics: &SessionMetrics, role: Role, params: &RunParams) -> Step {
         let retry = self.retry;
-        let cause = failure_cause(metrics, self.on_endpoint);
+        let cause = failure_cause(metrics, self.server);
         if retry >= params.engine_retries {
             return Step::GiveUp(GiveUp::Failures {
                 sessions: retry + 1,
@@ -249,23 +267,22 @@ impl Recovery {
     }
 }
 
-/// Who ended a session the engine failed, or the endpoint that serves its
-/// role when `on_endpoint`. What the engine said comes first: fx exits
+/// Who ended a session the engine failed, or the other `server` of its
+/// role. An unmetered agent is its own harness: whatever ended its
+/// session, it did. What the engine said comes first: fx exits
 /// after an engine error, and that exit is its consequence, not its cause.
 /// The session's log line ranks an abort reason higher (`outcome` in
 /// session/record.rs): it says why the session stopped, this says why it
 /// is rerun.
-fn failure_cause(metrics: &SessionMetrics, on_endpoint: bool) -> FailureCause {
+fn failure_cause(metrics: &SessionMetrics, server: Server) -> FailureCause {
     let engine_said =
         metrics.harness_exit.is_none() || metrics.last_stop_reason == Some(StopReason::Error);
-    if !metrics.engine_out_of_memory && !engine_said {
-        FailureCause::Harness
-    } else if on_endpoint {
-        FailureCause::Endpoint
-    } else if metrics.engine_out_of_memory {
-        FailureCause::OutOfMemory
-    } else {
-        FailureCause::Engine
+    match server {
+        Server::Agent => FailureCause::Agent,
+        _ if !metrics.engine_out_of_memory && !engine_said => FailureCause::Harness,
+        Server::Endpoint => FailureCause::Endpoint,
+        Server::Engine if metrics.engine_out_of_memory => FailureCause::OutOfMemory,
+        Server::Engine => FailureCause::Engine,
     }
 }
 

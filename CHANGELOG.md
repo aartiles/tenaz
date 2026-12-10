@@ -19,6 +19,15 @@ uses [Semantic Versioning](https://semver.org/).
   gains `harness` when it ran in another agent than the run's. Such an
   agent that cannot open a session blocks the run. Tested with the
   scripted harness only.
+- A role's agent can run unmetered (ADR 0054, step 2): its sessions'
+  tokens are not counted, as for an agent that talks to its vendor's own
+  backend. No kind is unmetered yet; a hand-edited `run.json` marks one
+  with `metered: false` in `roleHarnesses`, for an ACP agent only. Its
+  session record in `journal.jsonl` says `metered: false`, with a zero
+  `usage` and the agent's own context as `context_peak`; its failures
+  are rerun as an `engine-retry` with the cause `agent`, and lower no
+  context cap. `tenaz status` marks it `(unmetered)`, and every entry of
+  `role_harnesses` in `--json` gains `metered`. Tested with fakes only.
 
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by

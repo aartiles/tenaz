@@ -53,6 +53,8 @@ pub struct AcpHarness {
     mcp_servers: Vec<McpEndpoint>,
     session_meta: Option<serde_json::Map<String, serde_json::Value>>,
     observations: Option<ObservationFeed>,
+    /// The agent talks to its vendor's own backend (ADR 0054).
+    unmetered: bool,
 }
 
 impl std::fmt::Debug for AcpHarness {
@@ -73,6 +75,7 @@ impl AcpHarness {
             mcp_servers: Vec::new(),
             session_meta: None,
             observations: None,
+            unmetered: false,
         }
     }
 
@@ -143,6 +146,15 @@ impl AcpHarness {
     #[must_use]
     pub fn with_observations(mut self, feed: ObservationFeed) -> Self {
         self.observations = Some(feed);
+        self
+    }
+
+    /// An agent that talks to its vendor's own backend, past the proxy:
+    /// it gets no feed, and its figure is its context, with a zero `usage`
+    /// (ADR 0054).
+    #[must_use]
+    pub fn unmetered(mut self) -> Self {
+        self.unmetered = true;
         self
     }
 
@@ -344,9 +356,18 @@ impl Harness for AcpHarness {
             spec,
             self.mcp_servers(),
             self.session_meta.clone(),
-            self.observations
-                .as_ref()
-                .map(tokio::sync::broadcast::Sender::subscribe),
+            session::Figures {
+                feed: self
+                    .observations
+                    .as_ref()
+                    .filter(|_| !self.unmetered)
+                    .map(tokio::sync::broadcast::Sender::subscribe),
+                translator: if self.unmetered {
+                    translate::Translator::unmetered()
+                } else {
+                    translate::Translator::new()
+                },
+            },
         )
         .await?;
         Ok(Box::new(session))

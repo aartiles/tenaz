@@ -11,13 +11,15 @@ use crate::role::Role;
 use crate::role_harnesses::RoleHarness;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
 
-/// What serves a role's sessions: the run's engine, or the endpoint of
-/// that name (ADR 0049). A session's errors, and its out of memory, are
-/// its server's.
+/// What serves a role's sessions: the run's engine, the endpoint of that
+/// name (ADR 0049), or an agent of that kind that talks to its vendor's
+/// own backend, past the proxy (ADR 0054). A session's errors, and its
+/// out of memory, are its server's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServedBy<'a> {
     Engine,
     Endpoint(&'a str),
+    Agent(HarnessKind),
 }
 
 /// The model and harness a run is pinned to.
@@ -138,12 +140,23 @@ impl ModelConfig {
         ids
     }
 
-    /// What serves `role`: the run's engine, or another endpoint
-    /// (ADR 0049).
+    /// What serves `role`: an unmetered agent of its own (ADR 0054), else
+    /// another endpoint (ADR 0049), else the run's engine.
     pub fn served_by(&self, role: Role) -> ServedBy<'_> {
+        if let Some(kind) = self.own_harness(role)
+            && !self.role_harnesses[&role].metered
+        {
+            return ServedBy::Agent(kind);
+        }
         self.endpoints
             .for_role(role)
             .map_or(ServedBy::Engine, |(name, _)| ServedBy::Endpoint(name))
+    }
+
+    /// Whether the run counts the tokens of `role`'s sessions: not for
+    /// an unmetered agent (ADR 0054).
+    pub fn metered(&self, role: Role) -> bool {
+        !matches!(self.served_by(role), ServedBy::Agent(_))
     }
 
     /// Whether the run's engine serves `role`, not another endpoint
@@ -215,6 +228,7 @@ mod tests {
         let opencode = RoleHarness {
             kind: HarnessKind::OpenCode,
             version: "1.2".into(),
+            metered: true,
         };
         config
             .role_harnesses
@@ -229,6 +243,47 @@ mod tests {
         assert_eq!(config.role_kinds(), [HarnessKind::OpenCode]);
     }
 
+    /// An unmetered agent serves its role: neither the engine nor an
+    /// endpoint the role names, so the engine holds none of its model
+    /// (ADR 0054).
+    #[test]
+    fn an_unmetered_agent_serves_its_role() {
+        let mut config = config();
+        config.role_models.insert(
+            Role::Reviewer,
+            RoleModel {
+                model: "openai/frontier".into(),
+                id: "frontier".into(),
+                context_window: 200_000,
+                input: vec!["text".into()],
+            },
+        );
+        let agent = RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1".into(),
+            metered: false,
+        };
+        config.role_harnesses.insert(Role::Reviewer, agent.clone());
+        config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "KEY",
+            &[Role::Reviewer],
+        );
+        assert_eq!(
+            config.served_by(Role::Reviewer),
+            ServedBy::Agent(HarnessKind::OpenCode)
+        );
+        assert!(!config.metered(Role::Reviewer));
+        assert!(config.metered(Role::Builder));
+        assert!(!config.engine_serves(Role::Reviewer));
+        assert_eq!(config.engine_model_ids(), [config.id.clone()]);
+        let json = serde_json::to_value(&config.role_harnesses).unwrap();
+        assert_eq!(json["reviewer"]["metered"], false);
+        let back: RoleHarness = serde_json::from_value(json["reviewer"].clone()).unwrap();
+        assert_eq!(back, agent);
+    }
+
     /// A role pinned to the run's own kind, as only a hand-edited
     /// `run.json` can hold, runs in the run's harness, not a second one.
     #[test]
@@ -237,6 +292,7 @@ mod tests {
         let same = RoleHarness {
             kind: config.harness,
             version: "other".into(),
+            metered: true,
         };
         config.role_harnesses.insert(Role::Reviewer, same);
         assert_eq!(config.own_harness(Role::Reviewer), None);
@@ -256,6 +312,7 @@ mod tests {
             RoleHarness {
                 kind: HarnessKind::OpenCode,
                 version: "1.2".into(),
+                metered: true,
             },
         );
         let json = serde_json::to_value(&config).unwrap();

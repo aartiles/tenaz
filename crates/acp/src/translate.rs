@@ -36,11 +36,22 @@ pub struct Translator {
     first_token_sent: bool,
     /// `used` from the agent's last `usage_update`.
     pub last_used: Option<u64>,
+    /// The agent talks to its vendor's own backend: its figure is its
+    /// context, not tokens the run spent (ADR 0054).
+    unmetered: bool,
 }
 
 impl Translator {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// A translator for an agent whose tokens the run does not count.
+    pub fn unmetered() -> Self {
+        Self {
+            unmetered: true,
+            ..Self::default()
+        }
     }
 
     /// Events for one `session/update`.
@@ -188,7 +199,9 @@ impl Translator {
     }
 
     /// The events when the agent finishes the prompt. Without a proxy feed,
-    /// the whole prompt is one turn and `used` is the agent's figure.
+    /// the whole prompt is one turn and `used` is the agent's figure: its
+    /// `usage`, or for an unmetered agent its context alone, after a turn
+    /// with a zero `usage`.
     /// A call still pending never ran, and is forgotten without a report.
     /// Message text that arrived after the last request ended (`dsh`
     /// sends it so) is kept as late text of that message.
@@ -197,11 +210,15 @@ impl Translator {
         let aborted = stop == AcpStop::Cancelled;
         let mut events = Vec::new();
         if !request_seen {
+            let used = self.last_used.unwrap_or(0);
             let usage = Usage {
-                input: self.last_used.unwrap_or(0),
+                input: if self.unmetered { 0 } else { used },
                 ..Default::default()
             };
             events.extend(self.request_end(usage, stop_reason(stop), None, None, None));
+            if self.unmetered {
+                events.push(SessionEvent::ContextUsed { tokens: used });
+            }
         } else if !self.text.is_empty() {
             events.push(SessionEvent::LateText {
                 text: std::mem::take(&mut self.text),
@@ -733,6 +750,27 @@ mod tests {
         assert_eq!(
             t.prompt_end(AcpStop::Cancelled, true),
             vec![SessionEvent::Settled { aborted: true }]
+        );
+    }
+
+    /// An unmetered agent's figure is its context: it goes to
+    /// `context_peak` after the prompt's one turn, whose `usage` is zero
+    /// (ADR 0054).
+    #[test]
+    fn an_unmetered_agent_s_figure_is_its_context_not_its_usage() {
+        let mut t = Translator::unmetered();
+        t.update(&SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)));
+        let events = t.prompt_end(AcpStop::EndTurn, false);
+        assert!(
+            matches!(&events[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
+        );
+        assert_eq!(
+            events[1..],
+            [
+                SessionEvent::TurnEnd,
+                SessionEvent::ContextUsed { tokens: 8060 },
+                SessionEvent::Settled { aborted: false }
+            ]
         );
     }
 

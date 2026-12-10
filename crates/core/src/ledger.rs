@@ -647,6 +647,15 @@ pub struct SessionRecord {
     /// The harness the session ran in, when not the run's (ADR 0054).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessKind>,
+    /// `false` when its harness is an agent that talks to its vendor's
+    /// own backend: its `usage` is zero, not the tokens it spent, and
+    /// `context_peak` is the agent's own report (ADR 0054). Written only
+    /// when `false`.
+    #[serde(
+        default = "crate::role_harnesses::metered",
+        skip_serializing_if = "crate::role_harnesses::is_metered"
+    )]
+    pub metered: bool,
     pub task: Option<TaskId>,
     pub attempt: Option<u32>,
     pub ok: bool,

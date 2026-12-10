@@ -56,6 +56,14 @@ pub fn stop_reason_for_finish(finish_reason: Option<&str>) -> StopReason {
     }
 }
 
+/// Where a session's figures come from: the proxy's observations, when
+/// it has a feed, and the translator, which reads the agent's own
+/// (ADR 0054).
+pub(crate) struct Figures {
+    pub feed: Option<broadcast::Receiver<EngineObservation>>,
+    pub translator: Translator,
+}
+
 /// Fan-out of proxy observations to the open sessions.
 pub type ObservationFeed = broadcast::Sender<EngineObservation>;
 
@@ -81,7 +89,7 @@ impl AcpSession {
         spec: SessionSpec,
         mcp_servers: Vec<McpServer>,
         meta: Option<serde_json::Map<String, serde_json::Value>>,
-        observations: Option<broadcast::Receiver<EngineObservation>>,
+        figures: Figures,
     ) -> Result<Self, HarnessError> {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = mpsc::unbounded_channel();
@@ -121,9 +129,9 @@ impl AcpSession {
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(Ok(()));
                     }
-                    let mut state = Running { translator: Translator::new(), pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking };
+                    let mut state = Running { translator: figures.translator, pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking };
                     let mut commands = command_rx;
-                    let mut observations = observations;
+                    let mut observations = figures.feed;
                     loop {
                         // Biased, in causal order: a prompt is sent before the
                         // engine requests it causes, and the proxy observes a

@@ -265,6 +265,8 @@ fn harness_options(config: &ModelConfig, launch: &Launch) -> wiring::HarnessOpti
             .iter()
             .map(|(kind, bin)| (*kind, PathBuf::from(bin)))
             .collect(),
+        // The run's harness always talks to the engine.
+        unmetered: false,
     }
 }
 
@@ -529,6 +531,7 @@ mod tests {
         let pinned = tenaz_core::role_harnesses::RoleHarness {
             kind: HarnessKind::OpenCode,
             version: "1".into(),
+            metered: true,
         };
         ledger.config.role_harnesses.insert(Role::Reviewer, pinned);
         ledger

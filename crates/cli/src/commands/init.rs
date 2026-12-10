@@ -669,6 +669,9 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
                 RoleHarness {
                     kind: *kind,
                     version,
+                    // Every kind `--harness-for` takes yet talks to the
+                    // engine through the proxy (ADR 0054).
+                    metered: true,
                 },
             )
         })

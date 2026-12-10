@@ -22,18 +22,18 @@ use super::harness::{HarnessInputs, build_harness};
 pub(super) fn build_harnesses(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> {
     let run = build_harness(inputs)?;
     let config = inputs.config;
-    // Roles on one kind share its harness.
-    let mut by_kind: BTreeMap<HarnessKind, Arc<dyn Harness>> = BTreeMap::new();
+    // Roles on one kind share its harness, unless one counts its tokens
+    // and another does not.
+    let mut by_kind: BTreeMap<(HarnessKind, bool), Arc<dyn Harness>> = BTreeMap::new();
     let mut roles = BTreeMap::new();
     for role in Role::ALL {
         let Some(kind) = config.own_harness(role) else {
             continue;
         };
-        let harness = match by_kind.entry(kind) {
+        let pinned = &config.role_harnesses[&role];
+        let harness = match by_kind.entry((kind, pinned.metered)) {
             Entry::Occupied(built) => built.get().clone(),
-            Entry::Vacant(slot) => slot
-                .insert(role_harness(inputs, &config.role_harnesses[&role])?)
-                .clone(),
+            Entry::Vacant(slot) => slot.insert(role_harness(inputs, pinned)?).clone(),
         };
         roles.insert(role, harness);
     }
@@ -43,11 +43,18 @@ pub(super) fn build_harnesses(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<
     Ok(Arc::new(RoutedHarness::new(run, roles)))
 }
 
-/// The harness `pinned` names, built with the run's inputs.
+/// The harness `pinned` names, built with the run's inputs. Only an ACP
+/// agent can be unmetered: Pi and the fake have no figure of their own.
 fn role_harness(
     inputs: &HarnessInputs<'_>,
     pinned: &RoleHarness,
 ) -> anyhow::Result<Arc<dyn Harness>> {
+    if !pinned.metered && matches!(pinned.kind, HarnessKind::Pi | HarnessKind::Fake) {
+        anyhow::bail!(
+            "run.json: {} cannot run unmetered; only an ACP agent can",
+            pinned.kind
+        );
+    }
     let config = ModelConfig {
         harness: pinned.kind,
         harness_version: pinned.version.clone(),
@@ -62,6 +69,7 @@ fn role_harness(
         fx_args: inputs.options.fx_args.clone(),
         acp_args: inputs.options.acp_args.clone(),
         role_bins: BTreeMap::new(),
+        unmetered: !pinned.metered,
     };
     build_harness(&HarnessInputs {
         config: &config,

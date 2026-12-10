@@ -155,6 +155,7 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
             .map(|(role, m)| {
                 let name = match config.served_by(*role) {
                     ServedBy::Endpoint(endpoint) => format!("{endpoint}/{}", m.id),
+                    ServedBy::Agent(kind) => format!("{kind}/{}", m.id),
                     ServedBy::Engine => m.model.clone(),
                 };
                 format!("{role} {name} ({} tokens)", m.context_window)
@@ -178,6 +179,8 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
     if !config.endpoints.is_empty() {
         let served: Vec<String> = Role::ALL
             .into_iter()
+            // A role an unmetered agent serves is not its endpoint's.
+            .filter(|role| !matches!(config.served_by(*role), ServedBy::Agent(_)))
             .filter_map(|role| {
                 let (name, e) = config.endpoints.for_role(role)?;
                 Some(format!(
@@ -189,16 +192,27 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
         lines.push(format!("Role endpoints: {}", served.join(", ")));
     }
     // The pins as `run.json` holds them, a hand-edited one on the run's
-    // own kind included, which runs in the run's harness.
+    // own kind included, which runs in the run's harness, metered.
     if !config.role_harnesses.is_empty() {
         let harnesses: Vec<String> = config
             .role_harnesses
             .iter()
-            .map(|(role, h)| format!("{role} {} {}", h.kind, h.version))
+            .map(|(role, h)| role_harness_entry(*role, h, config.metered(*role)))
             .collect();
         lines.push(format!("Role harnesses: {}", harnesses.join(", ")));
     }
     lines
+}
+
+/// A role's harness on the `Role harnesses:` line: its kind and version,
+/// and whether the run counts its tokens (ADR 0054).
+fn role_harness_entry(
+    role: Role,
+    pinned: &crate::role_harnesses::RoleHarness,
+    metered: bool,
+) -> String {
+    let unmetered = if metered { "" } else { " (unmetered)" };
+    format!("{role} {} {}{unmetered}", pinned.kind, pinned.version)
 }
 
 /// How many tool calls the engine proxy repaired.
@@ -343,6 +357,7 @@ pub fn status_json(project: &Project) -> Value {
             .map(|(role, h)| (role.as_str(), json!({
                 "kind": h.kind,
                 "version": h.version,
+                "metered": ledger.config.metered(*role),
             })))
             .collect::<BTreeMap<_, _>>(),
         "swap_models": ledger.launch.swap_models,
@@ -467,23 +482,37 @@ mod tests {
     fn status_names_the_roles_that_run_in_a_harness_of_their_own() {
         let (_work, project) = project_with(BTreeMap::new());
         let mut ledger = project.load_ledger().unwrap();
-        ledger.config.role_harnesses = BTreeMap::from([(
-            Role::Reviewer,
-            crate::role_harnesses::RoleHarness {
-                kind: crate::ledger::HarnessKind::OpenCode,
-                version: "1.2.0".to_owned(),
-            },
-        )]);
+        let pinned = |metered| crate::role_harnesses::RoleHarness {
+            kind: crate::ledger::HarnessKind::OpenCode,
+            version: "1.2.0".to_owned(),
+            metered,
+        };
+        ledger.config.role_harnesses = BTreeMap::from([
+            (Role::Reviewer, pinned(true)),
+            (Role::Replan, pinned(false)),
+        ]);
+        let frontier = role_model("openai/frontier", 200_000);
+        ledger.config.role_models = BTreeMap::from([(Role::Replan, frontier)]);
         project.save_ledger(&ledger).unwrap();
         let text = status_text(&project);
         assert!(
-            text.contains("\nRole harnesses: reviewer opencode 1.2.0\n"),
+            text.contains(
+                "\nRole harnesses: reviewer opencode 1.2.0, replan opencode 1.2.0 (unmetered)\n"
+            ),
+            "{text}"
+        );
+        // An unmetered agent's model is named by the agent, not the engine.
+        assert!(
+            text.contains("replan opencode/frontier (200000 tokens)"),
             "{text}"
         );
         let json = status_json(&project);
         assert_eq!(
             json["role_harnesses"],
-            json!({"reviewer": {"kind": "opencode", "version": "1.2.0"}})
+            json!({
+                "reviewer": {"kind": "opencode", "version": "1.2.0", "metered": true},
+                "replan": {"kind": "opencode", "version": "1.2.0", "metered": false},
+            })
         );
     }
 

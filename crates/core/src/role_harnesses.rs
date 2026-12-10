@@ -18,6 +18,25 @@ pub struct RoleHarness {
     pub kind: HarnessKind,
     /// What `<bin> --version` said at `init`.
     pub version: String,
+    /// Whether the run counts its sessions' tokens: `false` for an agent
+    /// that talks to its vendor's own backend, past the proxy (ADR 0054).
+    /// Written only when `false`.
+    #[serde(default = "metered", skip_serializing_if = "is_metered")]
+    pub metered: bool,
+}
+
+/// What a `run.json` without `metered` means: the session is metered.
+pub(crate) fn metered() -> bool {
+    true
+}
+
+/// Whether `metered` is the default, which is not written.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+pub(crate) fn is_metered(metered: &bool) -> bool {
+    *metered
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]

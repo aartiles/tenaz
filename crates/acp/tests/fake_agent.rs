@@ -415,6 +415,42 @@ async fn proxy_observations_become_per_request_turns() {
     session.close(Duration::from_secs(5)).await;
 }
 
+/// An unmetered agent talks to its vendor's backend, past the proxy
+/// (ADR 0054): what the proxy sees is not its, and its own figure is its
+/// context, with a zero `usage`.
+#[tokio::test]
+async fn an_unmetered_agent_reports_its_context_and_spends_nothing() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let (feed, _keep) = tokio::sync::broadcast::channel(16);
+    let harness = harness(seen).with_observations(feed.clone()).unmetered();
+    let mut session = harness.open(spec(dir.path())).await.unwrap();
+    assert_eq!(feed.receiver_count(), 1, "only the test's own receiver");
+    session.prompt("render a cat").await.unwrap();
+    // Another session's request: the unmetered one has no feed to take it.
+    feed.send(EngineObservation::Completed {
+        usage: Usage {
+            input: 100,
+            ..Default::default()
+        },
+        stop_reason: CoreStop::Stop,
+        server: None,
+        sent: None,
+    })
+    .unwrap();
+    let events = drain(&mut session, PermissionDecision::Allow).await;
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::MessageEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "{events:?}");
+    assert!(
+        matches!(ends[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
+    );
+    assert!(events.contains(&SessionEvent::ContextUsed { tokens: 8060 }));
+    session.close(Duration::from_secs(5)).await;
+}
+
 /// The proxy's refusal of the agent's compaction request reaches the
 /// watchdog as its own event, not as a reply.
 #[tokio::test]

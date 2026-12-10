@@ -56,7 +56,7 @@ Pure modules, each unit-tested without I/O:
 | `trail` | What a session did, from its events, for the session that continues it: files its write tools wrote, the last check and the end of its result, the last words; the trails of one work's sessions add up, and `briefing` puts them into words (ADR 0045). |
 | `role` | The session roles, their prompt paths and what a steered session is asked to write before it stops. |
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
-| `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` and the harness kind and version of each role pinned in `run.json` (ADR 0054). |
+| `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` and the harness kind and version of each role pinned in `run.json`, and whether the run counts its tokens (`metered`; ADR 0054). An unmetered role is `ServedBy::Agent`: its failures are its own, as an endpoint's are. |
 | `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
 | `cache_report` | Whether the engine's usage names its cached tokens, noted by the engine proxy for the preflight. |
 | `effort` | A thinking level's reasoning effort, one step lower after a reply cut at the output limit, and the dial that carries each session's to the engine proxy (ADR 0042). |

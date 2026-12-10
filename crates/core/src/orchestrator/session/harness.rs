@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::ledger::ServedBy;
 use crate::metrics::RequestRecord;
 use crate::novelty::command_words;
 use crate::orchestrator::phases::{AttemptFailure, PlannerSession, error_list};
@@ -157,6 +158,17 @@ impl Runner {
         }
     }
 
+    /// What serves `run`'s requests, for its records: an unmetered agent's
+    /// are none of the engine's (ADR 0054).
+    fn served(&self, run: &HarnessRun<'_>) -> Served {
+        let served_by = run.role.map(|role| self.ledger.config.served_by(role));
+        match (served_by, &run.endpoint) {
+            (Some(ServedBy::Agent(_)), _) => Served::Agent,
+            (_, Some(name)) => Served::Endpoint(name.clone()),
+            (_, None) => Served::Engine(self.deps.engine_metrics.clone()),
+        }
+    }
+
     /// Runs the harness once, until its prompts are answered, it is
     /// stopped, or it ends.
     pub(crate) async fn run_harness(
@@ -190,10 +202,7 @@ impl Runner {
         let recorder = RequestRecorder::start(
             run.label,
             run.persist.then(|| self.project.clone()),
-            match run.endpoint.clone() {
-                Some(name) => Served::Endpoint(name),
-                None => Served::Engine(self.deps.engine_metrics.clone()),
-            },
+            self.served(&run),
             clock.clone(),
         );
         let mut session = SessionLoop {
@@ -750,6 +759,7 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::MessageEnd { .. } => "message_end",
         SessionEvent::TurnEnd => "turn_end",
         SessionEvent::LateText { .. } => "late_text",
+        SessionEvent::ContextUsed { .. } => "context_used",
         SessionEvent::CompactionStart { .. } => "compaction_start",
         SessionEvent::CompactionRefused => "compaction_refused",
         SessionEvent::OutputLimitLowered { .. } => "output_limit_lowered",

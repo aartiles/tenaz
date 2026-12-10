@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::backlog::Backlog;
 use crate::briefing::without_map;
 use crate::lease::{LeaseError, LeaseManager};
-use crate::ledger::{JournalRecord, ServedBy, SessionRecord};
+use crate::ledger::{JournalRecord, ModelConfig, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::ownership::builder_reverted_note;
 use crate::role::Role;
@@ -84,9 +84,7 @@ impl Runner {
     ) -> Result<SessionResult, RunError> {
         // Owned: the loop below needs `self` mutably.
         let endpoint = self.endpoint_of(role);
-        let served_by = endpoint
-            .as_deref()
-            .map_or(ServedBy::Engine, ServedBy::Endpoint);
+        let served_by = serving(&self.ledger.config, role, endpoint.as_deref());
         let mut recovery = Recovery::resuming(self.ledger.pending_continuation, served_by);
         // The last try of this session, which a stop during the next
         // swap pauses at, as a stop after it would.
@@ -154,16 +152,19 @@ impl Runner {
         if !recovery.harness_suspect() {
             return Ok(());
         }
+        let config = &self.ledger.config;
         let role = result.record.role;
-        let (serving, served_by) = match self.ledger.config.endpoints.for_role(role) {
-            None => (self.engine_serving().await, ServedBy::Engine),
-            Some((name, endpoint)) => (
-                self.endpoint_serving(name, endpoint).await,
-                ServedBy::Endpoint(name),
-            ),
+        let (serving, endpoint) = match (config.served_by(role), config.endpoints.for_role(role)) {
+            // An unmetered agent is what serves its role: its exits are
+            // its errors, which its retries count (ADR 0054).
+            (ServedBy::Agent(_), _) => return Ok(()),
+            (_, None) => (self.engine_serving().await, None),
+            (_, Some((name, endpoint))) => {
+                (self.endpoint_serving(name, endpoint).await, Some(name))
+            }
         };
         match serving {
-            Ok(()) => Err(harness_failed(&result.record.label, exit, served_by)),
+            Ok(()) => Err(harness_failed(&result.record.label, exit, endpoint)),
             Err(_) => Ok(()),
         }
     }
@@ -324,7 +325,7 @@ impl Runner {
     /// engine (ADR 0049).
     fn endpoint_of(&self, role: Role) -> Option<String> {
         match self.ledger.config.served_by(role) {
-            ServedBy::Engine => None,
+            ServedBy::Engine | ServedBy::Agent(_) => None,
             ServedBy::Endpoint(name) => Some(name.to_owned()),
         }
     }
@@ -337,6 +338,7 @@ impl Runner {
         match served_by {
             ServedBy::Endpoint(name) => RunError::EndpointUnavailable(format!("{name}: {reason}")),
             ServedBy::Engine => RunError::EngineUnavailable(reason),
+            ServedBy::Agent(_) => RunError::HarnessFailed(reason),
         }
     }
 
@@ -506,18 +508,24 @@ impl Runner {
     }
 }
 
+/// What serves `role`'s sessions, with the name of its `endpoint`, if
+/// any, borrowed from the session loop's own copy.
+fn serving<'a>(config: &ModelConfig, role: Role, endpoint: Option<&'a str>) -> ServedBy<'a> {
+    match config.served_by(role) {
+        ServedBy::Agent(kind) => ServedBy::Agent(kind),
+        _ => endpoint.map_or(ServedBy::Engine, ServedBy::Endpoint),
+    }
+}
+
 /// The error that ends the run when the harness of `label`, and of the
-/// session before it, ended before it reached what it is `served_by`,
-/// which serves, the last time with `exit`.
-fn harness_failed(label: &str, exit: &str, served_by: ServedBy<'_>) -> RunError {
+/// session before it, ended before it reached the engine, or the
+/// `endpoint` that serves its role, which serves, the last time with
+/// `exit`.
+fn harness_failed(label: &str, exit: &str, endpoint: Option<&str>) -> RunError {
     let exit = exit.replace('\n', " ");
-    let reached = match served_by {
-        ServedBy::Engine => {
-            "sent the engine a request, while the engine serves the run's models".to_owned()
-        }
-        ServedBy::Endpoint(name) => {
-            format!("sent the endpoint {name} a request, while that endpoint serves")
-        }
+    let reached = match endpoint {
+        None => "sent the engine a request, while the engine serves the run's models".to_owned(),
+        Some(name) => format!("sent the endpoint {name} a request, while that endpoint serves"),
     };
     RunError::HarnessFailed(format!(
         "{label} and the session before it ended before the harness {reached}; {exit}"

@@ -311,6 +311,9 @@ impl Watchdog {
             }
             SessionEvent::TurnEnd => self.turn_end(elapsed_ms, fingerprint, &mut actions),
             SessionEvent::LateText { text } => self.push_text(text),
+            SessionEvent::ContextUsed { tokens } => {
+                self.metrics.context_peak = self.metrics.context_peak.max(*tokens);
+            }
             SessionEvent::CompactionStart { reason } => {
                 self.compaction_started(reason, elapsed_ms, &mut actions);
             }
@@ -1105,6 +1108,24 @@ mod tests {
         assert!(w.metrics().context_stopped());
         assert_eq!(w.metrics().reasoning_chars, 28);
         assert_eq!(w.metrics().texts.len(), 4);
+    }
+
+    /// An unmetered agent's context, reported after its one turn, is its
+    /// peak and nothing else: past the stop, it neither steers nor stops
+    /// the session, and counts no tokens (ADR 0054).
+    #[test]
+    fn an_agent_s_own_context_is_its_peak_alone() {
+        let mut w = watched();
+        assert!(message(&mut w, 500, StopReason::Stop, None).is_empty());
+        for tokens in [90_000, 1_000] {
+            let used = SessionEvent::ContextUsed { tokens };
+            assert!(w.handle(&used, 6, String::new).is_empty());
+        }
+        let m = w.metrics();
+        assert_eq!(
+            (m.context_peak, m.usage.input, m.context_stopped()),
+            (90_000, 500, false)
+        );
     }
 
     #[test]

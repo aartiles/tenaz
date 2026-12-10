@@ -123,6 +123,13 @@ pub enum SessionEvent {
         sent: Option<RequestSettings>,
     },
     TurnEnd,
+    /// An agent whose tokens the run does not count said how much of its
+    /// context it uses (ADR 0054): it raises `context_peak`, not `usage`.
+    /// It comes after the prompt's one turn, so no context rule acts on
+    /// it: the agent compacts its own context.
+    ContextUsed {
+        tokens: u64,
+    },
     /// Text the agent sent for its last message after that message's model
     /// request had ended (an ACP agent may send its message chunk after the
     /// HTTP response). It follows the prompt's last `MessageEnd` and is kept
