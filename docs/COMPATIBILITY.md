@@ -144,11 +144,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
-- **`tenaz run --reopen`** (ADR 0052). Tested with the scripted harness
-  only: a run that ended with gaps built the task its last final review
-  added and completed after one more review, and a second reopen
-  covered a review that added a task again. Not yet tried on a real run,
-  such as the Pocket Roads run it was written for.
+- **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
+  run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by
+  hand; the first reopen built T014 to T016 and its review added T017,
+  the second built T017, and final review 4 accepted. Not yet tried
+  with another harness or model.
 - **`tenaz run --reopen --final-cycles N`** (ADR 0053). Tested with the
   scripted harness only: a reopen granting three reviews, one whose two
   reviews ran out, and one stopped before its first session. The guard

@@ -30,7 +30,8 @@ uses [Semantic Versioning](https://semver.org/).
   `run-reopened` with the tasks; `run.json` keeps its pinned values. A complete run, one with no `todo` task, or one that has not
   ended is refused with a message that says why. A plain `tenaz run` on
   such a run now says that `--reopen` can build its tasks. Tested with
-  the scripted harness; not yet on a real run.
+  the scripted harness, and on the Pocket Roads run of 2026-12-10,
+  reopened twice by hand until its fourth final review accepted.
 
 - `tenaz run` starts a run that gives roles to other endpoints (ADR
   0049), which it used to refuse: the proxy sends each such role's

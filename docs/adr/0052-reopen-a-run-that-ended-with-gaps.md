@@ -105,5 +105,7 @@ log says "Run reopened".
   cards, the refusal lists them: a card it cannot read is left out, and
   may be one still to build.
 - Tested with the scripted harness: a run ended with gaps, reopened,
-  built its added task, and completed after one more final review. Not
-  yet tried on the Pocket Roads run itself.
+  built its added task, and completed after one more final review. The
+  Pocket Roads run was reopened twice on 2026-12-10: the first reopen
+  built T014 to T016 and its review added T017; the second built T017,
+  and final review 4 accepted.
