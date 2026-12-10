@@ -168,19 +168,14 @@ pub struct ScriptedHarness {
     /// preflight's) with this message, as mlx-serve refuses work it has no
     /// memory for.
     pub refused_preflight: Option<String>,
-    /// The first this many final reviews ask for changes and add a card
-    /// each, T005 then T006 and on, after T004 and for R2: the IDs after
-    /// the four cards the scripted bootstrap writes.
-    pub gap_reviews: u32,
-    /// After those, this many final reviews end without a verdict, as one
-    /// whose session was cut.
-    pub no_verdict_final_reviews: u32,
-    /// After those, this many final reviews ask for changes and add no
-    /// card, as a review of a gap no task closes.
-    pub stalled_reviews: u32,
-    /// When the final review with this number starts (1 for the first),
-    /// it cancels this token and waits until its turn is aborted.
-    pub stop_at_final_review: Option<(u32, tokio_util::sync::CancellationToken)>,
+    /// What the final reviews do, in order: the first does the first,
+    /// and so on; every review past the list accepts. A session stopped by
+    /// `stop_at_final_review_start` does not take an entry.
+    pub final_reviews: Vec<ScriptedFinal>,
+    /// When the final review session with this number starts (1 for the
+    /// first, counting sessions that were stopped), it cancels this token
+    /// and waits until its turn is aborted.
+    pub stop_at_final_review_start: Option<(u32, tokio_util::sync::CancellationToken)>,
 }
 
 impl ScriptedHarness {
@@ -356,6 +351,30 @@ pub struct ScriptedUnstartable {
     pub task: String,
     pub times: u32,
     pub engine_down: Option<(u32, Arc<std::sync::atomic::AtomicBool>)>,
+}
+
+/// What one scripted final review does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptedFinal {
+    /// Asks for changes and adds a card for R2 that depends on T004, with
+    /// the ID after the highest in `.tenaz/tasks/`.
+    Gap,
+    /// Ends without a verdict, as a review whose session was cut.
+    NoVerdict,
+    /// Asks for changes and adds no card, as a review of a gap no task
+    /// closes.
+    Stalled,
+    /// Accepts the product, as every review past the script does.
+    Accept,
+}
+
+impl ScriptedFinal {
+    /// `gaps` reviews that each add a card, then `then`.
+    pub fn gaps_then(gaps: usize, then: &[Self]) -> Vec<Self> {
+        let mut script = vec![Self::Gap; gaps];
+        script.extend_from_slice(then);
+        script
+    }
 }
 
 /// The first builder session of `task` that does its work first removes

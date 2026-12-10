@@ -132,7 +132,7 @@ fn reviews_allowed(taken: u32, limit: u32) -> String {
 }
 
 /// `task T014` or `tasks T014, T015`.
-fn tasks_named(tasks: &[TaskId]) -> String {
+pub(crate) fn tasks_named(tasks: &[TaskId]) -> String {
     let ids: Vec<&str> = tasks.iter().map(TaskId::as_str).collect();
     match ids.as_slice() {
         [one] => format!("task {one}"),

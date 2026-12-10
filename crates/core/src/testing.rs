@@ -28,8 +28,8 @@ pub const SUSHI_OUTPUT_LIMIT_REFUSAL: &str = "400: Context 103038 does not fit i
 pub use clock::VirtualClock;
 pub use endpoints::ListedEndpoints;
 pub use harness::{
-    Removed, Routing, ScriptedConflict, ScriptedHarness, ScriptedJob, ScriptedPassingConflict,
-    ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
+    Removed, Routing, ScriptedConflict, ScriptedFinal, ScriptedHarness, ScriptedJob,
+    ScriptedPassingConflict, ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
 };
 pub use jobs::ScriptedJobs;
 pub use notifier::SilentNotifier;

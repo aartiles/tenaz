@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::backlog::Backlog;
 use crate::ledger::{JournalRecord, Phase, Verdict};
+use crate::orchestrator::reopen::tasks_named;
 use crate::orchestrator::session::SessionCtx;
 use crate::orchestrator::{RunError, Runner};
 use crate::role::Role;
@@ -51,14 +52,14 @@ impl Runner {
             verdict,
             verify_ok: all.ok,
             coverage: cov,
-            added,
+            added: added.clone(),
             stalled: matches!(outcome, FinalOutcome::Gaps { stalled: true }),
         });
         match outcome {
             FinalOutcome::Complete => self.finish(Phase::Complete),
             FinalOutcome::Gaps { stalled } => {
                 if stalled {
-                    self.log(&stalled_note(added_count));
+                    self.log(&stalled_note(&added));
                 }
                 self.finish(Phase::CompleteWithGaps)
             }
@@ -199,12 +200,15 @@ fn unreviewed_report(unreviewed: &BTreeMap<TaskId, String>, limit: usize) -> Str
 }
 
 /// What the log says when a final review followed no task done: the run
-/// ends with gaps, and the tasks it added wait for `--reopen`.
-fn stalled_note(added: usize) -> String {
-    let todo = if added > 0 {
-        format!("; the {added} task(s) it added are todo for `tenaz run --reopen`")
-    } else {
+/// ends with gaps, and the tasks it `added` wait for `--reopen`.
+fn stalled_note(added: &[TaskId]) -> String {
+    let todo = if added.is_empty() {
         String::new()
+    } else {
+        format!(
+            "; it added {}, todo for `tenaz run --reopen`",
+            tasks_named(added)
+        )
     };
     format!(
         "No task was done since the final review before: the run ends with gaps, \
@@ -288,14 +292,17 @@ mod tests {
     #[test]
     fn the_stalled_note_names_the_added_tasks_only_when_there_are_some() {
         assert_eq!(
-            stalled_note(0),
+            stalled_note(&[]),
             "No task was done since the final review before: the run ends with gaps, \
              with final reviews left"
         );
         assert_eq!(
-            stalled_note(2),
+            stalled_note(&[
+                TaskId::parse("T006").unwrap(),
+                TaskId::parse("T007").unwrap()
+            ]),
             "No task was done since the final review before: the run ends with gaps, \
-             with final reviews left; the 2 task(s) it added are todo for `tenaz run --reopen`"
+             with final reviews left; it added tasks T006, T007, todo for `tenaz run --reopen`"
         );
     }
 
