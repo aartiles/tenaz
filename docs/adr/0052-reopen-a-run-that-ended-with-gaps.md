@@ -85,9 +85,9 @@ The tasks keep their cards and attempts. `--reopen` is refused, with a
 message that says why, exit code 1 and the ledger as it was, on a
 `COMPLETE` run, on a run with gaps but no `todo` task (its gaps are
 failing checks or uncovered requirements no card targets: a new run is
-the way), and on a run that did not end (`--resume` for a blocked one; a running or paused one
-continues without a flag). `--reopen` and `--resume` cannot be given
-together.
+the way), and on a run that did not end (`--resume` for a blocked
+one; a running or paused one continues without a flag). `--reopen`
+and `--resume` cannot be given together.
 
 This is not a replan's reopen of a blocked task (ADR 0018): the run
 log says "Run reopened".

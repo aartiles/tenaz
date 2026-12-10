@@ -126,8 +126,10 @@ C, F and H.
 ## Consequences
 
 - No field of `run.json`, `journal.jsonl` or `tenaz status --json`
-  changes name; `final_cycle_limit` and `granted` are added. Exit codes
-  keep their meaning.
+  changes name. `run.json` gains `final_cycle_limit` and
+  `done_at_final_review`; the `run-reopened` record gains `granted`
+  and the `final-review` record `stalled`. Exit codes keep their
+  meaning.
 - `--reopen` alone does what ADR 0052 says, except after a run that
   stalled with reviews left: there it keeps those reviews, and the
   review after the loop is not always the last.
