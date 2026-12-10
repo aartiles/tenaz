@@ -108,7 +108,8 @@ the task attempt loop with review, split and block, and pause and resume.
 Each phase has a module under `orchestrator/phases/` (`bootstrap`, `task`,
 `job` for the heavy jobs between a builder's sessions, `review`, `planner`
 for split and replan, with the pure `planner/judge` that judges their
-cards, `task_loop`, `final_review`);
+cards, `task_loop`, `final_review`); `orchestrator/reopen.rs` sends a
+run that ended with gaps back to the loop (ADR 0050);
 `phases.rs` keeps what they share, the `verify` call and the briefing.
 `orchestrator/session.rs` is the wrapper; one session, start to journal
 record, is `session/record.rs`, the harness run `session/harness.rs`,

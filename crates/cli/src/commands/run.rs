@@ -6,7 +6,7 @@ use std::process::ExitCode;
 
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, Phase, swap_refusal};
 use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
-use tenaz_core::orchestrator::{RunOptions, Runner};
+use tenaz_core::orchestrator::{Restart, RunOptions, Runner};
 use tokio_util::sync::CancellationToken;
 
 use super::harness_bins::HarnessBins;
@@ -25,6 +25,10 @@ pub(crate) struct RunArgs {
     /// Continue a BLOCKED run.
     #[arg(long)]
     resume: bool,
+    /// Build the tasks still todo in a run that ended with gaps,
+    /// then review the product once more.
+    #[arg(long, conflicts_with = "resume")]
+    reopen: bool,
     /// Record a failed preflight and run anyway; not when the engine could
     /// not take its requests (out of memory, busy, not reached).
     #[arg(long)]
@@ -214,7 +218,7 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let wired = wiring::wire(&project, &engine, &harness, &media).await?;
     let mut runner = Runner::open(project.clone(), wired.deps, stop)?;
     let options = RunOptions {
-        resume: args.resume,
+        restart: args.restart(),
         allow_weak_engine: args.allow_weak_engine,
         refresh_templates: args.refresh_templates.then(templates),
         runner_version: runner_version(),
@@ -223,6 +227,18 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     wired.services.stop().await;
     outcome?;
     Ok(run_exit_code(&project.load_ledger()?))
+}
+
+impl RunArgs {
+    /// What `--resume` or `--reopen` asks of a run that stopped; clap
+    /// refuses both at once.
+    fn restart(&self) -> Restart {
+        match (self.resume, self.reopen) {
+            (true, _) => Restart::Resume,
+            (_, true) => Restart::Reopen,
+            _ => Restart::No,
+        }
+    }
 }
 
 /// `run`'s exit code once it returns without an error: 0 when the goal is
@@ -380,6 +396,22 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn run_restarts_as_its_flag_says() {
+        assert_eq!(run_args(&["tenaz", "run"]).restart(), Restart::No);
+        let resume = run_args(&["tenaz", "run", "--resume"]);
+        assert_eq!(resume.restart(), Restart::Resume);
+        let reopen = run_args(&["tenaz", "run", "--reopen"]);
+        assert_eq!(reopen.restart(), Restart::Reopen);
+    }
+
+    #[test]
+    fn run_reopen_conflicts_with_resume() {
+        let both = ["tenaz", "run", "--reopen", "--resume"];
+        let error = crate::Cli::try_parse_from(both).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
     }
 
     #[test]

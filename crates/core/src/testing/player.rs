@@ -337,13 +337,34 @@ impl Player {
                     self.replan().await;
                 }
             }
-            "FINAL-REVIEWER" => {
-                self.write_tool(".tenaz/reviews/FINAL.md", "Verdict: ACCEPT\n", false)
-                    .await;
-                self.finish("Done.");
-            }
+            "FINAL-REVIEWER" => self.final_review().await,
             other => self.finish(&format!("unknown role {other}")),
         }
+    }
+
+    /// Accepts the product, unless the script has this final review add a
+    /// card and ask for changes.
+    async fn final_review(&mut self) {
+        let review = self.bump("final-review");
+        if review <= self.script.gap_reviews {
+            let id = format!("T{:03}", 4 + review);
+            self.write_tool(
+                &format!(".tenaz/tasks/{id}.md"),
+                &card(&id, &["R2"], &["T004"], None),
+                false,
+            )
+            .await;
+            self.write_tool(
+                ".tenaz/reviews/FINAL.md",
+                &format!("Verdict: CHANGES\n- [MAJOR] {id} is missing\n"),
+                false,
+            )
+            .await;
+        } else {
+            self.write_tool(".tenaz/reviews/FINAL.md", "Verdict: ACCEPT\n", false)
+                .await;
+        }
+        self.finish("Done.");
     }
 
     /// Writes the verdict to the review file the prompt names: accept,

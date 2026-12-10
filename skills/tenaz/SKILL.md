@@ -276,5 +276,13 @@ met. Before reporting success:
    for.
 3. Tell the user what was delivered, what you checked, and what is missing or
    doubtful. With `complete_with_gaps`, say which requirements are open.
+   If its last final review added tasks that are still `todo`
+   (`.tenaz/tasks/`), ask the user whether to build them in the same
+   run: `tenaz run --project <dir> --reopen` in the background builds
+   them and reviews the product once more. It needs the run's worktree,
+   so reopen before `tenaz finish --remove-worktree`. Check the new
+   result as above; `tenaz finish --project <dir> --force` (with the same
+   `--branch`, if one was given) moves the branch to it.
+   It is refused when no task is `todo`; that takes a new run.
 
 Merging, pushing and removing the worktree are the user's call.

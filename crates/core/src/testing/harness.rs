@@ -168,6 +168,10 @@ pub struct ScriptedHarness {
     /// preflight's) with this message, as mlx-serve refuses work it has no
     /// memory for.
     pub refused_preflight: Option<String>,
+    /// The first this many final reviews ask for changes and add a card
+    /// each, T005 then T006 and on, after T004 and for R2: the IDs after
+    /// the four cards the scripted bootstrap writes.
+    pub gap_reviews: u32,
 }
 
 impl ScriptedHarness {

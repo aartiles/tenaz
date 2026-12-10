@@ -77,7 +77,10 @@ by the builder in `.tenaz/jobs/<TASK>.json`; Tenaz runs it between
 sessions, with the engine's memory freed where it can, for at most
 `jobMinutes` (60), and the next session of the attempt reads how it went
 (ADR 0010). When every task is done, a final review checks the whole goal
-against the brief.
+against the brief. It may add tasks for the loop to build, up to
+`maxFinalCycles` (2) reviews; if the last one still finds work missing,
+the run is complete with gaps, and `tenaz run --reopen` builds the
+tasks it left `todo`, then reviews once more (ADR 0050).
 
 **`verify` decides when the work is done.** It is an executable at the
 project root, in any language, that runs every check and ends its output
@@ -373,8 +376,13 @@ interface the skill relies on:
 - `run` reads all of that from `run.json`. A launch flag given to `run`
   (`--comfyui`, `--engine-start`, ...) replaces the pinned value and is
   saved. `--resume` continues a blocked run after you have fixed what
-  blocked it; a run blocked with no task ready gets a replan again. A
-  second `run` on a project that is already running is refused.
+  blocked it; a run blocked with no task ready gets a replan again.
+  `--reopen` continues a run that ended `COMPLETE_WITH_GAPS` with tasks
+  still `todo`: the loop builds them, then one more final review decides,
+  and the journal records `run-reopened`. It is refused for a complete
+  run, for one with no task to build, and for one that has not ended
+  (`--resume` continues a blocked run). A second `run` on a project that
+  is already running is refused.
 - `status` reads files only and is safe while a run works.
 - `watch` follows the run as it works, session by session: with
   `--level summary` the run log only, with `actions` (the default) also each

@@ -835,6 +835,13 @@ pub enum JournalRecord {
         coverage: Coverage,
         added: Vec<TaskId>,
     },
+    /// `tenaz run --reopen` sent a run that ended with gaps back to the
+    /// loop with these `todo` tasks, after `final_cycles` final reviews;
+    /// one more follows them (ADR 0050).
+    RunReopened {
+        tasks: Vec<TaskId>,
+        final_cycles: u32,
+    },
     Run {
         outcome: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]

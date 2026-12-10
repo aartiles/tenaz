@@ -14,6 +14,7 @@ mod paused_continuation;
 mod preflight;
 mod private_removed;
 mod prompt_fit;
+mod reopen;
 mod review_retry;
 mod role_models;
 mod scripted_run;
@@ -127,18 +128,24 @@ fn no_session(project: &Project) -> bool {
 
 /// Opens the run of `project` and runs it until it ends or pauses.
 async fn run(project: &Project, deps: Deps, stop: CancellationToken) {
-    run_with(project, deps, stop, false).await;
+    run_with(project, deps, stop, super::Restart::No).await;
 }
 
 /// [`run`] with `--resume`, for a run that blocked.
 async fn resume(project: &Project, deps: Deps) {
-    run_with(project, deps, CancellationToken::new(), true).await;
+    run_with(
+        project,
+        deps,
+        CancellationToken::new(),
+        super::Restart::Resume,
+    )
+    .await;
 }
 
-/// Opens the run of `project` and runs it, with `--resume` when `resume`.
-async fn run_with(project: &Project, deps: Deps, stop: CancellationToken, resume: bool) {
+/// Opens the run of `project` and runs it, restarted as `restart` says.
+async fn run_with(project: &Project, deps: Deps, stop: CancellationToken, restart: super::Restart) {
     let options = RunOptions {
-        resume,
+        restart,
         ..RunOptions::default()
     };
     try_run(project, deps, stop, options).await.unwrap();

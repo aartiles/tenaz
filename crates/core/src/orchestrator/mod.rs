@@ -7,6 +7,7 @@ mod init;
 mod phases;
 mod preflight;
 mod recovery;
+mod reopen;
 mod sampler;
 #[cfg(test)]
 mod scenarios;
@@ -120,11 +121,25 @@ pub enum RunError {
     Precondition(String),
 }
 
+/// How `run` treats a run that stopped where it cannot go on by itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Restart {
+    /// Continue a run that is running or paused; report any other.
+    #[default]
+    No,
+    /// `--resume`: continue a BLOCKED run; any other is treated as `No`.
+    Resume,
+    /// `--reopen`: send a run that ended `COMPLETE_WITH_GAPS` back to the
+    /// loop with its `todo` tasks, and one more final review; refuse any
+    /// other (ADR 0050).
+    Reopen,
+}
+
 /// Options for `run`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RunOptions {
-    /// Continue a BLOCKED run.
-    pub resume: bool,
+    /// What to do with a run that stopped: resume, reopen or neither.
+    pub restart: Restart,
     /// Record a failed preflight and run anyway.
     pub allow_weak_engine: bool,
     /// Copy changed templates into a started run.
@@ -521,6 +536,28 @@ impl Runner {
         Ok(())
     }
 
+    /// Logs where a run that does not go on stopped, and what would
+    /// continue it.
+    fn log_stopped(&self) {
+        let reason = self
+            .ledger
+            .blocked_reason
+            .clone()
+            .map(|r| format!(": {r}"))
+            .unwrap_or_default();
+        self.log(&format!("Run is {}{reason}", self.ledger.phase));
+        let next = match self.ledger.phase {
+            Phase::Blocked => Some(
+                "Fix the cause, then `tenaz run --resume` tries again from where it blocked."
+                    .to_owned(),
+            ),
+            phase => reopen::hint(phase, &self.project.load_backlog().backlog),
+        };
+        if let Some(next) = next {
+            self.log(&next);
+        }
+    }
+
     /// The whole run: preconditions, preflight, then the phases until the run
     /// ends, blocks or pauses.
     pub async fn run(&mut self, options: RunOptions) -> Result<(), RunError> {
@@ -535,8 +572,10 @@ impl Runner {
                 self.ledger.config.harness_version, info.version
             )));
         }
-        if self.ledger.phase == Phase::Blocked && options.resume {
-            self.unblock()?;
+        match options.restart {
+            Restart::Reopen => self.reopen()?,
+            Restart::Resume if self.ledger.phase == Phase::Blocked => self.unblock()?,
+            Restart::Resume | Restart::No => {}
         }
         self.refresh_templates(options.refresh_templates.as_ref())?;
         if options.runner_version != self.ledger.runner_version {
@@ -550,18 +589,7 @@ impl Runner {
             self.save()?;
         }
         if !self.ledger.phase.is_running() {
-            let reason = self
-                .ledger
-                .blocked_reason
-                .clone()
-                .map(|r| format!(": {r}"))
-                .unwrap_or_default();
-            self.log(&format!("Run is {}{reason}", self.ledger.phase));
-            if self.ledger.phase == Phase::Blocked {
-                self.log(
-                    "Fix the cause, then `tenaz run --resume` tries again from where it blocked.",
-                );
-            }
+            self.log_stopped();
             return Ok(());
         }
         self.servers_ready().await?;
