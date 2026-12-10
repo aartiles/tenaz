@@ -14,29 +14,28 @@ impl Runner {
     /// Sends the run back to the loop with its `todo` tasks; or refuses a
     /// run it cannot reopen, with its ledger as it was. Once the loop has
     /// built them, up to `granted` more final reviews follow: the run's
-    /// limit becomes the reviews it took plus `granted`. `maxFinalCycles`
-    /// stays as `init` pinned it.
+    /// limit becomes the reviews it took plus `granted`, or stays what it
+    /// was if that is more. `maxFinalCycles` stays as `init` pinned it.
     pub(super) fn reopen(&mut self, granted: NonZeroU32) -> Result<(), RunError> {
         let loaded = self.project.load_backlog();
         let tasks = reopenable(self.ledger.phase, &loaded.backlog)
             .map_err(|refusal| RunError::Precondition(refused(&refusal, &loaded.errors)))?;
-        let granted = granted.get();
         let taken = self.ledger.final_cycles;
         self.ledger.phase = Phase::Loop;
         self.ledger.ended_at = None;
-        self.ledger.grant_final_cycles(granted);
+        let limit = self.ledger.reopen_final_cycles(granted);
         // As on `--resume`: the replan for no task ready may run once more.
         self.ledger.stuck_replanned = false;
         self.save()?;
         self.log(&format!(
             "Run reopened with {} to build; {}",
             tasks_named(&tasks),
-            reviews_granted(taken, granted)
+            reviews_allowed(taken, limit)
         ));
         self.journal(JournalRecord::RunReopened {
             tasks,
             final_cycles: taken,
-            granted,
+            granted: granted.get(),
         });
         Ok(())
     }
@@ -126,15 +125,15 @@ pub(super) fn hint(phase: Phase, backlog: &Backlog) -> Option<String> {
     ))
 }
 
-/// The final reviews a reopen of a run that took `taken` grants:
-/// `final review 3 follows, the last` or `final reviews 3 to 5 may follow`.
-fn reviews_granted(taken: u32, granted: u32) -> String {
+/// The final reviews that may follow a reopen of a run that took `taken`
+/// and may take `limit`: `final review 3 follows, the last` or `final
+/// reviews 3 to 5 may follow`.
+fn reviews_allowed(taken: u32, limit: u32) -> String {
     let next = taken.saturating_add(1);
-    if granted == 1 {
+    if limit == next {
         format!("final review {next} follows, the last")
     } else {
-        let last = taken.saturating_add(granted);
-        format!("final reviews {next} to {last} may follow")
+        format!("final reviews {next} to {limit} may follow")
     }
 }
 
@@ -280,9 +279,13 @@ mod tests {
     }
 
     #[test]
-    fn the_log_says_which_final_reviews_a_reopen_grants() {
-        assert_eq!(reviews_granted(2, 1), "final review 3 follows, the last");
-        assert_eq!(reviews_granted(2, 3), "final reviews 3 to 5 may follow");
+    fn the_log_says_which_final_reviews_may_follow_a_reopen() {
+        let taken = 2;
+        assert_eq!(
+            reviews_allowed(taken, 3),
+            "final review 3 follows, the last"
+        );
+        assert_eq!(reviews_allowed(taken, 5), "final reviews 3 to 5 may follow");
     }
 
     #[test]

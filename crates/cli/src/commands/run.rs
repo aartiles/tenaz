@@ -32,6 +32,8 @@ pub(crate) struct RunArgs {
     reopen: bool,
     /// With --reopen: the final reviews the reopened run may take; the
     /// loop builds what each but the last adds (default 1; at least 1).
+    /// A reopen never lowers the run's limit: one that had more reviews
+    /// left keeps them.
     #[arg(long, value_name = "N", requires = "reopen", value_parser = clap::value_parser!(NonZeroU32))]
     final_cycles: Option<NonZeroU32>,
     /// Record a failed preflight and run anyway; not when the engine could

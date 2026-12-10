@@ -3,6 +3,11 @@
 Status: accepted, 2026-12-10. ADR 0053 lets `--reopen --final-cycles N`
 grant several final reviews at once; without it, C below holds.
 
+Note, 2026-12-10: since ADR 0053 a run can also end with gaps before it
+has used its final reviews, when a review follows no task done. A
+reopen never lowers the limit, so the review after such a reopen is not
+always the last. See ADR 0053.
+
 ## Context
 
 The final phase ends a run `COMPLETE_WITH_GAPS` once `final_cycles`
@@ -72,9 +77,9 @@ B, C and E. `tenaz run --reopen` on a run that ended
 - journals `{"type": "run-reopened", "tasks": [...], "final_cycles": n}`.
 
 When the loop has built them, it goes to the final phase as in any run.
-The run already used its `maxFinalCycles`, so that review is the last:
-it completes the run, or ends it with gaps again. `run.json` keeps the
-limit `init` pinned.
+A run that ran out of final reviews has used its `maxFinalCycles`, so
+that review is the last: it completes the run, or ends it with gaps
+again. `run.json` keeps the limit `init` pinned.
 
 The tasks keep their cards and attempts. `--reopen` is refused, with a
 message that says why, exit code 1 and the ledger as it was, on a

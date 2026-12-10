@@ -274,6 +274,39 @@ async fn a_reopen_granting_three_reviews_builds_what_each_adds_until_one_accepts
     );
 }
 
+/// A reopen never lowers the limit: a run allowed 4 final reviews that
+/// ended with gaps at review 1 keeps them. The limit is set by hand, as a
+/// stalled review would leave it. Review 1 added T005; review 2 accepts.
+#[tokio::test(start_paused = true)]
+async fn a_reopen_keeps_the_final_reviews_a_run_had_left() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = ended_with_gaps(&work, 1).await;
+    let mut ledger = project.load_ledger().unwrap();
+    ledger.final_cycle_limit = Some(4);
+    project.save_ledger(&ledger).unwrap();
+    let before = project.journal().len();
+
+    reopen(&project, &vcs, 1).await.unwrap();
+
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::Complete);
+    assert_eq!(ledger.final_cycles, 2);
+    assert_eq!(ledger.final_cycle_limit, Some(4), "the limit was kept");
+    let records = records_after(&project, before);
+    position(&records, "the reopen, granting 1", |r| {
+        matches!(
+            r,
+            JournalRecord::RunReopened {
+                final_cycles: 1,
+                granted: 1,
+                ..
+            }
+        )
+    });
+    let log = project.read_private("orchestrator.log").unwrap();
+    assert!(log.contains("final reviews 2 to 4 may follow"), "{log}");
+}
+
 /// What two reopens of a run lead to: after the first, the final reviews
 /// taken, the task built and the task left `todo`; after the second, the
 /// final reviews taken.

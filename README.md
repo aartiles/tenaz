@@ -82,7 +82,8 @@ against the brief. It may add tasks for the loop to build, up to
 the last one still finds work missing, the run is complete with gaps,
 and `tenaz run --reopen` builds the tasks it left `todo`, then reviews
 once more (ADR 0052), or up to M times with `--reopen --final-cycles M`
-(ADR 0053). A final review that does not complete the run, and
+(ADR 0053). A reopen never lowers the limit: a run that ended with
+reviews left keeps them. A final review that does not complete the run, and
 follows no task done since the one before, ends the run with gaps, even
 with cycles left.
 
@@ -387,7 +388,8 @@ interface the skill relies on:
   still `todo`: the loop builds them, then one more final review decides,
   and the journal records `run-reopened`. `--reopen --final-cycles N`
   grants up to N more final reviews instead; the loop builds what each
-  but the last adds
+  but the last adds. A reopen never lowers the limit: a run that ended
+  with reviews left keeps them
   ([ADR 0053](docs/adr/0053-grant-several-final-cycles-at-once.md)).
   It is refused for a complete run, for one with no task to build, and
   for one that has not ended (`--resume` continues a blocked run). A

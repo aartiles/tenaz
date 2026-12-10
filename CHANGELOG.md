@@ -22,8 +22,9 @@ uses [Semantic Versioning](https://semver.org/).
   gaps up to N more final reviews instead of one (ADR 0053): the loop
   builds what each but the last adds, without another reopen by hand.
   `run.json` gains `final_cycle_limit` and the `run-reopened` record
-  gains `granted`. `--reopen` alone still grants one. Tested with the
-  scripted harness; not yet on a real run.
+  gains `granted`. `--reopen` alone still grants one. A reopen never
+  lowers the limit: a run that ended with reviews left keeps them.
+  Tested with the scripted harness; not yet on a real run.
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
   (ADR 0052): the loop builds the tasks still `todo` (usually those the
   last final review added), then one more final review decides, the last. It journals

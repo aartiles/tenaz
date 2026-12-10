@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 
@@ -563,8 +564,8 @@ impl Ledger {
         }
     }
 
-    /// The final reviews the run may take: what the last `--reopen`
-    /// granted, else `maxFinalCycles` (ADR 0053).
+    /// The final reviews the run may take: the limit the last `--reopen`
+    /// set, else `maxFinalCycles` (ADR 0053).
     pub fn final_cycles_allowed(&self) -> u32 {
         self.final_cycle_limit
             .unwrap_or(self.params.max_final_cycles)
@@ -578,9 +579,15 @@ impl Ledger {
             .is_none_or(|before| !done.is_subset(before))
     }
 
-    /// Lets the run take `granted` final reviews more than it has taken.
-    pub fn grant_final_cycles(&mut self, granted: u32) {
-        self.final_cycle_limit = Some(self.final_cycles.saturating_add(granted));
+    /// Lets the run take `granted` final reviews more than it has taken,
+    /// or as many as it was already allowed if that is more: a reopen
+    /// never lowers the limit (ADR 0053). Returns the new limit.
+    pub fn reopen_final_cycles(&mut self, granted: NonZeroU32) -> u32 {
+        let limit = self
+            .final_cycles_allowed()
+            .max(self.final_cycles.saturating_add(granted.get()));
+        self.final_cycle_limit = Some(limit);
+        limit
     }
 
     /// `003-builder-T007`.
@@ -878,8 +885,9 @@ pub enum JournalRecord {
         stalled: bool,
     },
     /// `tenaz run --reopen` sent a run that ended with gaps back to the
-    /// loop with these `todo` tasks, after `final_cycles` final reviews;
-    /// `granted` more may follow them (ADR 0052, ADR 0053).
+    /// loop with these `todo` tasks, after `final_cycles` final reviews.
+    /// `granted` is the N it was given, not the limit it led to: a reopen
+    /// never lowers the limit (ADR 0052, ADR 0053).
     RunReopened {
         tasks: Vec<TaskId>,
         final_cycles: u32,
@@ -1141,6 +1149,32 @@ mod tests {
     fn a_final_review_after_a_new_task_done_is_progress() {
         let ledger = reviewed_with(&["T001"]);
         assert!(ledger.progressed_since_final_review(&done(&["T001", "T005"])));
+    }
+
+    #[test]
+    fn a_reopen_counts_from_the_final_reviews_taken() {
+        let mut ledger = fresh_ledger();
+        ledger.params.max_final_cycles = 2;
+        ledger.final_cycles = 2;
+        assert_eq!(ledger.reopen_final_cycles(NonZeroU32::new(3).unwrap()), 5);
+        assert_eq!(ledger.final_cycles_allowed(), 5);
+    }
+
+    #[test]
+    fn a_reopen_never_lowers_the_limit() {
+        let mut ledger = fresh_ledger();
+        ledger.final_cycles = 3;
+        ledger.final_cycle_limit = Some(6);
+        assert_eq!(ledger.reopen_final_cycles(NonZeroU32::new(1).unwrap()), 6);
+        assert_eq!(ledger.final_cycles_allowed(), 6);
+    }
+
+    #[test]
+    fn a_reopen_never_lowers_the_pinned_max_final_cycles() {
+        let mut ledger = fresh_ledger();
+        ledger.params.max_final_cycles = 5;
+        ledger.final_cycles = 1;
+        assert_eq!(ledger.reopen_final_cycles(NonZeroU32::new(1).unwrap()), 5);
     }
 
     #[test]

@@ -102,11 +102,15 @@ C, F and H.
 - `tenaz run --reopen --final-cycles N` (N at least 1, only with
   `--reopen`) sets `final_cycle_limit` in `run.json` to the final
   reviews taken so far plus N. Without `--final-cycles`, N is 1.
+  A reopen never lowers the limit: when the run was already allowed
+  more, such as a run that stalled at review 3 of 6, the limit stays as
+  it was. The limit is `max(allowed, taken + N)`.
 - Each of those reviews may add tasks for the loop, as before; the last
   one ends the run complete or with gaps. A review that neither accepts
   nor adds a task also counts, as it does against `maxFinalCycles`.
 - `final_cycle_limit` is absent from `run.json` until a reopen sets it.
-- The journal's `run-reopened` record gains `granted`, the N given.
+- The journal's `run-reopened` record gains `granted`, the N given,
+  not the limit it led to.
   Records written before it are read as `granted: 1`.
 - A final review that does not complete the run, while it has cycles
   left, ends it `COMPLETE_WITH_GAPS` when no task is done that was not
@@ -124,7 +128,9 @@ C, F and H.
 - No field of `run.json`, `journal.jsonl` or `tenaz status --json`
   changes name; `final_cycle_limit` and `granted` are added. Exit codes
   keep their meaning.
-- `--reopen` alone does what ADR 0052 says.
+- `--reopen` alone does what ADR 0052 says, except after a run that
+  stalled with reviews left: there it keeps those reviews, and the
+  review after the loop is not always the last.
 - More cycles cost more engine time, and the Pocket Roads run shows a
   review may keep asking for more of the same: N is a cap the operator
   chooses, not a promise that the run converges. The guard (H) stops

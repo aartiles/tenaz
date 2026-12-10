@@ -285,7 +285,8 @@ met. Before reporting success:
    run: `tenaz run --project <dir> --reopen` in the background builds
    them and reviews the product once more; with `--final-cycles 3` up to
    three more final reviews follow, and the run builds what each but the
-   last adds, without asking again. A review that does not complete the
+   last adds, without asking again. A reopen never lowers the limit: a
+   run that ended with reviews left keeps them. A review that does not complete the
    run, and follows no task done since the one before, ends the run with
    gaps early. It needs the run's worktree, so reopen before
    `tenaz finish --remove-worktree`. Check the new
