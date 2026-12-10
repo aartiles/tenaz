@@ -286,11 +286,11 @@ met. Before reporting success:
    them and reviews the product once more; with `--final-cycles 3` up to
    three more final reviews follow, and the run builds what each but the
    last adds, without asking again. A reopen never lowers the limit: a
-   run that ended with reviews left keeps them. A review that does not complete the
-   run, and follows no task done since the one before, ends the run with
-   gaps early. It needs the run's worktree, so reopen before
-   `tenaz finish --remove-worktree`. Check the new
-   result as above; `tenaz finish --project <dir> --force` (with the same
+   run that ended with reviews left keeps them. A review that does not
+   complete the run, and follows no task done since the one before,
+   ends the run with gaps early. It needs the run's worktree, so reopen
+   before `tenaz finish --remove-worktree`. Check the new result as
+   above; `tenaz finish --project <dir> --force` (with the same
    `--branch`, if one was given) moves the branch to it.
    It is refused when no task is `todo`; that takes a new run.
 

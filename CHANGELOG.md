@@ -21,14 +21,13 @@ uses [Semantic Versioning](https://semver.org/).
   Tested with the scripted harness; not yet on a real run.
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
   (ADR 0052): the loop builds the tasks still `todo` (usually those the
-  last final review added), then one more final review decides, the
-  last. It journals `run-reopened` with the tasks; `run.json` keeps its
-  pinned values. A complete run, one with no `todo` task, or one that
-  has not ended is refused with a message that says why. A plain
-  `tenaz run` on such a run now says that `--reopen` can build its
-  tasks. Tested with the scripted harness, and on the Pocket Roads run
-  of 2026-12-10, reopened twice by hand until its fourth final review
-  accepted.
+  last final review added), then one more final review decides. It
+  journals `run-reopened` with the tasks; `run.json` keeps its pinned
+  values. A complete run, one with no `todo` task, or one that has not
+  ended is refused with a message that says why. A plain `tenaz run` on
+  such a run now says that `--reopen` can build its tasks. Tested with
+  the scripted harness, and on the Pocket Roads run of 2026-12-10,
+  reopened twice by hand until its fourth final review accepted.
 - `tenaz run` starts a run that gives roles to other endpoints (ADR
   0049), which it used to refuse: the proxy sends each such role's
   sessions to its endpoint with its key. `tenaz run --no-proxy` is
@@ -184,9 +183,11 @@ uses [Semantic Versioning](https://semver.org/).
   `maxFinalCycles` 3 or more: a review that asks for changes and adds
   no task, or accepts a product that fails `verify --all` or leaves a
   requirement uncovered and adds no task, used to be retried until the
-  cycles ran out, and is now retried once. With the default two cycles
-  nothing changes. A review that leaves no verdict is retried as
-  before. Tested with the scripted harness; not yet on a real run.
+  cycles ran out, and is now retried once; a review after such a retry
+  that adds tasks now ends the run with them `todo` instead of sending
+  them to the loop. With the default two cycles nothing changes. A
+  review that leaves no verdict is retried as before. Tested with the
+  scripted harness; not yet on a real run.
 - A plain `&` job started without a terminal from inside the project
   during an agent session or `verify`, by a shell that has since
   exited, is now stopped afterwards (ADR 0051), as a `nohup setsid ...`
