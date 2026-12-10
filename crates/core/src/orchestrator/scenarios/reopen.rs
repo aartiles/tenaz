@@ -20,8 +20,20 @@ use crate::testing::{ScriptedHarness, SnapshotVcs, VirtualClock};
 /// The fake counts its final reviews in the project, so the count carries
 /// over from one run to the next.
 fn gap_deps(project: &Project, vcs: &Arc<SnapshotVcs>, gap_reviews: u32) -> super::Deps {
+    stalling_deps(project, vcs, gap_reviews, 0)
+}
+
+/// [`gap_deps`], whose next `stalled_reviews` final reviews then ask for
+/// changes and add no task.
+fn stalling_deps(
+    project: &Project,
+    vcs: &Arc<SnapshotVcs>,
+    gap_reviews: u32,
+    stalled_reviews: u32,
+) -> super::Deps {
     let harness = ScriptedHarness {
         gap_reviews,
+        stalled_reviews,
         ..ScriptedHarness::default()
     };
     deps(
@@ -332,6 +344,136 @@ async fn a_reopen_whose_granted_reviews_run_out_ends_with_gaps_again() {
         second_cycles: 5,
     };
     two_reopens_granting(2, expected).await;
+}
+
+/// A run granted more final reviews than it can use ends with gaps once a
+/// review follows no task done since the review before, with reviews left.
+/// Review 1 adds T005; reviews 2 and 3 ask for changes and add nothing.
+#[tokio::test(start_paused = true)]
+async fn a_final_review_after_no_task_was_done_ends_with_gaps_whatever_cycles_are_left() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = ended_with_gaps(&work, 1).await;
+    let options = RunOptions {
+        restart: Restart::Reopen(NonZeroU32::new(5).unwrap()),
+        ..RunOptions::default()
+    };
+
+    try_run(
+        &project,
+        stalling_deps(&project, &vcs, 1, 2),
+        CancellationToken::new(),
+        options,
+    )
+    .await
+    .unwrap();
+
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::CompleteWithGaps);
+    assert_eq!(status_of(&project, "T005"), TaskStatus::Done);
+    assert_eq!(
+        ledger.final_cycles, 3,
+        "review 2 followed T005; review 3 nothing"
+    );
+    assert_eq!(ledger.final_cycles_allowed(), 6, "reviews were left");
+    assert_eq!(stalled_cycles(&project), [3]);
+    let log = project.read_private("orchestrator.log").unwrap();
+    assert!(
+        log.contains("No task was done since the final review before: the run ends with gaps"),
+        "{log}"
+    );
+}
+
+/// A final review that left no verdict is not one the next is checked
+/// against. Review 1 adds T005; review 2 leaves no verdict; review 3,
+/// after T005, asks for changes and adds nothing; review 4 does the same
+/// and is the one that stalls.
+#[tokio::test(start_paused = true)]
+async fn a_final_review_with_no_verdict_is_not_checked_against() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = ended_with_gaps(&work, 1).await;
+    let harness = ScriptedHarness {
+        gap_reviews: 1,
+        no_verdict_final_reviews: 1,
+        stalled_reviews: 2,
+        ..ScriptedHarness::default()
+    };
+    let deps = deps(
+        &project,
+        vcs.clone(),
+        Arc::new(harness),
+        Arc::new(VirtualClock::new()),
+    );
+    let options = RunOptions {
+        restart: Restart::Reopen(NonZeroU32::new(5).unwrap()),
+        ..RunOptions::default()
+    };
+
+    try_run(&project, deps, CancellationToken::new(), options)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        project.load_ledger().unwrap().phase,
+        Phase::CompleteWithGaps
+    );
+    assert_eq!(stalled_cycles(&project), [4]);
+}
+
+/// The final reviews the journal marks as stalled.
+fn stalled_cycles(project: &Project) -> Vec<u32> {
+    project
+        .journal()
+        .into_iter()
+        .filter_map(|e| match e.record {
+            JournalRecord::FinalReview {
+                cycle,
+                stalled: true,
+                ..
+            } => Some(cycle),
+            _ => None,
+        })
+        .collect()
+}
+
+/// A final review stopped and then continued is checked against the
+/// review before it, not against itself. Review 1 adds T005, the reopen
+/// is stopped as review 2 starts, review 2 then adds T006 and review 3
+/// accepts.
+#[tokio::test(start_paused = true)]
+async fn a_final_review_stopped_and_continued_is_not_stalled() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = ended_with_gaps(&work, 1).await;
+    let stop = CancellationToken::new();
+    let harness = ScriptedHarness {
+        gap_reviews: 2,
+        stop_at_final_review: Some((2, stop.clone())),
+        ..ScriptedHarness::default()
+    };
+    let deps = deps(
+        &project,
+        vcs.clone(),
+        Arc::new(harness),
+        Arc::new(VirtualClock::new()),
+    );
+    let options = RunOptions {
+        restart: Restart::Reopen(NonZeroU32::new(3).unwrap()),
+        ..RunOptions::default()
+    };
+    try_run(&project, deps, stop, options).await.unwrap();
+    assert_eq!(project.load_ledger().unwrap().phase, Phase::Final);
+
+    run(
+        &project,
+        gap_deps(&project, &vcs, 2),
+        CancellationToken::new(),
+    )
+    .await;
+
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::Complete);
+    assert_eq!(ledger.final_cycles, 3);
+    assert_eq!(status_of(&project, "T006"), TaskStatus::Done);
+    assert_eq!(stalled_cycles(&project), [0_u32; 0], "no review stalled");
 }
 
 #[tokio::test(start_paused = true)]

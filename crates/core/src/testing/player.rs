@@ -342,9 +342,18 @@ impl Player {
         }
     }
 
-    /// Accepts the product, unless the script has this final review add a
-    /// card and ask for changes.
+    /// Accepts the product, unless the script has this final review ask
+    /// for changes, with a card it adds or without one, or end without a
+    /// verdict.
     async fn final_review(&mut self) {
+        let started = self.bump("final-review-start");
+        if let Some((at, stop)) = &self.script.stop_at_final_review
+            && *at == started
+        {
+            stop.cancel();
+            self.hang().await;
+            return;
+        }
         let review = self.bump("final-review");
         if review <= self.script.gap_reviews {
             let id = format!("T{:03}", 4 + review);
@@ -357,6 +366,19 @@ impl Player {
             self.write_tool(
                 ".tenaz/reviews/FINAL.md",
                 &format!("Verdict: CHANGES\n- [MAJOR] {id} is missing\n"),
+                false,
+            )
+            .await;
+        } else if review <= self.script.gap_reviews + self.script.no_verdict_final_reviews {
+            // Ends without writing a review.
+        } else if review
+            <= self.script.gap_reviews
+                + self.script.no_verdict_final_reviews
+                + self.script.stalled_reviews
+        {
+            self.write_tool(
+                ".tenaz/reviews/FINAL.md",
+                "Verdict: CHANGES\n- [MAJOR] the stage still looks flat\n",
                 false,
             )
             .await;

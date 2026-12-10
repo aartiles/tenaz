@@ -82,7 +82,9 @@ against the brief. It may add tasks for the loop to build, up to
 the last one still finds work missing, the run is complete with gaps,
 and `tenaz run --reopen` builds the tasks it left `todo`, then reviews
 once more (ADR 0052), or up to M times with `--reopen --final-cycles M`
-(ADR 0053).
+(ADR 0053). A final review that does not complete the run, and
+follows no task done since the one before, ends the run with gaps, even
+with cycles left.
 
 **`verify` decides when the work is done.** It is an executable at the
 project root, in any language, that runs every check and ends its output

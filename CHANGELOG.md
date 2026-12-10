@@ -12,6 +12,12 @@ uses [Semantic Versioning](https://semver.org/).
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by
   default), pinned in `run.json` like the others. It cannot be given
   together with `--set maxFinalCycles`.
+- A final review that follows no task done since the final review before
+  ends the run `COMPLETE_WITH_GAPS`, even with cycles left (ADR 0053),
+  so extra cycles cannot run on a gap nothing closes. The journal's
+  `final-review` record says `stalled: true`, and `run.json` gains
+  `done_at_final_review`. With the default two cycles nothing changes.
+  Tested with the scripted harness; not yet on a real run.
 - `tenaz run --reopen --final-cycles N` grants a run that ended with
   gaps up to N more final reviews instead of one (ADR 0053): the loop
   builds what each but the last adds, without another reopen by hand.

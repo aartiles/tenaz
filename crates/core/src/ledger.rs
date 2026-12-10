@@ -412,6 +412,11 @@ pub struct Ledger {
     /// the limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub final_cycle_limit: Option<u32>,
+    /// The tasks done when the last final review began; a final review
+    /// that follows no new one ends the run with gaps (ADR 0053). `None`
+    /// before the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub done_at_final_review: Option<BTreeSet<TaskId>>,
     pub current: Option<CurrentTask>,
     pub inflight: Option<Inflight>,
     pub preflight: Option<Preflight>,
@@ -533,6 +538,7 @@ impl Ledger {
             stuck_replanned: false,
             final_cycles: 0,
             final_cycle_limit: None,
+            done_at_final_review: None,
             current: None,
             inflight: None,
             preflight: None,
@@ -562,6 +568,14 @@ impl Ledger {
     pub fn final_cycles_allowed(&self) -> u32 {
         self.final_cycle_limit
             .unwrap_or(self.params.max_final_cycles)
+    }
+
+    /// Whether a task in `done` was not done when the last final review
+    /// began: always before the first.
+    pub fn progressed_since_final_review(&self, done: &BTreeSet<TaskId>) -> bool {
+        self.done_at_final_review
+            .as_ref()
+            .is_none_or(|before| !done.is_subset(before))
     }
 
     /// Lets the run take `granted` final reviews more than it has taken.
@@ -858,6 +872,10 @@ pub enum JournalRecord {
         verify_ok: bool,
         coverage: Coverage,
         added: Vec<TaskId>,
+        /// No task was done since the final review before: the run ends
+        /// with gaps, whatever cycles are left (ADR 0053).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        stalled: bool,
     },
     /// `tenaz run --reopen` sent a run that ended with gaps back to the
     /// loop with these `todo` tasks, after `final_cycles` final reviews;
@@ -1091,6 +1109,54 @@ mod tests {
         )
     }
 
+    fn done(ids: &[&str]) -> BTreeSet<TaskId> {
+        ids.iter().map(|id| TaskId::parse(id).unwrap()).collect()
+    }
+
+    /// A ledger whose last final review began with `ids` done.
+    fn reviewed_with(ids: &[&str]) -> Ledger {
+        let mut ledger = fresh_ledger();
+        ledger.done_at_final_review = Some(done(ids));
+        ledger
+    }
+
+    #[test]
+    fn the_first_final_review_counts_as_progress() {
+        assert!(fresh_ledger().progressed_since_final_review(&done(&["T001"])));
+    }
+
+    #[test]
+    fn a_final_review_with_no_new_task_done_is_no_progress() {
+        let ledger = reviewed_with(&["T001", "T002"]);
+        assert!(!ledger.progressed_since_final_review(&done(&["T001", "T002"])));
+    }
+
+    #[test]
+    fn a_task_no_longer_done_is_no_progress() {
+        let ledger = reviewed_with(&["T001", "T002"]);
+        assert!(!ledger.progressed_since_final_review(&done(&["T001"])));
+    }
+
+    #[test]
+    fn a_final_review_after_a_new_task_done_is_progress() {
+        let ledger = reviewed_with(&["T001"]);
+        assert!(ledger.progressed_since_final_review(&done(&["T001", "T005"])));
+    }
+
+    #[test]
+    fn the_tasks_done_at_the_last_final_review_are_kept_in_run_json() {
+        let ledger = reviewed_with(&["T001", "T005"]);
+        let json = serde_json::to_value(&ledger).unwrap();
+        assert_eq!(
+            json["done_at_final_review"],
+            serde_json::json!(["T001", "T005"])
+        );
+        let back: Ledger = serde_json::from_value(json).unwrap();
+        assert_eq!(back.done_at_final_review, Some(done(&["T001", "T005"])));
+        let first = serde_json::to_value(fresh_ledger()).unwrap();
+        assert!(first.get("done_at_final_review").is_none(), "{first}");
+    }
+
     #[test]
     fn a_cut_reply_lowers_the_effort_of_the_next_session_of_its_role() {
         let mut ledger = fresh_ledger();
@@ -1247,6 +1313,23 @@ mod tests {
             r#"{"at":"t","type":"run-reopened","tasks":["T014"],"final_cycles":2,"granted":3}"#;
         let entry: JournalEntry = serde_json::from_str(line).unwrap();
         assert_eq!(serde_json::to_string(&entry).unwrap(), line);
+    }
+
+    #[test]
+    fn a_final_review_record_says_stalled_only_when_it_is() {
+        let line = r#"{"at":"t","type":"final-review","cycle":3,"verdict":"CHANGES","verify_ok":true,"coverage":{"total":2,"manual":[],"missing":[]},"added":[]}"#;
+        let entry: JournalEntry = serde_json::from_str(line).unwrap();
+        assert!(
+            matches!(
+                entry.record,
+                JournalRecord::FinalReview { stalled: false, .. }
+            ),
+            "{entry:?}"
+        );
+        assert_eq!(serde_json::to_string(&entry).unwrap(), line);
+        let stalled = line.replace(r#""added":[]}"#, r#""added":[],"stalled":true}"#);
+        let entry: JournalEntry = serde_json::from_str(&stalled).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), stalled);
     }
 
     #[test]

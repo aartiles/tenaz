@@ -172,6 +172,15 @@ pub struct ScriptedHarness {
     /// each, T005 then T006 and on, after T004 and for R2: the IDs after
     /// the four cards the scripted bootstrap writes.
     pub gap_reviews: u32,
+    /// After those, this many final reviews end without a verdict, as one
+    /// whose session was cut.
+    pub no_verdict_final_reviews: u32,
+    /// After those, this many final reviews ask for changes and add no
+    /// card, as a review of a gap no task closes.
+    pub stalled_reviews: u32,
+    /// When the final review with this number starts (1 for the first),
+    /// it cancels this token and waits until its turn is aborted.
+    pub stop_at_final_review: Option<(u32, tokio_util::sync::CancellationToken)>,
 }
 
 impl ScriptedHarness {

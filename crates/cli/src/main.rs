@@ -64,7 +64,9 @@ Exit codes (also when the run had already ended before this call):
      message says what failed; run again once fixed. A refused --reopen
      exits 1 and changes nothing.
   2  the command line is wrong.
-  3  COMPLETE_WITH_GAPS: the final review cycles ran out with work missing.
+  3  COMPLETE_WITH_GAPS: the final review cycles ran out with work missing,
+     or a final review that did not complete the run followed no task
+     done since the one before.
      When tasks are still todo, tenaz run --reopen builds them and reviews
      once more; --reopen --final-cycles N reviews up to N more times.
   4  BLOCKED: tenaz status gives the reason. Fix it, then tenaz run --resume.
@@ -95,7 +97,9 @@ Phases:
   LOOP                 building tasks one at a time, each verified and reviewed.
   FINAL                the final review of the whole goal.
   COMPLETE             the final review accepted the result and verify passes.
-  COMPLETE_WITH_GAPS   the final review cycles ran out with work still missing.
+  COMPLETE_WITH_GAPS   the final review cycles ran out with work still missing,
+                       or a final review that did not complete the run
+                       followed no task done since the one before.
   BLOCKED              the run stopped; the reason follows on the same line.
 
 States (the State line):

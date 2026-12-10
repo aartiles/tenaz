@@ -66,9 +66,36 @@ needs someone to type `--reopen` twice cannot finish overnight.
 - `run.json` gains a field, set only by a reopen; `maxFinalCycles` stays
   as pinned. The final phase uses the field when it is set.
 
+### What stops cycles that do not close a gap
+
+More cycles cannot be allowed to run on a gap the model cannot close.
+
+#### G. The cap alone
+
+- Simple: N bounds the cost.
+- A run granted 10 cycles that stalls on its second spends 8 reviews
+  that build nothing.
+
+#### H. The cap, and a final review that follows no task done since the
+review before ends the run with gaps
+
+- Cheap to check: the tasks done when each final review begins are kept
+  in `run.json`, and the next review compares.
+- Catches a loop that drops or blocks what the review added, and a
+  review that asks for changes without adding a task to make them.
+- Does not catch the Pocket Roads pattern: there each cycle built its
+  task (T012, T015) and the next review flagged realism again. Only the
+  cap stops that.
+
+#### I. Compare what each review flags with the review before
+
+- Would catch the Pocket Roads pattern, but needs Tenaz to judge whether
+  two findings are the same: a model call or fuzzy matching, and a new
+  way to end a run wrongly. Any such rule waits for the maintainer.
+
 ## Decision
 
-C and F.
+C, F and H.
 
 - `tenaz init --final-cycles N` (N at least 1) sets `maxFinalCycles`.
   It cannot be given with `--set maxFinalCycles`.
@@ -81,6 +108,16 @@ C and F.
 - `final_cycle_limit` is absent from `run.json` until a reopen sets it.
 - The journal's `run-reopened` record gains `granted`, the N given.
   Records written before it are read as `granted: 1`.
+- A final review that does not complete the run, while it has cycles
+  left, ends it `COMPLETE_WITH_GAPS` when no task is done that was not
+  done when the final review before began. The first final review, and
+  the first after this field came, always count as progress. A review
+  that left no verdict is not one to compare with: the review after it
+  is compared with the one before it.
+  `run.json` keeps the tasks done as `done_at_final_review`; the
+  journal's `final-review` record has `stalled: true` (absent
+  otherwise), and the run log says so. A reopen gives the run a new
+  chance: the tasks it builds are progress.
 
 ## Consequences
 
@@ -90,9 +127,26 @@ C and F.
 - `--reopen` alone does what ADR 0052 says.
 - More cycles cost more engine time, and the Pocket Roads run shows a
   review may keep asking for more of the same: N is a cap the operator
-  chooses, not a promise that the run converges.
+  chooses, not a promise that the run converges. The guard (H) stops
+  only cycles that build nothing.
+- With the default `maxFinalCycles` of 2 the guard changes nothing: the
+  second review is the last either way. It also applies to cycles that
+  `init --final-cycles` allows, not only to those a reopen grants.
+- A review that leaves no verdict, such as one whose session was cut,
+  is retried as before, and the retry is compared with the review
+  before it, so a broken session does not end the run. A review that
+  asks for changes and adds no task is compared with, so the review
+  after it ends the run unless a task was done in between. So is one
+  that accepts a product that fails `verify --all` or leaves a
+  requirement uncovered, and adds no task: it used to be retried until
+  the cycles ran out, and is now retried once.
+- The tasks done are noted only once a review is over: a review stopped
+  and continued is compared with the one before it, not with itself.
 - Tested with the scripted harness: a reopen granting three reviews
   built what each added until one accepted; one granting two ran out
   and ended with gaps, and a second reopen finished it; one stopped
   before its first session kept its grant for the plain run that
-  continued it. Not yet tried on a real run.
+  continued it; a reopen granting five reviews ended with gaps at the
+  third, which followed no task done; a review stopped and continued,
+  and one after a review with no verdict, were not stalled. Not yet
+  tried on a real run.
