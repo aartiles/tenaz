@@ -7,7 +7,7 @@ use std::num::NonZeroU32;
 
 use crate::backlog::Backlog;
 use crate::ledger::{JournalRecord, Phase};
-use crate::orchestrator::{RunError, Runner};
+use crate::orchestrator::{RESUME_ADVICE, RunError, Runner};
 use crate::task::{TaskId, TaskStatus};
 
 impl Runner {
@@ -61,9 +61,7 @@ impl std::fmt::Display for Refusal {
                 "The run is COMPLETE: there is nothing to reopen. --reopen continues a run \
                  that ended COMPLETE_WITH_GAPS with tasks still to build.",
             ),
-            Self::Blocked => f.write_str(
-                "The run is BLOCKED, not ended: fix the cause, then `tenaz run --resume`.",
-            ),
+            Self::Blocked => write!(f, "The run is BLOCKED, not ended. {RESUME_ADVICE}"),
             Self::NotEnded(phase) => write!(
                 f,
                 "The run is {phase} and has not ended: run again without --reopen to continue it."
@@ -86,11 +84,7 @@ pub(super) fn reopenable(phase: Phase, backlog: &Backlog) -> Result<Vec<TaskId>,
         Phase::Blocked => return Err(Refusal::Blocked),
         running => return Err(Refusal::NotEnded(running)),
     }
-    let todo: Vec<TaskId> = backlog
-        .cards()
-        .filter(|card| card.status == TaskStatus::Todo)
-        .map(|card| card.id.clone())
-        .collect();
+    let todo: Vec<TaskId> = backlog.ids_with(TaskStatus::Todo).cloned().collect();
     if todo.is_empty() {
         return Err(Refusal::NothingTodo);
     }
@@ -215,7 +209,11 @@ mod tests {
 
     #[test]
     fn a_refusal_says_what_to_do_instead() {
-        assert!(Refusal::Blocked.to_string().contains("tenaz run --resume"));
+        assert_eq!(
+            Refusal::Blocked.to_string(),
+            "The run is BLOCKED, not ended. Fix the cause, then `tenaz run --resume` tries \
+             again from where it blocked."
+        );
         assert!(
             Refusal::NotEnded(Phase::Loop)
                 .to_string()

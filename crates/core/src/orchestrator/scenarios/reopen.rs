@@ -343,13 +343,8 @@ async fn two_reopens_granting(granted: u32, expected: TwoReopens) {
     assert_eq!(ledger.phase, Phase::Complete);
     assert_eq!(ledger.final_cycles, expected.second_cycles);
     assert_eq!(ledger.final_cycles_allowed(), expected.second_cycles);
-    let todo: Vec<_> = project
-        .load_backlog()
-        .backlog
-        .cards()
-        .filter(|card| card.status == TaskStatus::Todo)
-        .map(|card| card.id.clone())
-        .collect();
+    let backlog = project.load_backlog().backlog;
+    let todo: Vec<_> = backlog.ids_with(TaskStatus::Todo).collect();
     assert!(todo.is_empty(), "every added task was built: {todo:?}");
 }
 

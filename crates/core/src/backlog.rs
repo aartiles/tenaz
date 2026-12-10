@@ -112,6 +112,13 @@ impl Backlog {
         self.tasks.values()
     }
 
+    /// The IDs of the cards with `status`, in ID order.
+    pub fn ids_with(&self, status: TaskStatus) -> impl Iterator<Item = &TaskId> {
+        self.cards()
+            .filter(move |card| card.status == status)
+            .map(|card| &card.id)
+    }
+
     pub fn children(&self, parent: &TaskId) -> Vec<&TaskCard> {
         self.tasks
             .values()
@@ -319,6 +326,23 @@ mod tests {
                 "T002: parent T050 does not exist",
             ]
         );
+    }
+
+    #[test]
+    fn ids_with_lists_the_cards_of_one_status_in_id_order() {
+        let card = |id: &str, status: &str| {
+            TaskCard::parse(&format!("{id}.md"), &text(id, status, &[], None)).unwrap()
+        };
+        let backlog = Backlog::from_cards([
+            card("T003", "todo"),
+            card("T001", "todo"),
+            card("T002", "done"),
+        ]);
+        let todo: Vec<&str> = backlog
+            .ids_with(TaskStatus::Todo)
+            .map(TaskId::as_str)
+            .collect();
+        assert_eq!(todo, ["T001", "T003"]);
     }
 
     #[test]

@@ -172,6 +172,11 @@ impl std::fmt::Debug for Runner {
     }
 }
 
+/// What continues a BLOCKED run, as the log and a refused `--reopen`
+/// say it.
+pub(crate) const RESUME_ADVICE: &str =
+    "Fix the cause, then `tenaz run --resume` tries again from where it blocked.";
+
 /// The pause between two checks that the engine serves the run's models.
 pub(crate) const ENGINE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
@@ -549,10 +554,7 @@ impl Runner {
             .unwrap_or_default();
         self.log(&format!("Run is {}{reason}", self.ledger.phase));
         let next = match self.ledger.phase {
-            Phase::Blocked => Some(
-                "Fix the cause, then `tenaz run --resume` tries again from where it blocked."
-                    .to_owned(),
-            ),
+            Phase::Blocked => Some(RESUME_ADVICE.to_owned()),
             phase => reopen::hint(phase, &self.project.load_backlog().backlog),
         };
         if let Some(next) = next {
