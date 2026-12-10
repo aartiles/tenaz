@@ -170,6 +170,7 @@ mod tests {
         let agent = agent(Path::new("/run/private/acp"));
         let spec = SessionSpec {
             label: "001-bootstrap".into(),
+            role: None,
             cwd: "/work".into(),
             persist_dir: None,
             raw_log: None,

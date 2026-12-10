@@ -111,7 +111,7 @@ impl Runner {
             return self.block(&policy::exhausted(
                 step,
                 attempts,
-                self.ledger.config.harness,
+                self.ledger.config.harness_for(Role::Bootstrap),
                 self.ledger.last_errors.as_deref(),
             ));
         }

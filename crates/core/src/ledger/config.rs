@@ -8,6 +8,7 @@ use super::HarnessKind;
 use crate::endpoints::Endpoints;
 use crate::ports::SessionModel;
 use crate::role::Role;
+use crate::role_harnesses::RoleHarness;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
 
 /// What serves a role's sessions: the run's engine, or the endpoint of
@@ -46,6 +47,9 @@ pub struct ModelConfig {
     /// Roles served by an endpoint other than the run's engine (ADR 0049).
     #[serde(flatten)]
     pub endpoints: Endpoints,
+    /// Roles run in another harness than `harness` (ADR 0054).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_harnesses: BTreeMap<Role, RoleHarness>,
 }
 
 impl ModelConfig {
@@ -73,6 +77,40 @@ impl ModelConfig {
             .get(&role)
             .or(self.thinking.as_ref())
             .map(String::as_str)
+    }
+
+    /// The harness that runs `role`: its own in `role_harnesses`, else the
+    /// run's (ADR 0054).
+    pub fn harness_for(&self, role: Role) -> HarnessKind {
+        self.own_harness(role).unwrap_or(self.harness)
+    }
+
+    /// The harness `role` runs in when it is not the run's (ADR 0054).
+    pub fn own_harness(&self, role: Role) -> Option<HarnessKind> {
+        self.role_harnesses
+            .get(&role)
+            .map(|h| h.kind)
+            .filter(|kind| *kind != self.harness)
+    }
+
+    /// The harnesses the roles run in besides the run's, each once, in
+    /// kind order. A role pinned to the run's own kind, which `init`
+    /// refuses but a hand-edited `run.json` may hold, runs in the run's.
+    pub fn role_kinds(&self) -> Vec<HarnessKind> {
+        let mut kinds: Vec<HarnessKind> = Role::ALL
+            .into_iter()
+            .filter_map(|role| self.own_harness(role))
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// Every harness the run uses, the run's first, each once.
+    pub fn harness_kinds(&self) -> Vec<HarnessKind> {
+        let mut kinds = vec![self.harness];
+        kinds.extend(self.role_kinds());
+        kinds
     }
 
     /// The run's own model, the one `--model` named.
@@ -169,6 +207,63 @@ mod tests {
                 thinking: Some("medium".into()),
             }
         );
+    }
+
+    #[test]
+    fn a_role_runs_in_its_own_harness_and_the_others_in_the_run_s() {
+        let mut config = config();
+        let opencode = RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1.2".into(),
+        };
+        config
+            .role_harnesses
+            .insert(Role::Reviewer, opencode.clone());
+        config.role_harnesses.insert(Role::Replan, opencode);
+        assert_eq!(config.harness_for(Role::Reviewer), HarnessKind::OpenCode);
+        assert_eq!(config.harness_for(Role::Builder), config.harness);
+        assert_eq!(
+            config.harness_kinds(),
+            [config.harness, HarnessKind::OpenCode]
+        );
+        assert_eq!(config.role_kinds(), [HarnessKind::OpenCode]);
+    }
+
+    /// A role pinned to the run's own kind, as only a hand-edited
+    /// `run.json` can hold, runs in the run's harness, not a second one.
+    #[test]
+    fn a_role_on_the_run_s_own_kind_runs_in_the_run_s_harness() {
+        let mut config = config();
+        let same = RoleHarness {
+            kind: config.harness,
+            version: "other".into(),
+        };
+        config.role_harnesses.insert(Role::Reviewer, same);
+        assert_eq!(config.own_harness(Role::Reviewer), None);
+        assert_eq!(config.role_kinds(), []);
+        assert_eq!(config.harness_kinds(), [config.harness]);
+    }
+
+    /// `roleHarnesses` is left out of `run.json` when no role has a
+    /// harness of its own, so a run without one reads as before.
+    #[test]
+    fn role_harnesses_are_written_only_when_a_role_has_one() {
+        let mut config = config();
+        let json = serde_json::to_value(&config).unwrap();
+        assert!(json.get("roleHarnesses").is_none(), "{json}");
+        config.role_harnesses.insert(
+            Role::Reviewer,
+            RoleHarness {
+                kind: HarnessKind::OpenCode,
+                version: "1.2".into(),
+            },
+        );
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            json["roleHarnesses"],
+            serde_json::json!({"reviewer": {"kind": "opencode", "version": "1.2"}})
+        );
+        assert_eq!(serde_json::from_value::<ModelConfig>(json).unwrap(), config);
     }
 
     #[test]

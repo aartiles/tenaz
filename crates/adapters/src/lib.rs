@@ -15,6 +15,7 @@ pub mod metrics;
 pub mod notify;
 pub mod probe_macos;
 mod process;
+pub mod routed;
 pub mod sandbox;
 pub mod swept;
 #[cfg(any(test, feature = "testing"))]

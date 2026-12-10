@@ -127,6 +127,7 @@ fn fake_model(harness: &ScriptedHarness) -> ModelConfig {
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
         endpoints: tenaz_core::endpoints::Endpoints::default(),
+        role_harnesses: std::collections::BTreeMap::new(),
     }
 }
 

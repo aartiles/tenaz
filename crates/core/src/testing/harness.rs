@@ -505,6 +505,7 @@ mod tests {
         let mut session = harness
             .open(SessionSpec {
                 label: "preflight".into(),
+                role: None,
                 cwd: dir.path().to_path_buf(),
                 persist_dir: None,
                 raw_log: None,
@@ -540,6 +541,7 @@ mod tests {
         let mut session = harness
             .open(SessionSpec {
                 label: "001-builder-T001".into(),
+                role: None,
                 cwd: dir.to_path_buf(),
                 persist_dir: None,
                 raw_log: None,

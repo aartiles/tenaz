@@ -39,11 +39,13 @@ use tenaz_proxy::{OutputLimit, Proxy, ProxyEvent};
 
 use endpoints::Dials;
 pub(crate) use endpoints::keep_keys_out;
-use harness::{HarnessInputs, build_harness, user_caches};
+use harness::{HarnessInputs, user_caches};
+use role_harnesses::build_harnesses;
 
 mod endpoints;
 pub(crate) use endpoints::endpoint_key;
 mod harness;
+mod role_harnesses;
 
 pub enum EngineChoice {
     LoadApi,
@@ -104,6 +106,9 @@ pub struct HarnessOptions {
     pub fx_args: Vec<String>,
     /// The arguments that put the generic agent in ACP mode.
     pub acp_args: Vec<String>,
+    /// The executable of each harness that runs a role instead of the
+    /// run's (ADR 0054).
+    pub role_bins: BTreeMap<HarnessKind, PathBuf>,
 }
 
 pub struct MediaOptions {
@@ -375,7 +380,7 @@ pub async fn wire(
     let wrapper = sandbox
         .as_ref()
         .map_or_else(Vec::new, |s| s.wrapper.clone());
-    let mut harness = build_harness(&HarnessInputs {
+    let mut harness = build_harnesses(&HarnessInputs {
         project,
         config,
         options: harness,
@@ -660,8 +665,8 @@ async fn start_proxy(
 /// What the engine proxy does for the run in `ledger`: the output limit
 /// of a request that carries none (put into it when the run sets
 /// `maxOutputTokens`, ADR 0041), how much earlier reasoning it keeps, the
-/// summary request it refuses for the agent (ADRs 0022 and 0030), the
-/// request defaults, and the `dials` the orchestrator sets each
+/// summary requests it refuses for each of the run's agents (ADRs 0022,
+/// 0030 and 0054), the request defaults, and the `dials` the orchestrator sets each
 /// session's effort (ADR 0042) and endpoint (ADR 0049) on.
 fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials: &Dials) {
     proxy.output_limit = Some(ledger.params.max_output_tokens.map_or(
@@ -669,8 +674,13 @@ fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials:
         |limit| OutputLimit::Imposed(limit.get()),
     ));
     proxy.past_reasoning_budget = ledger.params.past_reasoning_budget();
-    proxy.compaction_prompt_opening =
-        tenaz_acp::compaction_prompt(ledger.config.harness).map(str::to_owned);
+    proxy.compaction_prompt_openings = ledger
+        .config
+        .harness_kinds()
+        .into_iter()
+        .filter_map(tenaz_acp::compaction_prompt)
+        .map(str::to_owned)
+        .collect();
     proxy.request_defaults = request_defaults(ledger.params.temperature);
     proxy.effort.clone_from(&dials.effort);
     proxy.endpoints.clone_from(&dials.routes);
@@ -722,6 +732,7 @@ mod tests {
             role_models: BTreeMap::from([(Role::Reviewer, critic.clone()), (Role::Split, critic)]),
             role_thinking: BTreeMap::new(),
             endpoints: tenaz_core::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let agent = dir.path().join("pi-agent");
         let base_url = "http://127.0.0.1:4001/v1";
@@ -1013,8 +1024,37 @@ mod tests {
                 &crate::testing::ledger_for(harness),
                 &Dials::default(),
             );
-            assert_eq!(proxy.compaction_prompt_opening, None, "{harness}");
+            assert!(proxy.compaction_prompt_openings.is_empty(), "{harness}");
         }
+    }
+
+    /// A role in Qwen Code has its summary requests refused in a run on
+    /// another harness, so the proxy refuses them whichever session sends
+    /// them (ADR 0054).
+    #[test]
+    fn a_role_s_harness_has_its_summary_requests_refused_too() {
+        use tenaz_core::ledger::HarnessKind;
+        use tenaz_core::role::Role;
+        use tenaz_core::role_harnesses::RoleHarness;
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Pi);
+        ledger.config.role_harnesses.insert(
+            Role::Reviewer,
+            RoleHarness {
+                kind: HarnessKind::Qwen,
+                version: "1".into(),
+            },
+        );
+        let mut proxy = tenaz_proxy::Proxy::new(
+            "http://127.0.0.1:1",
+            tenaz_adapters::http::client(),
+            Gate::new(),
+            Arc::new(|_| {}),
+        );
+        super::set_up_for_run(&mut proxy, &ledger, &Dials::default());
+        assert_eq!(
+            proxy.compaction_prompt_openings,
+            [tenaz_acp::compaction_prompt(HarnessKind::Qwen).unwrap()]
+        );
     }
 
     /// A run's proxy takes 16,384 as the limit of a request that names

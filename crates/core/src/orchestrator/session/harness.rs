@@ -9,7 +9,7 @@ use crate::metrics::RequestRecord;
 use crate::novelty::command_words;
 use crate::orchestrator::phases::{AttemptFailure, PlannerSession, error_list};
 use crate::orchestrator::{RunError, Runner};
-use crate::ports::{Clock, PermissionDecision, Session, SessionModel, SessionSpec};
+use crate::ports::{Clock, HarnessError, PermissionDecision, Session, SessionModel, SessionSpec};
 use crate::project::conflict_path;
 use crate::role::Role;
 use crate::session::{SessionEvent, SessionMetrics};
@@ -38,6 +38,8 @@ pub(crate) const OUTPUT_LIMIT: &str = "the reply reached the output limit while 
 /// One run of the harness.
 pub(crate) struct HarnessRun<'a> {
     pub label: &'a str,
+    /// The role the session plays; `None` for the preflight.
+    pub role: Option<Role>,
     /// Sent one after another (the preflight sends several).
     pub prompts: &'a [String],
     pub cwd: PathBuf,
@@ -130,12 +132,28 @@ impl Runner {
         };
         SessionSpec {
             label: label.to_owned(),
+            role: run.role,
             cwd: run.cwd.clone(),
             persist_dir: run.persist.then(|| private.join("sessions")),
             raw_log: log("rpc.jsonl"),
             thinking_log: log("thinking.md"),
             stderr_log: log("stderr.log"),
             model: run.model.clone(),
+        }
+    }
+
+    /// What a harness that could not open the session of `run` does to
+    /// the run: a role's own harness blocks it, so it can be fixed and
+    /// resumed (ADR 0054); the run's harness ends it, as it did before.
+    fn open_failed(&self, run: &HarnessRun<'_>, error: HarnessError) -> RunError {
+        let own = run
+            .role
+            .and_then(|role| self.ledger.config.own_harness(role));
+        match own {
+            Some(kind) => {
+                RunError::HarnessFailed(format!("{kind} could not open {}: {error}", run.label))
+            }
+            None => error.into(),
         }
     }
 
@@ -154,7 +172,12 @@ impl Runner {
             .endpoint
             .as_ref()
             .map(|dial| dial.name(run.endpoint.clone()));
-        let session = self.deps.harness.open(spec).await?;
+        let session = self
+            .deps
+            .harness
+            .open(spec)
+            .await
+            .map_err(|error| self.open_failed(&run, error))?;
         let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
         if run.watch.is_some_and(|w| w.idle) {
             watchdog.set_fingerprint(self.deps.vcs.worktree_fingerprint().ok());

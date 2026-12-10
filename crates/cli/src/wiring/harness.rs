@@ -401,6 +401,8 @@ fn pi_template(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wiring::role_harnesses::build_harnesses;
+    use tenaz_core::role_harnesses::RoleHarness;
 
     fn pin(name: &str) -> SkillPin {
         SkillPin {
@@ -430,6 +432,7 @@ mod tests {
         wrapper: &'a [String],
         caches: &'a [(String, String)],
         max_output_tokens: Option<NonZeroU64>,
+        role_harnesses: &'a [(Role, HarnessKind)],
     }
 
     /// The same, with `extras`.
@@ -451,12 +454,24 @@ mod tests {
             role_models: std::collections::BTreeMap::new(),
             role_thinking: std::collections::BTreeMap::new(),
             endpoints: tenaz_core::endpoints::Endpoints::default(),
+            role_harnesses: extras
+                .role_harnesses
+                .iter()
+                .map(|(role, kind)| {
+                    let pinned = RoleHarness {
+                        kind: *kind,
+                        version: "2".into(),
+                    };
+                    (*role, pinned)
+                })
+                .collect(),
         };
         let options = HarnessOptions {
             // A path that cannot exist, so no test starts a real program.
             bin: dir.join("no-such-agent"),
             fx_args: Vec::new(),
             acp_args: Vec::new(),
+            role_bins: std::collections::BTreeMap::new(),
         };
         let (feed, _) = tokio::sync::broadcast::channel(1);
         let params = RunParams {
@@ -464,7 +479,7 @@ mod tests {
             max_output_tokens: extras.max_output_tokens,
             ..RunParams::default()
         };
-        build_harness(&HarnessInputs {
+        build_harnesses(&HarnessInputs {
             project: &Project::new(dir),
             config: &config,
             options: &options,
@@ -477,6 +492,64 @@ mod tests {
             wrapper: extras.wrapper,
             caches: extras.caches,
         })
+    }
+
+    /// A role on another harness opens its sessions in that harness,
+    /// started from that kind's executable and configured in the project
+    /// beside the run's; the other roles open in the run's (ADR 0054).
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_role_s_sessions_open_in_its_own_harness() {
+        let dir = tempfile::tempdir().unwrap();
+        let argv = dir.path().join("argv");
+        let recorder = dir.path().join("recorder");
+        tenaz_adapters::testing::write_executable(
+            &recorder,
+            &format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nexit 1\n",
+                argv.display()
+            ),
+        );
+        let wrapper = [recorder.display().to_string()];
+        let extras = Extras {
+            wrapper: &wrapper,
+            role_harnesses: &[
+                (Role::Reviewer, HarnessKind::OpenCode),
+                (Role::Replan, HarnessKind::OpenCode),
+                // Only a hand-edited run.json pins a role to the run's kind.
+                (Role::Split, HarnessKind::Qwen),
+            ],
+            ..Extras::default()
+        };
+        let harness = build_with(dir.path(), HarnessKind::Qwen, &extras).unwrap();
+        let private = Project::new(dir.path()).private_dir();
+        assert!(private.join("opencode-home/opencode.json").is_file());
+        assert!(private.join("qwen-home/.qwen/settings.json").is_file());
+        let program = |role| {
+            let spec = tenaz_core::ports::SessionSpec {
+                role,
+                ..session_spec(dir.path())
+            };
+            let harness = harness.clone();
+            let argv = argv.clone();
+            async move {
+                // A launch that never reaches the recorder leaves no file.
+                let _ = std::fs::remove_file(&argv);
+                let opened = tokio::time::timeout(Duration::from_secs(10), harness.open(spec))
+                    .await
+                    .expect("the launch ends");
+                assert!(opened.is_err(), "the recorder is not an ACP agent");
+                let args = std::fs::read_to_string(&argv).unwrap();
+                args.lines().next().unwrap_or_default().to_owned()
+            }
+        };
+        // No `--opencode-bin` was given: the kind's own name, on PATH.
+        assert_eq!(program(Some(Role::Reviewer)).await, "opencode");
+        assert_eq!(program(Some(Role::Replan)).await, "opencode");
+        let run_s = dir.path().join("no-such-agent").display().to_string();
+        assert_eq!(program(Some(Role::Builder)).await, run_s);
+        assert_eq!(program(Some(Role::Split)).await, run_s);
+        assert_eq!(program(None).await, run_s);
     }
 
     /// Pi's `models.json` marks a model as reasoning when the run's level
@@ -508,6 +581,7 @@ mod tests {
                     .map(|(role, level)| (*role, (*level).to_owned()))
                     .collect(),
                 endpoints: tenaz_core::endpoints::Endpoints::default(),
+                role_harnesses: std::collections::BTreeMap::new(),
             };
             let models = pi_models(&config, "http://127.0.0.1:4001/v1", None);
             (models.run.reasoning, models.others[0].reasoning)
@@ -536,6 +610,7 @@ mod tests {
     fn session_spec(dir: &Path) -> tenaz_core::ports::SessionSpec {
         tenaz_core::ports::SessionSpec {
             label: "001-builder-T001".into(),
+            role: None,
             cwd: dir.to_path_buf(),
             persist_dir: None,
             raw_log: None,

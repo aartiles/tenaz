@@ -404,6 +404,7 @@ mod tests {
         agent.write_config(&critic).unwrap();
         let spec = SessionSpec {
             label: "001-builder-T001".into(),
+            role: None,
             cwd: home.path().to_path_buf(),
             persist_dir: None,
             raw_log: None,

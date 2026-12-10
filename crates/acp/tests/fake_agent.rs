@@ -177,6 +177,7 @@ fn harness_with(seen: Arc<Mutex<Seen>>, steering: bool) -> AcpHarness {
 fn spec(dir: &Path) -> SessionSpec {
     SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.to_path_buf(),
         persist_dir: None,
         raw_log: Some(dir.join("raw.jsonl")),

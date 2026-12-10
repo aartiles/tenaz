@@ -43,6 +43,7 @@ impl Runner {
         let (m, requests) = self
             .run_harness(HarnessRun {
                 label: "preflight",
+                role: None,
                 prompts: &prompts,
                 cwd,
                 model,

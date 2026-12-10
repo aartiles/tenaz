@@ -391,6 +391,7 @@ mod tests {
     fn spec(label: &str) -> SessionSpec {
         SessionSpec {
             label: label.into(),
+            role: None,
             cwd: "/work".into(),
             persist_dir: None,
             raw_log: None,

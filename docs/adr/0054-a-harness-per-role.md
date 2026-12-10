@@ -98,19 +98,20 @@ Some of this is already in place:
   opens each session in its role's harness. Ports change, each with the
   scripted harness updated:
   - `SessionSpec` gains the session's `role`.
-  - `Harness` gains `info_for(role)`, with no default: every wrapper
-    (the sandbox, the sweep, the configured ACP harness) forwards it, so
-    a role never reports the run harness's version. The run checks each
-    role's pinned versions against it, where it now checks the one
-    harness's.
+  - `Harness` gains no method (amended in step 1): the run compares the
+    harness's `info()` with the version `init` pinned, and that `info()`
+    already reports the pin, so a role's version is pinned by `init` and
+    `tenaz run` reads it from `run.json`. The router reports the run
+    harness's `info()`.
   - `SessionEvent` gains `QuotaExhausted { resets_at }`, an optional UTC
     instant. The scripted harness can emit it. `tenaz watch` and the
     session's event handling handle it.
   Tests use the scripted harness for every role unless they name
   another.
 - What is now set from the run's one harness is set from the session's:
-  - the proxy's compaction refusal, through a dial set as the session
-    starts, as the endpoint and the effort are (ADRs 0042, 0049);
+  - the proxy's compaction refusal: not a dial (amended in step 1), but
+    the list of every run harness's opening, since only that harness
+    sends its own summary request;
   - the MCP check (`check_servers`);
   - the harness named in the preflight's details and in the bootstrap's
     block reason;
@@ -118,7 +119,9 @@ Some of this is already in place:
     profile has a reserve of its own, larger, since its agent's prompt
     and tools are larger;
   - the Pi defaults of `init` (`--provider`, the window from
-    `models.json`) apply to Pi as a role harness too.
+    `models.json`) apply to Pi as a role harness too, for the role
+    models only: the run's own model keeps what its harness says
+    (amended in step 1).
 - A role harness that fails `open` blocks the run as `harness failed:`
   with its error, rather than ending it.
 
@@ -203,9 +206,11 @@ Some of this is already in place:
 **What scripts read**
 
 - `run.json` gains `roleHarnesses`, beside `roleModels`: each role on
-  another harness, with its `kind`, `bin`, `args`, `version` and, for a
-  subscription kind, `cli` and `cliVersion`. A `run.json` without it
-  loads as before.
+  another harness, with its `kind`, `version` and, for a subscription
+  kind, `cli` and `cliVersion`. The executables go in the launch's
+  `harnessBins`, by kind, since roles on one kind share one harness; a
+  kind's args stay in the launch as `--acp-args` are now (amended in
+  step 1). A `run.json` without them loads as before.
 - `tenaz status --json` gains `role_harnesses`, beside `role_models`:
   per role, `kind`, `version`, `cli_version` and `metered`.
 - `journal.jsonl`:
@@ -251,12 +256,14 @@ does updates `skills/tenaz/SKILL.md`, the README, `CHANGELOG.md` and,
 for a port or a core module, `docs/ARCHITECTURE.md`.
 
 1. `--harness-for` with the existing kinds and its refusals; the harness
-   that routes by role, `SessionSpec::role` and `Harness::info_for`
-   forwarded by every wrapper; the compaction dial and the other
-   settings above set per session; an `open` failure that blocks;
-   `roleHarnesses`, `role_harnesses` and the journal's `harness`.
-   Useful by itself: a reviewer in OpenCode while Pi builds. Tested with
-   two scripted harnesses.
+   that routes by role and `SessionSpec::role`; the compaction
+   refusal and the other settings above set for every harness of the
+   run; an `open` failure that blocks; `roleHarnesses`,
+   `role_harnesses` and the journal's `harness`. Useful by itself: a
+   reviewer in OpenCode while Pi builds. Tested with the scripted
+   harness and fakes. The preflight stays in the run's harness, so a
+   role's harness is first tried by its first session (amended in
+   step 1).
 2. Before this step, read OpenAI's terms on driving Codex CLI unattended
    with a subscription: steps 2 and 3 serve subscription agents alone.
    Unmetered sessions: no proxy URL and no dial, `ServedBy::Agent`, the
@@ -318,8 +325,8 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
   before building for them.
 - What scripts read gains and loses nothing else: new `HarnessKind`
   values (`codex`, `claude`, `gemini`) in `roleHarnesses`; `run.json`'s
-  `roleHarnesses` and the parameter `quotaWaitMaxSec`; `tenaz status
-  --json`'s `role_harnesses`; the journal's `harness`, `metered`,
-  `quota-wait` record and the cause `agent`. In code, `SessionSpec`,
-  `Harness`, `SessionEvent`, `ServedBy` and `AgentProfile` gain a field,
-  a method or a variant. Nothing is renamed or removed.
+  `roleHarnesses`, `harnessBins` and the parameter `quotaWaitMaxSec`;
+  `tenaz status --json`'s `role_harnesses`; the journal's `harness`,
+  `metered`, `quota-wait` record and the cause `agent`. In code,
+  `SessionSpec`, `SessionEvent`, `ServedBy` and `AgentProfile` gain a
+  field or a variant. Nothing is renamed or removed.

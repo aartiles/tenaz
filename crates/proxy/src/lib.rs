@@ -67,12 +67,13 @@ pub struct Proxy {
     /// The output limit of a request that names none: a reply that
     /// reaches it is reported with `finish_reason: length`.
     pub output_limit: Option<OutputLimit>,
-    /// The text that opens the harness's own request to summarize its
-    /// conversation, for a harness whose summary requests Tenaz refuses.
-    /// Such a request is answered with an error and never reaches the
-    /// engine: the runner ends the session there instead, and a fresh one
-    /// continues (ADRs 0022, 0030).
-    pub compaction_prompt_opening: Option<String>,
+    /// The texts that open a harness's own request to summarize its
+    /// conversation, one for each of the run's harnesses whose summary
+    /// requests Tenaz refuses (a role may run in a harness of its own, ADR
+    /// 0054). Such a request is answered with an error and never reaches
+    /// the engine: the runner ends the session there instead, and a fresh
+    /// one continues (ADRs 0022, 0030).
+    pub compaction_prompt_openings: Vec<String>,
     /// The reasoning of earlier assistant messages kept, in tokens, before
     /// all but the newest one's is removed in one step: a harness that sends
     /// it all back would fill the window with reasoning the model no longer
@@ -163,7 +164,7 @@ impl Proxy {
             repair_tool_args: true,
             effort: None,
             output_limit: None,
-            compaction_prompt_opening: None,
+            compaction_prompt_openings: Vec::new(),
             past_reasoning_budget: tenaz_core::params::RunParams::default().past_reasoning_budget(),
             endpoints: None,
         }
@@ -189,15 +190,19 @@ impl Proxy {
     }
 
     /// The answer to the harness's request to summarize its conversation,
-    /// which is refused (see [`Proxy::compaction_prompt_opening`]); `None` for any
+    /// which is refused (see [`Proxy::compaction_prompt_openings`]); `None` for any
     /// other request.
     fn refuse_if_compaction(
         &self,
         id: u64,
         request: Option<&serde_json::Value>,
     ) -> Option<Response> {
-        let opening = self.compaction_prompt_opening.as_deref()?;
-        if !asks_to_compact(request?, opening) {
+        let request = request?;
+        if !self
+            .compaction_prompt_openings
+            .iter()
+            .any(|opening| asks_to_compact(request, opening))
+        {
             return None;
         }
         self.observe(ProxyEvent::CompactionRefused { request: id });

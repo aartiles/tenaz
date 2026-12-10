@@ -206,6 +206,7 @@ mod tests {
     fn spec(cwd: &Path) -> SessionSpec {
         SessionSpec {
             label: "001-builder-T001".to_owned(),
+            role: None,
             cwd: cwd.to_path_buf(),
             persist_dir: None,
             raw_log: None,

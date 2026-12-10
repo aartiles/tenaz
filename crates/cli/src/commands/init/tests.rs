@@ -563,3 +563,5 @@ fn final_cycles_refuses_zero() {
     let error = crate::Cli::try_parse_from(zero).err().unwrap();
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
 }
+
+mod role_harnesses;

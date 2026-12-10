@@ -16,6 +16,7 @@ mod private_removed;
 mod prompt_fit;
 mod reopen;
 mod review_retry;
+mod role_harnesses;
 mod role_models;
 mod scripted_run;
 mod stop_grace;
@@ -77,6 +78,7 @@ fn try_fake_project(
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
         endpoints: crate::endpoints::Endpoints::default(),
+        role_harnesses: std::collections::BTreeMap::new(),
     };
     let templates = shipped_templates();
     let options = InitOptions {

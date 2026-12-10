@@ -28,6 +28,7 @@ fn harness(dir: &Path) -> PiHarness {
 fn spec(dir: &Path, persist: bool) -> SessionSpec {
     SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.to_path_buf(),
         persist_dir: persist.then(|| dir.join("private/sessions")),
         raw_log: persist.then(|| dir.join("private/001-builder-T001.rpc.jsonl")),

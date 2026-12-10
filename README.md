@@ -474,6 +474,21 @@ on Anthropic's API while a local model built; no other cloud API has
 been tried. See [COMPATIBILITY](docs/COMPATIBILITY.md) and
 [ADR 0049](docs/adr/0049-an-endpoint-per-role.md).
 
+`--harness-for ROLE=HARNESS` runs one role in another agent than
+`--harness`, for example `--harness pi --harness-for reviewer=opencode`
+to build in Pi and review in OpenCode. Give that agent's executable with
+its own flag (`--opencode-bin`) when it is not on PATH; `init` pins its
+version and `tenaz run --opencode-bin` replaces the pinned path. Repeat
+it for more roles; roles on one agent share it. Any agent but `fake` and
+the run's own can be given, and each must see the `--mcp` servers.
+Without a proxy feed of its own, each agent's summary request is
+refused as the run's is (Qwen Code and dsh). `tenaz status` names the
+roles with an agent of their own, and the journal names it on each of
+their sessions. When such an agent cannot open a session, the run
+blocks; fix it and `tenaz run --resume`. Tested with the scripted
+harness only (see Known gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
+See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
+
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and
 `--thinking-for ROLE=LEVEL` gives one role its own, for example

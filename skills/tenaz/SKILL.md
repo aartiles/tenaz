@@ -96,6 +96,13 @@ API, and it charges for every session: ask the user before using it. One
 run has reviewed with Haiku 5.5 on Anthropic's API; no other cloud API
 has been tried (ADR 0049).
 
+`--harness-for ROLE=HARNESS` (repeatable, one role each) runs one role
+in another agent than `--harness`, for example `--harness pi
+--harness-for reviewer=opencode`; give its executable with its own
+`--*-bin` flag when it is not on PATH. Not `fake`, not the run's own
+agent. When that agent cannot open a session the run blocks: fix it and
+`tenaz run --resume`. Tried with the scripted harness only (ADR 0054).
+
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role
 its own, for example `--thinking-for reviewer=high --thinking-for

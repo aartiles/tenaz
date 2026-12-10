@@ -8,6 +8,18 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz init --harness-for ROLE=HARNESS` runs one role in another agent
+  than `--harness`, for example a reviewer in OpenCode while Pi builds
+  (ADR 0054). Each agent's version is recorded in `run.json`, its
+  executable comes from its own `--*-bin` flag, and `tenaz run`
+  replaces it the same way.
+  `run.json` gains `roleHarnesses` in its config and `harnessBins` in
+  its launch, `tenaz status` a `Role harnesses:` line and
+  `role_harnesses` in `--json`, and a session record in `journal.jsonl`
+  gains `harness` when it ran in another agent than the run's. Such an
+  agent that cannot open a session blocks the run. Tested with the
+  scripted harness only.
+
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by
   default), pinned in `run.json` like the others. It cannot be given

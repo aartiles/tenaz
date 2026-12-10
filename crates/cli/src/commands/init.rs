@@ -1,7 +1,7 @@
 //! `tenaz init`: the plan, from flags or from the setup wizard, then the
 //! project, its placement (a worktree, in place or fresh) and run.json.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::IsTerminal as _;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -10,11 +10,12 @@ use anyhow::Context as _;
 use clap::ValueEnum as _;
 use tenaz_core::endpoints::{EndpointFlags, Endpoints};
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, ModelConfig, swap_refusal};
-use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
+use tenaz_core::mcp_servers::{check_role_servers, check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{InitOptions, init};
 use tenaz_core::params::{MAX_FINAL_CYCLES, RunParams};
 use tenaz_core::project::Project;
 use tenaz_core::role::Role;
+use tenaz_core::role_harnesses::{self, RoleHarness};
 use tenaz_core::role_models::{self, Known, RoleFlags, RolePick, RunDefaults};
 use tenaz_pi::models::ModelEntry;
 
@@ -98,6 +99,11 @@ pub(crate) struct InitArgs {
     /// The coding agent (default: fx; the wizard offers what is installed).
     #[arg(long, value_enum)]
     pub(crate) harness: Option<HarnessArg>,
+    /// Another harness for one role, `ROLE=HARNESS` (repeatable; not the
+    /// run's --harness, not fake); give its executable with its --*-bin
+    /// flag (ADR 0054).
+    #[arg(long = "harness-for", value_name = "ROLE=HARNESS")]
+    pub(crate) harnesses_for: Vec<String>,
     #[command(flatten)]
     pub(crate) bins: HarnessBins,
     /// The model id as the engine lists it; without it, the setup wizard runs.
@@ -226,6 +232,11 @@ impl InitArgs {
             ("brief", path(&self.brief)),
             ("harness", self.harness.map(|h| h.kind().to_string())),
         ];
+        flags.extend(
+            self.harnesses_for
+                .iter()
+                .map(|p| ("harness-for", Some(p.clone()))),
+        );
         flags.extend(self.bins.flags());
         flags.extend([
             ("model", self.model.clone()),
@@ -327,6 +338,8 @@ pub(crate) struct InitPlan {
     pub(crate) project: PathBuf,
     pub(crate) harness: HarnessKind,
     pub(crate) harness_bin: Option<PathBuf>,
+    /// The roles `--harness-for` runs in another harness (ADR 0054).
+    pub(crate) role_harnesses: BTreeMap<Role, HarnessKind>,
     pub(crate) model: String,
     /// The roles `--model-for` gives another model.
     pub(crate) role_picks: BTreeMap<Role, RolePick>,
@@ -366,6 +379,7 @@ impl InitPlan {
             anyhow::bail!("--project is required");
         };
         let harness = args.harness.map_or(HarnessKind::Fx, HarnessArg::kind);
+        let role_harnesses = role_harness_picks(&args, harness)?;
         let flags = RoleFlags {
             models: &args.models_for,
             windows: &args.context_windows_for,
@@ -398,10 +412,14 @@ impl InitPlan {
             anyhow::bail!("{why}");
         }
         let mcp_servers = mcp_servers_for(&args.mcp_servers, harness)?;
+        check_role_servers(&mcp_servers, role_harnesses.iter().map(|(r, k)| (*r, *k))).map_err(
+            |(role, why)| anyhow::anyhow!("{why}; drop --mcp or run {role} in another harness"),
+        )?;
         Ok(Self {
             project,
             harness,
             harness_bin: args.bins.get(harness).map(Path::to_path_buf),
+            role_harnesses,
             model,
             role_picks,
             role_thinking,
@@ -425,6 +443,21 @@ pub(crate) fn mcp_servers_for(
         anyhow::anyhow!("{why}; drop --mcp or use --harness {}", mcp_harness_names())
     })?;
     Ok(servers)
+}
+
+/// The `--harness-for` picks for a run in `harness`, refused as
+/// `role_harnesses::picks` refuses them, or when a role on the generic
+/// agent has no `--acp-bin`: that agent has no name to find on PATH.
+fn role_harness_picks(
+    args: &InitArgs,
+    harness: HarnessKind,
+) -> anyhow::Result<BTreeMap<Role, HarnessKind>> {
+    let picks = role_harnesses::picks(&args.harnesses_for, harness)?;
+    let acp_role = picks.iter().find(|(_, kind)| **kind == HarnessKind::Acp);
+    if let (Some((role, _)), None) = (acp_role, args.bins.get(HarnessKind::Acp)) {
+        anyhow::bail!("--harness-for {role}=acp needs --acp-bin <command>");
+    }
+    Ok(picks)
 }
 
 /// The `--harness` values whose agent is given the user's own MCP servers,
@@ -614,6 +647,32 @@ fn init_at(
 fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
     let (harness_version, listed) =
         pin_harness(plan.harness, plan.harness_bin.as_deref(), &plan.provider)?;
+    let mut pi_listed = None;
+    let mut versions = BTreeMap::new();
+    let kinds: BTreeSet<HarnessKind> = plan.role_harnesses.values().copied().collect();
+    for kind in kinds {
+        let (version, its_listed) = pin_harness(kind, plan.args.bins.get(kind), &plan.provider)?;
+        // Pi's models.json says what it knows of the role models when a
+        // role runs in Pi; the run's own model keeps the run harness's.
+        if kind == HarnessKind::Pi {
+            pi_listed = Some(its_listed);
+        }
+        versions.insert(kind, version);
+    }
+    let role_harnesses = plan
+        .role_harnesses
+        .iter()
+        .map(|(role, kind)| {
+            let version = versions[kind].clone();
+            (
+                *role,
+                RoleHarness {
+                    kind: *kind,
+                    version,
+                },
+            )
+        })
+        .collect();
     let (input, base_url, context_window) = resolve_model(
         listed.entry(&plan.model),
         plan.args.vision,
@@ -625,7 +684,8 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         context_window,
         input: &input,
     };
-    let known = |id: &str| listed.known(id, plan.args.vision);
+    let role_listed = pi_listed.as_ref().unwrap_or(&listed);
+    let known = |id: &str| role_listed.known(id, plan.args.vision);
     let role_models = role_models::pin(&plan.role_picks, run, known);
     Ok(ModelConfig {
         harness: plan.harness,
@@ -640,6 +700,7 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         role_models,
         role_thinking: plan.role_thinking.clone(),
         endpoints: plan.endpoints.clone(),
+        role_harnesses,
     })
 }
 
@@ -654,6 +715,11 @@ fn launch(plan: &InitPlan) -> anyhow::Result<Launch> {
         harness_bin: plan.harness_bin.as_deref().map(pinned_path),
         fx_args: None,
         acp_args: None,
+        harness_bins: plan
+            .role_harnesses
+            .values()
+            .filter_map(|kind| Some((*kind, pinned_path(plan.args.bins.get(*kind)?))))
+            .collect(),
         comfyui: plan.args.comfyui.clone(),
         workflows: pinned_workflows(&plan.args.workflows)?,
         images_url: plan.args.images.clone(),

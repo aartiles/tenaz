@@ -134,7 +134,8 @@ fn context_budget_line(ledger: &Ledger) -> String {
 
 /// The `Model:` line and, when some roles have a model, a thinking level
 /// or an endpoint of their own, the `Role models:`, `Role thinking:` and
-/// `Role endpoints:` lines after it.
+/// `Role endpoints:` lines after it, and a `Role harnesses:` line when
+/// some roles run in a harness of their own (ADR 0054).
 fn model_lines(ledger: &Ledger) -> Vec<String> {
     let config = &ledger.config;
     let mut lines = vec![format!(
@@ -186,6 +187,16 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
             })
             .collect();
         lines.push(format!("Role endpoints: {}", served.join(", ")));
+    }
+    // The pins as `run.json` holds them, a hand-edited one on the run's
+    // own kind included, which runs in the run's harness.
+    if !config.role_harnesses.is_empty() {
+        let harnesses: Vec<String> = config
+            .role_harnesses
+            .iter()
+            .map(|(role, h)| format!("{role} {} {}", h.kind, h.version))
+            .collect();
+        lines.push(format!("Role harnesses: {}", harnesses.join(", ")));
     }
     lines
 }
@@ -325,6 +336,15 @@ pub fn status_json(project: &Project) -> Value {
             .collect::<BTreeMap<_, _>>(),
         "endpoints": endpoints_json(&ledger.config.endpoints),
         "role_endpoints": ledger.config.endpoints.by_role(),
+        "role_harnesses": ledger
+            .config
+            .role_harnesses
+            .iter()
+            .map(|(role, h)| (role.as_str(), json!({
+                "kind": h.kind,
+                "version": h.version,
+            })))
+            .collect::<BTreeMap<_, _>>(),
         "swap_models": ledger.launch.swap_models,
         "harness": ledger.config.harness,
         "origin": ledger.origin,
@@ -382,6 +402,7 @@ mod tests {
             role_models,
             role_thinking: BTreeMap::new(),
             endpoints: crate::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let mut ledger = Ledger::new(
             "t".into(),
@@ -439,6 +460,30 @@ mod tests {
         assert_eq!(
             json["role_endpoints"],
             json!({"reviewer": "cloud", "final-reviewer": "cloud"})
+        );
+    }
+
+    #[test]
+    fn status_names_the_roles_that_run_in_a_harness_of_their_own() {
+        let (_work, project) = project_with(BTreeMap::new());
+        let mut ledger = project.load_ledger().unwrap();
+        ledger.config.role_harnesses = BTreeMap::from([(
+            Role::Reviewer,
+            crate::role_harnesses::RoleHarness {
+                kind: crate::ledger::HarnessKind::OpenCode,
+                version: "1.2.0".to_owned(),
+            },
+        )]);
+        project.save_ledger(&ledger).unwrap();
+        let text = status_text(&project);
+        assert!(
+            text.contains("\nRole harnesses: reviewer opencode 1.2.0\n"),
+            "{text}"
+        );
+        let json = status_json(&project);
+        assert_eq!(
+            json["role_harnesses"],
+            json!({"reviewer": {"kind": "opencode", "version": "1.2.0"}})
         );
     }
 
@@ -583,6 +628,7 @@ mod tests {
         assert!(!text.contains("Role models"), "{text}");
         assert!(!text.contains("Role thinking"), "{text}");
         assert!(!text.contains("Role endpoints"), "{text}");
+        assert!(!text.contains("Role harnesses"), "{text}");
         assert!(text.contains("Context budget: 85196 tokens\n"), "{text}");
         let json = status_json(&project);
         for map in [
@@ -590,6 +636,7 @@ mod tests {
             "role_thinking",
             "endpoints",
             "role_endpoints",
+            "role_harnesses",
         ] {
             assert_eq!(json[map], json!({}), "{map}");
         }

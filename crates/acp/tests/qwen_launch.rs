@@ -41,6 +41,7 @@ async fn qwen_starts_each_session_on_its_model() {
         for id in ["critic", "m"] {
             let spec = SessionSpec {
                 label: "001-builder-T001".into(),
+                role: None,
                 cwd: dir.path().to_path_buf(),
                 persist_dir: None,
                 raw_log: None,

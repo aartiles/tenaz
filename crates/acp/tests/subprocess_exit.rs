@@ -47,6 +47,7 @@ async fn an_agent_that_exits_mid_turn_leaves_its_stderr_and_exit_code() {
     let stderr_log = dir.path().join("001-builder-T001.stderr.log");
     let spec = SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.path().to_path_buf(),
         persist_dir: None,
         raw_log: None,

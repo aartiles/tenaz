@@ -2,7 +2,7 @@
 //! the reverts of out-of-role changes, and the record.
 
 use crate::effort::SessionEffort;
-use crate::ledger::{Inflight, JournalRecord, ServedBy, SessionRecord};
+use crate::ledger::{HarnessKind, Inflight, JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::metrics::{RequestRecord, engine_summary};
 use crate::orchestrator::phases::PlannerSession;
@@ -26,6 +26,8 @@ struct Started<'a> {
     model: SessionModel,
     /// The endpoint the session is served by, when not the run's engine.
     endpoint: Option<String>,
+    /// The harness the session runs in, when not the run's (ADR 0054).
+    harness: Option<HarnessKind>,
     watch: WatchConfig,
 }
 
@@ -48,6 +50,7 @@ impl Runner {
         let (metrics, requests) = self
             .run_harness(HarnessRun {
                 label: &started.label,
+                role: Some(started.role),
                 prompts: &[started.prompt.to_owned()],
                 cwd: self.project.root().to_path_buf(),
                 model: started.model.clone(),
@@ -105,6 +108,7 @@ impl Runner {
             .endpoints
             .for_role(role)
             .map(|(name, _)| name.to_owned());
+        let harness = self.ledger.config.own_harness(role);
         let watch = WatchConfig {
             turns: ctx.turns.unwrap_or(self.params.turn_budget),
             context_tokens: self.ledger.role_budget_tokens(role, ctx.context_tokens),
@@ -124,6 +128,7 @@ impl Runner {
             prompt,
             model,
             endpoint,
+            harness,
             watch,
         })
     }
@@ -294,6 +299,7 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
         role: started.role,
         model: Some(started.model.name.clone()),
         endpoint: started.endpoint.clone(),
+        harness: started.harness,
         task: started.ctx.task.clone(),
         attempt: started.ctx.attempt,
         ok: metrics.ok(),
@@ -459,6 +465,7 @@ mod tests {
                 thinking: None,
             },
             endpoint: Some("cloud".to_owned()),
+            harness: Some(HarnessKind::OpenCode),
             watch: WatchConfig {
                 turns: 40,
                 context_tokens: 32_000,
@@ -483,6 +490,7 @@ mod tests {
         );
         assert_eq!(record.model.as_deref(), Some("p/m"));
         assert_eq!(record.endpoint.as_deref(), Some("cloud"));
+        assert_eq!(record.harness, Some(HarnessKind::OpenCode));
         assert_eq!(record.task, ctx.task);
         assert_eq!(record.reverted, ["README.md"]);
         assert!(record.ok);

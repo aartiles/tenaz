@@ -94,6 +94,7 @@ mod tests {
             role_models: std::collections::BTreeMap::new(),
             role_thinking: std::collections::BTreeMap::new(),
             endpoints: Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let frontier = RoleModel {
             model: "cloud/frontier".into(),

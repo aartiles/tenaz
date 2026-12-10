@@ -841,6 +841,7 @@ mod tests {
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
             endpoints: tenaz_core::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let ledger = tenaz_core::ledger::Ledger::new(
             "t".into(),

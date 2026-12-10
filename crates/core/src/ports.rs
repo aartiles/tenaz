@@ -11,6 +11,7 @@ use thiserror::Error;
 use crate::leftover::ProcessRow;
 use crate::memory::MemoryReading;
 use crate::metrics::EngineCounters;
+use crate::role::Role;
 use crate::session::SessionEvent;
 use crate::verify::RawVerifyOutput;
 
@@ -42,6 +43,10 @@ pub struct SessionModel {
 pub struct SessionSpec {
     /// `003-builder-T007`; names the raw logs.
     pub label: String,
+    /// The role the session plays; `None` for the preflight, which runs
+    /// in the run's harness. A role may run in a harness of its own
+    /// (ADR 0054).
+    pub role: Option<Role>,
     pub cwd: PathBuf,
     /// Where the harness may keep its own session state (`sessions` in the private folder).
     /// `None` asks for no persistence.

@@ -144,6 +144,17 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
+- **A harness per role** (`--harness-for`, ADR 0054). Tested with the
+  scripted harness and fakes only: the routing harness, the pins in
+  `run.json`, the journal's `harness`, the block when a role's harness
+  cannot open a session, and the proxy refusing each harness's summary
+  request. No real run has put two agents in one run yet, so whether
+  two agents' homes and processes get along is untried. The preflight
+  runs in the run's harness only: a role's harness is first tried by
+  its first session, and blocks the run if it cannot open one. Its
+  version is pinned at `init` and not checked again at `tenaz run`, as
+  the run's harness's is not.
+
 - **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
   run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by
   hand; the first reopen built T014 to T016 and its review added T017,
