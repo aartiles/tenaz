@@ -102,6 +102,14 @@ in another agent than `--harness`, for example `--harness pi
 `--*-bin` flag when it is not on PATH. Not `fake`, not the run's own
 agent. When that agent cannot open a session the run blocks: fix it and
 `tenaz run --resume`. Tried with the scripted harness only (ADR 0054).
+`--harness-for ROLE=codex` runs that role in OpenAI's Codex CLI on the
+user's own ChatGPT subscription: it needs `--model-for ROLE=<Codex model
+id>` and `--context-window-for ROLE=N`, no `--endpoint-for`, and at least
+one role left on the local model. Setup the user does themselves: `npm
+install -g @agentclientprotocol/codex-acp` (or `--codex-bin PATH`) and
+`codex login`; never sign in for them or read `~/.codex`. Its sessions
+are unmetered and send the project's code to OpenAI: ask the user
+first. Tried against a fake adapter only (ADR 0054).
 A run blocked as `quota exhausted` hit an agent's usage limit that gave
 no reset, or whose waits for one session would pass `quotaWaitMaxSec`
 (default 21600 s, the reset plus a minute each):

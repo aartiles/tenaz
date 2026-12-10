@@ -25,7 +25,7 @@ crates/
                            dsh, ADRs 0022, 0030), for each of the run's harnesses (ADR 0054),
                            earlier reasoning removed in steps over a budget (ADRs 0023, 0028), and
                            a note in place of a video file (ADR 0024).
-  acp/       tenaz-acp       HarnessAdapter over ACP (fx, OpenCode, Qwen Code, dsh, any ACP agent), harness as a subprocess.
+  acp/       tenaz-acp       HarnessAdapter over ACP (fx, OpenCode, Qwen Code, dsh, Codex's adapter, any ACP agent), harness as a subprocess.
   pi/        tenaz-pi        HarnessAdapter over Pi's `--mode rpc` JSON lines, one Pi process per session.
   mcp/       tenaz-mcp       MCP server (streamable HTTP) exposing media tools that take the lease.
   cli/       tenaz           the `tenaz` binary: init (flags or the setup wizard), run, status,
@@ -56,8 +56,8 @@ Pure modules, each unit-tested without I/O:
 | `trail` | What a session did, from its events, for the session that continues it: files its write tools wrote, the last check and the end of its result, the last words; the trails of one work's sessions add up, and `briefing` puts them into words (ADR 0045). |
 | `role` | The session roles, their prompt paths and what a steered session is asked to write before it stops. |
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
-| `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` and the harness kind and version of each role pinned in `run.json`, and whether the run counts its tokens (`metered`; ADR 0054). An unmetered role is `ServedBy::Agent`: its failures are its own, as an endpoint's are. |
-| `agent_host` | What each harness kind's agent needs of the machine when it keeps the user's `HOME`: its state folders, which the sandbox lets every session write, its configuration files, which it protects, and its vendor's key variables, which the agent starts without; and whether a `sandboxDenyRead` folder hides a state folder (ADR 0054). No kind needs anything yet. |
+| `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` (a subscription agent's model, window and no endpoint, `check_subscriptions`) and the harness kind and version of each role pinned in `run.json`, and whether the run counts its tokens (`metered`; ADR 0054). An unmetered role is `ServedBy::Agent`: its failures are its own, as an endpoint's are. |
+| `agent_host` | What each harness kind's agent needs of the machine when it keeps the user's `HOME`: its state folders, which the sandbox lets every session write, its configuration files, which it protects, and its vendor's key variables, which the agent starts without; and whether a `sandboxDenyRead` folder hides a state folder (ADR 0054). Only Codex needs any: `~/.codex` or an absolute `CODEX_HOME` (`UserHome`); a relative one is dropped. |
 | `quota` | Whether the run waits for a subscription agent's usage limit to reset and how long, or blocks: the reset plus a margin, within `quotaWaitMaxSec` for a session's waits in all (ADR 0054). |
 | `rfc3339` | Times as RFC 3339 text in UTC, written and read. |
 | `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
@@ -141,17 +141,17 @@ Both adapters follow one shape: the harness process runs behind a background
 task, commands go in, `SessionEvent`s come out, and a pure `translate`
 module with unit tests turns the harness's own records into those events.
 
-| | `tenaz-acp` (fx, OpenCode, Qwen Code, dsh, any ACP agent) | `tenaz-pi` (Pi) |
+| | `tenaz-acp` (fx, OpenCode, Qwen Code, dsh, Codex's adapter, any ACP agent) | `tenaz-pi` (Pi) |
 |---|---|---|
 | Transport | ACP over the agent's stdio, via `agent-client-protocol` | Pi's RPC: one JSON object per LF-terminated line on stdin and stdout |
-| Per session | the agent's configuration written for the session's model in its own `HOME` (ADR 0019; Qwen Code also gets the model on its command line), then `initialize`, `session/new`. Each agent is one `AgentProfile` (`crates/acp/src/agent.rs`, ADR 0027): its configuration, command line and environment; the launch, the wrapper and the configuration step are shared | `pi --mode rpc --session-dir DIR|--no-session --model P/ID (the session role's model) --thinking L (the session role's level) --tools read,bash,write,edit,grep,find,ls --no-mcp --no-extensions --no-skills [--skill DIR...] --approve --offline` |
+| Per session | the agent's configuration written for the session's model in its own `HOME` (ADR 0019; Qwen Code also gets the model on its command line; Codex's adapter keeps the user's `HOME` and gets its model in `CODEX_CONFIG`, a variable set for that session's process only, ADR 0054), then `initialize`, `session/new`. Each agent is one `AgentProfile` (`crates/acp/src/agent.rs`, ADR 0027): its configuration, command line and environment; the launch, the wrapper and the configuration step are shared | `pi --mode rpc --session-dir DIR|--no-session --model P/ID (the session role's model) --thinking L (the session role's level) --tools read,bash,write,edit,grep,find,ls --no-mcp --no-extensions --no-skills [--skill DIR...] --approve --offline` |
 | Prompt | `session/prompt` | `{"id":"prompt-N","type":"prompt","message":...}`; a `response` that is not `success` or whose disposition is `handled` becomes `PromptRejected` |
 | Steer | fx's extension: a `session/prompt` with `_meta.fx.steer: true` while a prompt runs; otherwise dropped | `{"type":"steer"}`: Pi delivers it after the current turn's tool calls |
 | Abort | `session/cancel` | `clear_queue` then `abort`; `agent_settled {aborted:true}` follows |
 | Usage per request | from the engine proxy's observation feed | from Pi's `message_end.message.usage` (input, output, cacheRead, cacheWrite) |
 | Permissions | `request_permission`, answered by the runner | none: Pi's built-in tools run unasked in RPC mode |
 | Raw log | the translated events, one JSON line each; the reasoning text goes to `<label>.thinking.md` | Pi's own stdout lines, verbatim |
-| Usage limit | an error the agent answered with that its profile's `usage_limit` reads as one becomes `QuotaExhausted` (ADR 0054); no profile reads one yet | none: Pi is never unmetered |
+| Usage limit | an error the agent answered with that its profile's `usage_limit` reads as one becomes `QuotaExhausted` (ADR 0054); Codex's adapter answers -32003 with `resetsAt` | none: Pi is never unmetered |
 | Close | end the connection, wait, kill after the grace | end stdin (Pi's orderly shutdown), wait, kill after the grace |
 | Engine path | through the proxy (usage, hold while swapping) | the `baseUrl` of the run's own agent directory (`pi-agent/models.json` in the private folder), which points at the proxy, or at the engine with `--no-proxy` |
 

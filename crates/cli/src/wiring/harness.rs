@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use tenaz_acp::agent::{self, AgentProfile};
+use tenaz_acp::codex::CodexAgent;
 use tenaz_acp::dsh::{DshAgent, DshLaunch, DshPatch};
 use tenaz_acp::fx::{FxAgent, FxLaunch, FxSettings};
 use tenaz_acp::generic::{GenericAgent, SessionFacts};
@@ -47,8 +48,9 @@ pub(super) struct HarnessInputs<'a> {
     /// isolated `HOME` (see [`user_caches`]).
     pub(super) caches: &'a [(String, String)],
     /// What each kind's agent needs of the machine: its key variables are
-    /// left out of its environment (ADR 0054). [`AgentHost::of`], but in tests.
-    pub(super) agent_host: fn(HarnessKind) -> AgentHost,
+    /// left out of its environment (ADR 0054). [`AgentHost::of`] for the
+    /// user, but in tests.
+    pub(super) agent_host: &'a dyn Fn(HarnessKind) -> AgentHost,
 }
 
 impl HarnessInputs<'_> {
@@ -136,6 +138,7 @@ pub(super) fn build_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dy
         HarnessKind::Qwen => qwen_harness(inputs),
         HarnessKind::Dsh => dsh_harness(inputs),
         HarnessKind::Acp => generic_harness(inputs),
+        HarnessKind::Codex => codex_harness(inputs),
     }
 }
 
@@ -308,6 +311,20 @@ fn generic_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness
             mcp_servers: inputs.mcp_endpoints.to_vec(),
         },
         wrapper: inputs.wrapper.to_vec(),
+    };
+    inputs.warn_no_skills();
+    inputs.acp_agent(Arc::new(agent), None)
+}
+
+/// Codex CLI's ACP adapter, signed in by the user (ADR 0054): it keeps
+/// the user's `HOME` and its sign-in there, talks to `OpenAI` past the
+/// proxy, and is offered the run's MCP servers in `session/new`. It takes
+/// no skills.
+fn codex_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> {
+    let agent = CodexAgent {
+        binary: inputs.options.bin.clone(),
+        wrapper: inputs.wrapper.to_vec(),
+        mcp: inputs.mcp_endpoints.to_vec(),
     };
     inputs.warn_no_skills();
     inputs.acp_agent(Arc::new(agent), None)
@@ -506,7 +523,10 @@ mod tests {
             feed: &feed,
             wrapper: extras.wrapper,
             caches: extras.caches,
-            agent_host: extras.agent_host.unwrap_or(AgentHost::of),
+            agent_host: &|kind| match extras.agent_host {
+                Some(of) => of(kind),
+                None => AgentHost::of(kind, &tenaz_core::agent_host::UserHome::default()),
+            },
         })
     }
 
@@ -626,19 +646,28 @@ mod tests {
         assert_eq!(key_seen(Some(Role::Builder)).await, inherited);
     }
 
-    /// Pi and the fake have no figure of their own to report: a hand-edited
-    /// `run.json` that runs one unmetered is refused (ADR 0054).
+    /// Pi and the fake have no figure of their own to report, and Codex
+    /// is never seen by the proxy: a hand-edited `run.json` that runs one
+    /// of the first unmetered, or Codex metered, is refused (ADR 0054).
     #[test]
     fn only_an_acp_agent_runs_unmetered() {
         let dir = tempfile::tempdir().unwrap();
-        let build = |kind| {
+        let build_metered = |kind, metered: bool| {
             let extras = Extras {
                 role_harnesses: &[(Role::Reviewer, kind)],
-                unmetered: true,
+                unmetered: !metered,
                 ..Extras::default()
             };
             build_with(dir.path(), HarnessKind::Qwen, &extras).map(|_| ())
         };
+        let build = |kind| build_metered(kind, false);
+        assert_eq!(
+            build_metered(HarnessKind::Codex, true)
+                .unwrap_err()
+                .to_string(),
+            "run.json: codex is always unmetered; it talks to its vendor, not the proxy"
+        );
+        assert!(build(HarnessKind::Codex).is_ok());
         assert_eq!(
             build(HarnessKind::Pi).unwrap_err().to_string(),
             "run.json: pi cannot run unmetered; only an ACP agent can"
@@ -726,14 +755,16 @@ mod tests {
 
     /// The program the wrapper starts for `kind` in a project in `dir`, or
     /// `None` for a harness that is not an ACP agent. A new harness kind
-    /// must answer here, and be added to the list in the test below.
+    /// must answer here.
     fn acp_program(kind: HarnessKind, dir: &Path) -> Option<String> {
         match kind {
             // fx starts through Tenaz's own shim.
             HarnessKind::Fx => Some(std::env::current_exe().unwrap().display().to_string()),
-            HarnessKind::OpenCode | HarnessKind::Qwen | HarnessKind::Dsh | HarnessKind::Acp => {
-                Some(dir.join("no-such-agent").display().to_string())
-            }
+            HarnessKind::OpenCode
+            | HarnessKind::Qwen
+            | HarnessKind::Dsh
+            | HarnessKind::Acp
+            | HarnessKind::Codex => Some(dir.join("no-such-agent").display().to_string()),
             HarnessKind::Pi | HarnessKind::Fake => None,
         }
     }
@@ -743,17 +774,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn every_acp_agent_starts_through_the_wrapper() {
-        // Every kind, so that acp_program decides for each one.
-        let kinds = [
-            HarnessKind::Fx,
-            HarnessKind::Pi,
-            HarnessKind::OpenCode,
-            HarnessKind::Qwen,
-            HarnessKind::Dsh,
-            HarnessKind::Acp,
-            HarnessKind::Fake,
-        ];
-        for kind in kinds {
+        for kind in HarnessKind::ALL {
             let dir = tempfile::tempdir().unwrap();
             let Some(program) = acp_program(kind, dir.path()) else {
                 continue;

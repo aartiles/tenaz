@@ -335,6 +335,46 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
 4. The Codex profile and the sign-in check's port and fake. A real run
    with Codex as the reviewer while a local model builds, written up in
    `docs/COMPATIBILITY.md`.
+   Codex CLI has no ACP mode of its own (rust-v0.176.0, read on
+   2026-12-10); its adapter is `codex-acp`
+   (`@agentclientprotocol/codex-acp` 2.13.0, which bundles Codex; Zed's
+   is archived). The adapter takes no configuration flags: it reads the
+   session's settings from `CODEX_CONFIG` (a JSON object) and its
+   starting mode from `INITIAL_AGENT_MODE`. So the profile gives each
+   session's process both (`AgentProfile::session_env`): the session's
+   model id and reasoning effort (the role's level, else the run's;
+   `max` is Codex's `xhigh`; `off`, or a word Codex would refuse, leaves
+   Codex's own), and the mode `read-only`, where Codex's
+   sandbox lets it write nothing and every write and command is asked
+   over ACP; there is no
+   `--codex-args`. Roles on Codex on different models share one harness
+   this way. `HarnessKind::Codex` is a role's kind only:
+   `--harness` does not take it, and `init` refuses a Codex role
+   without `--model-for` and `--context-window-for`, with
+   `--endpoint-for`, and a run with every role on it, and warns for the
+   builder (`role_harnesses::check_subscriptions`). Its model is named
+   `codex/<id>`. What it needs of the machine is `~/.codex`, or an
+   absolute `CODEX_HOME` (`agent_host::UserHome`), as its state folder,
+   its `config.toml` and `AGENTS.md` protected, never `auth.json`, and
+   `CODEX_API_KEY` and `OPENAI_API_KEY` dropped; a relative
+   `CODEX_HOME`, which Codex would read from the project, is dropped
+   too. All of that folder is writable in a sandboxed run, the sign-in
+   and the user's other sessions included: Codex writes its refreshed
+   sign-in, sessions and logs there, and narrowing it waits for a real
+   session to show which paths it needs. The run's MCP servers go in
+   `session/new` (`AgentProfile::session_mcp`). The adapter answers a
+   prompt at the usage limit with the JSON-RPC error -32003 and
+   `data.resetsAt` in RFC 3339, which its profile reads; Codex's words
+   alone, or a reset in another form, are not read until a real session
+   shows them. Its reserve is the run's `harnessReserveTokens` until a
+   real session measures Codex's own prompt. No flag turns off the
+   user's own instructions, skills and MCP servers in `~/.codex`: the
+   keys that would are not confirmed to pass through `CODEX_CONFIG`.
+   The sign-in check, the step's other half, lands as its own change;
+   until then a Codex role that is not signed in fails its first
+   session. `codex-acp` was not installed where this step was built, so
+   its real check is a known gap in `docs/COMPATIBILITY.md` (amended in
+   step 4).
 5. The Claude Code and Gemini CLI profiles, each with its terms read and
    a real run written up.
 

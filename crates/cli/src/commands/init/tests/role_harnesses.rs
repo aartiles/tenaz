@@ -68,3 +68,101 @@ fn a_role_s_harness_without_its_flag_pins_no_executable() {
     let pinned = launch(&plan(&line, None)).unwrap();
     assert!(pinned.harness_bins.is_empty());
 }
+
+/// A role on Codex needs the vendor's model and its window (each
+/// refusal is worded in core's tests); with both, `init` goes on (ADR
+/// 0054).
+#[test]
+fn a_role_on_codex_needs_its_model_and_window() {
+    let no_model = plan_error(&["--harness-for", "reviewer=codex"]);
+    assert!(
+        no_model.contains("needs --model-for reviewer=ID"),
+        "{no_model}"
+    );
+    assert_eq!(
+        plan_error(&[
+            "--harness-for",
+            "reviewer=codex",
+            "--model-for",
+            "reviewer=gpt-5.5",
+            "--context-window-for",
+            "reviewer=400000"
+        ]),
+        ""
+    );
+}
+
+/// A role on Codex talks to its vendor, never to an endpoint; another
+/// role may still have one.
+#[test]
+fn a_role_on_codex_takes_no_endpoint() {
+    // The reviewer has its model, window and endpoint.
+    let with_codex = |codex: &[&'static str]| {
+        let line: Vec<&'static str> = CLOUD_REVIEWER.iter().chain(codex).copied().collect();
+        plan_error(&line)
+    };
+    assert_eq!(
+        with_codex(&["--harness-for", "reviewer=codex"]),
+        "--endpoint-for reviewer with --harness-for reviewer=codex: codex talks to its vendor, \
+         never to an endpoint"
+    );
+    assert_eq!(
+        with_codex(&[
+            "--harness-for",
+            "split=codex",
+            "--model-for",
+            "split=gpt-5.5",
+            "--context-window-for",
+            "split=400000",
+        ]),
+        ""
+    );
+}
+
+/// Codex runs a role, never the whole run: `--harness` does not take it.
+#[test]
+fn the_run_s_harness_is_never_codex() {
+    let error = crate::Cli::try_parse_from(with(&["--harness", "codex"])).unwrap_err();
+    assert_eq!(error.kind(), clap::error::ErrorKind::InvalidValue);
+    assert!(error.to_string().contains("'codex'"), "{error}");
+}
+
+/// `init` pins a role on Codex unmetered, with the adapter's version and
+/// its model named `codex/<id>`.
+#[cfg(unix)]
+#[test]
+fn init_pins_a_role_on_codex_unmetered() {
+    let dir = tempfile::tempdir().unwrap();
+    let fx = dir.path().join("fx");
+    let adapter = dir.path().join("codex-acp");
+    tenaz_adapters::testing::write_executable(&fx, "#!/bin/sh\necho 0.0.18\n");
+    tenaz_adapters::testing::write_executable(&adapter, "#!/bin/sh\necho 2.13.0\n");
+    let (fx, adapter) = (fx.display().to_string(), adapter.display().to_string());
+    let line: Vec<&str> = BASE
+        .iter()
+        .copied()
+        .chain([
+            "--fx-bin",
+            &fx,
+            "--harness-for",
+            "reviewer=codex",
+            "--codex-bin",
+            &adapter,
+            "--model-for",
+            "reviewer=gpt-5.5",
+            "--context-window-for",
+            "reviewer=400000",
+        ])
+        .collect();
+    let config = model_config(&plan(&line, None)).unwrap();
+    let pinned = &config.role_harnesses[&Role::Reviewer];
+    assert_eq!(
+        (pinned.kind, pinned.version.as_str(), pinned.metered),
+        (HarnessKind::Codex, "2.13.0", false)
+    );
+    let model = &config.role_models[&Role::Reviewer];
+    assert_eq!(
+        (model.model.as_str(), model.context_window),
+        ("codex/gpt-5.5", 400_000)
+    );
+}

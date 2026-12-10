@@ -44,7 +44,7 @@ macOS memory probe test is ignored on other platforms.
 | `tenaz-core` | `crates/core` | Domain, ports and orchestration. No process, network or git code. |
 | `tenaz-adapters` | `crates/adapters` | git, the verify runner, macOS memory probe, notifier, engine adapters (generic, load API), the check of another endpoint's models (ADR 0049), media adapters (ComfyUI, OpenAI Images), Prometheus metrics. |
 | `tenaz-proxy` | `crates/proxy` | OpenAI-compatible reverse proxy: per-request usage, hold while swapping, engine error messages, tool-argument repair, lowered effort, replies at the output limit reported as cut. |
-| `tenaz-acp` | `crates/acp` | Harness adapter over ACP (fx and any ACP agent). |
+| `tenaz-acp` | `crates/acp` | Harness adapter over ACP (fx, Codex's adapter and any ACP agent). |
 | `tenaz-pi` | `crates/pi` | Harness adapter over Pi's `--mode rpc`. |
 | `tenaz-mcp` | `crates/mcp` | MCP server exposing media tools that take the lease. |
 | `tenaz` | `crates/cli` | The `tenaz` binary: one module per command under `src/commands/` (`init`, `run`, `status`, `watch`, `finish`, `demo`, `doctor`; `info` for `params` and `guide`, `shims` for the hidden `fx-shim` and `sandbox-exec`); `main.rs` parses and dispatches. |

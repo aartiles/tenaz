@@ -491,8 +491,38 @@ When such an agent says it reached its subscription's usage limit and
 when the limit resets, the run waits until a minute past it and reruns
 the session; with no reset, or when the waits of one session would add
 up to more than `--set quotaWaitMaxSec` (six hours by default), it
-blocks as `quota exhausted` and `tenaz run --resume` starts it again. No agent reports its limit to Tenaz yet.
+blocks as `quota exhausted` and `tenaz run --resume` starts it again.
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
+
+`--harness-for ROLE=codex` runs a role in OpenAI's Codex CLI on your own
+ChatGPT subscription, for example a reviewer while a local model builds:
+
+```bash
+npm install -g @agentclientprotocol/codex-acp
+codex login
+tenaz init --project app --model qwen3.8-27b --harness-for reviewer=codex \
+  --model-for reviewer=gpt-5.5 --context-window-for reviewer=400000
+```
+
+Tenaz starts Codex's ACP adapter (`--codex-bin` when `codex-acp` is not
+on PATH) with your own `HOME`, so it uses your sign-in; Tenaz never signs
+in, and never reads or copies `~/.codex/auth.json`. The role needs
+Codex's model id and its window; it cannot also have an `--endpoint-for`,
+and at least one role must stay on the local model. Its sessions are not
+metered: their tokens count against your subscription, not the run. Each
+session asks Tenaz before every write and command. Its thinking level
+(`--thinking-for`, else `--thinking`) is Codex's reasoning effort (`max`
+is its `xhigh`); `off` leaves Codex's own effort. The project's code
+and prompts go to OpenAI for that role. Codex may also read your own
+`~/.codex/AGENTS.md`, skills and MCP servers. Every session of a
+sandboxed run can write `~/.codex` and read your sign-in there. Codex
+starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
+per token, and without a relative `CODEX_HOME`, which it would read from
+the project. When
+Codex reports its usage limit, the run waits for the reset or blocks as
+above. Codex's terms bind this use: it runs as you, signed in by you.
+Tried only against a fake adapter so far (see Known gaps in
+[COMPATIBILITY](docs/COMPATIBILITY.md)).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and

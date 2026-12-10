@@ -23,7 +23,7 @@ use tenaz_adapters::probe_macos::MacMemoryProbe;
 use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify, Policy};
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
-use tenaz_core::agent_host::AgentHost;
+use tenaz_core::agent_host::{AgentHost, UserHome};
 use tenaz_core::cache_report::CacheReport;
 use tenaz_core::lease::{Gate, LeaseManager, LeaseTransition};
 use tenaz_core::ledger::{HarnessKind, JournalRecord, ModelConfig};
@@ -380,7 +380,7 @@ pub async fn wire(
     } else {
         base_url.clone()
     };
-    let sandbox = sandbox(project, &ledger.params, &AgentHost::for_run(config))?;
+    let sandbox = sandbox(project, &ledger.params, config)?;
     let wrapper = Sandbox::wrapper_of(sandbox.as_ref());
     let mut harness = build_harnesses(&HarnessInputs {
         project,
@@ -394,7 +394,7 @@ pub async fn wire(
         feed: &feed,
         wrapper: &wrapper,
         caches: &user_caches(),
-        agent_host: AgentHost::of,
+        agent_host: &|kind| AgentHost::of(kind, &user_home()),
     })?;
     let (verify, jobs) = runners(project, &ledger.params, sandbox.as_ref());
     if let Some(sandbox) = sandbox {
@@ -498,12 +498,12 @@ impl Sandbox {
 }
 
 /// The sandbox when the run asks for one (`sandbox` in run.json), with
-/// what the run's agents need (`agents`, ADR 0054), checked by starting a
+/// what the agents of the run `config` need (ADR 0054), checked by starting a
 /// program in it; an error when this machine cannot give one.
 fn sandbox(
     project: &Project,
     params: &RunParams,
-    agents: &AgentHost,
+    config: &ModelConfig,
 ) -> anyhow::Result<Option<Sandbox>> {
     if !params.sandbox {
         return Ok(None);
@@ -515,7 +515,7 @@ fn sandbox(
         &params.sandbox_deny_read,
     )
     .context("cannot build the sandbox policy")?
-    .with_agents(agents)
+    .with_agents(&AgentHost::for_run(config, &user_home()))
     .context(
         "cannot give the run's agents their own state in the sandbox; take it out of \
          sandboxDenyRead in the params of .tenaz/run.json",
@@ -704,6 +704,12 @@ fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials:
     proxy.request_defaults = request_defaults(ledger.params.temperature);
     proxy.effort.clone_from(&dials.effort);
     proxy.endpoints.clone_from(&dials.routes);
+}
+
+/// The user's `HOME` and the variables that move an agent's folder out of
+/// it, as this process sees them (ADR 0054).
+pub(crate) fn user_home() -> UserHome {
+    UserHome::new(std::env::home_dir(), |name| std::env::var(name).ok())
 }
 
 #[cfg(test)]

@@ -124,6 +124,9 @@ pub enum HarnessKind {
     Acp,
     /// The scripted harness, which needs no agent and no engine.
     Fake,
+    /// `OpenAI`'s Codex CLI over its ACP adapter, signed in by the user to
+    /// their subscription: a role's harness only (ADR 0054).
+    Codex,
 }
 
 impl HarnessKind {
@@ -132,9 +135,9 @@ impl HarnessKind {
     /// so a `dsh` on PATH is not taken for it.
     pub const AGENTS: [Self; 4] = [Self::Fx, Self::Pi, Self::OpenCode, Self::Qwen];
 
-    /// Every kind, in the order of `--harness`: the names an unknown
-    /// `--harness-for` value is told of. Parsing does not use it.
-    pub const ALL: [Self; 7] = [
+    /// Every kind: the names an unknown `--harness-for` value is told of,
+    /// in this order. Parsing does not use it.
+    pub const ALL: [Self; 8] = [
         Self::Fx,
         Self::Pi,
         Self::OpenCode,
@@ -142,14 +145,31 @@ impl HarnessKind {
         Self::Dsh,
         Self::Acp,
         Self::Fake,
+        Self::Codex,
     ];
+
+    /// Whether the agent talks to its vendor's own backend with the
+    /// user's sign-in to a subscription (ADR 0054): it runs one role, never
+    /// a whole run, and the proxy sees none of its requests.
+    pub fn is_subscription(self) -> bool {
+        match self {
+            Self::Codex => true,
+            Self::Fx
+            | Self::Pi
+            | Self::OpenCode
+            | Self::Qwen
+            | Self::Dsh
+            | Self::Acp
+            | Self::Fake => false,
+        }
+    }
 
     /// Whether the agent is given the user's own MCP servers (ADR 0032):
     /// Pi runs with `--no-mcp` and dsh is given no MCP server.
     pub fn takes_mcp_servers(self) -> bool {
         match self {
             Self::Pi | Self::Dsh => false,
-            Self::Fx | Self::OpenCode | Self::Qwen | Self::Acp | Self::Fake => true,
+            Self::Fx | Self::OpenCode | Self::Qwen | Self::Acp | Self::Fake | Self::Codex => true,
         }
     }
 
@@ -162,6 +182,7 @@ impl HarnessKind {
             Self::Dsh => "dsh",
             Self::Acp => "acp",
             Self::Fake => "fake",
+            Self::Codex => "codex",
         }
     }
 }
@@ -1040,7 +1061,7 @@ mod tests {
         for kind in HarnessKind::ALL {
             assert_eq!(kind.as_str().parse(), Ok(kind));
         }
-        assert_eq!("codex".parse::<HarnessKind>(), Err(()));
+        assert_eq!("claude".parse::<HarnessKind>(), Err(()));
     }
 
     #[test]
@@ -1095,6 +1116,7 @@ mod tests {
             (HarnessKind::Dsh, "dsh"),
             (HarnessKind::Acp, "acp"),
             (HarnessKind::Fake, "fake"),
+            (HarnessKind::Codex, "codex"),
         ] {
             assert_eq!(serde_json::json!(kind), name);
             assert_eq!(
@@ -1102,7 +1124,7 @@ mod tests {
                 kind
             );
         }
-        assert!(serde_json::from_str::<HarnessKind>("\"codex\"").is_err());
+        assert!(serde_json::from_str::<HarnessKind>("\"claude\"").is_err());
     }
 
     #[test]

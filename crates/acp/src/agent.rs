@@ -16,7 +16,7 @@ use tenaz_core::ports::{HarnessInfo, SessionModel, SessionSpec};
 use tenaz_core::session::UsageLimit;
 use tenaz_core::util::wrap_command;
 
-use crate::{AcpHarness, AgentEnv, ConfiguredHarness};
+use crate::{AcpHarness, AgentEnv, ConfiguredHarness, McpEndpoint};
 
 /// One ACP agent: how it starts and what it reads when it does.
 pub trait AgentProfile: Send + Sync + 'static {
@@ -34,6 +34,20 @@ pub trait AgentProfile: Send + Sync + 'static {
 
     /// The environment it starts with (its isolated `HOME`, at least).
     fn env(&self) -> Vec<(String, String)>;
+
+    /// The variables one session's process starts with besides
+    /// [`Self::env`]: for an agent that reads its settings from its
+    /// environment (Codex's adapter). None by default.
+    fn session_env(&self, _spec: &SessionSpec) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// The MCP servers offered in `session/new`: for an agent whose own
+    /// configuration Tenaz does not write (Codex's adapter). None by
+    /// default.
+    fn session_mcp(&self) -> Vec<McpEndpoint> {
+        Vec::new()
+    }
 
     /// A program and leading arguments it is started through: the sandbox
     /// launcher, when the run is sandboxed.
@@ -61,14 +75,18 @@ pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<Stri
         version,
     };
     let (program, _) = wrap_command(agent.wrapper(), agent.program(), Vec::new());
-    let env = AgentEnv::new(agent.env(), key_vars);
+    let per_session = agent.clone();
+    let env = AgentEnv::new(agent.env(), key_vars)
+        .with_session(Arc::new(move |spec| per_session.session_env(spec)));
     let limits = agent.clone();
+    let mcp = agent.session_mcp();
     AcpHarness::subprocess_with(
         info,
         program,
         Arc::new(move |spec| wrap_command(agent.wrapper(), agent.program(), agent.args(spec)).1),
         env,
     )
+    .with_mcp_servers(mcp)
     .with_usage_limit(Arc::new(move |error| limits.usage_limit(error)))
 }
 

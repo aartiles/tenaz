@@ -54,6 +54,62 @@ pub enum RoleHarnessError {
         HARNESS.name
     )]
     FakeRun,
+    #[error(
+        "{} puts every role on a subscription agent; the run's --harness must run at least one \
+         on the local model",
+        HARNESS.name
+    )]
+    EverySubscription,
+    #[error("{} {role}={kind} needs --model-for {role}=ID, the id {kind} knows the model by", HARNESS.name)]
+    NoModel { role: Role, kind: HarnessKind },
+    #[error(
+        "{} {role}={kind} needs --context-window-for {role}=N, the window of its model",
+        HARNESS.name
+    )]
+    NoWindow { role: Role, kind: HarnessKind },
+    #[error(
+        "--endpoint-for {role} with {} {role}={kind}: {kind} talks to its vendor, never to an \
+         endpoint",
+        HARNESS.name
+    )]
+    Endpoint { role: Role, kind: HarnessKind },
+}
+
+/// What a role on a subscription agent needs, from `picks` (ADR 0054):
+/// its model's vendor id and window (`--model-for`, `--context-window-for`
+/// in `models`), and no endpoint (`on_endpoint`); and at least one role
+/// left on the local model. The warning: the builder on a subscription,
+/// which spends its quota first.
+pub fn check_subscriptions(
+    picks: &BTreeMap<Role, HarnessKind>,
+    models: &BTreeMap<Role, crate::role_models::RolePick>,
+    on_endpoint: impl Fn(Role) -> bool,
+) -> Result<Option<String>, RoleHarnessError> {
+    let subscribed = |role: &Role| picks.get(role).is_some_and(|kind| kind.is_subscription());
+    if Role::ALL.iter().all(subscribed) {
+        return Err(RoleHarnessError::EverySubscription);
+    }
+    for (role, kind) in picks.iter().filter(|(role, _)| subscribed(role)) {
+        let (role, kind) = (*role, *kind);
+        let Some(pick) = models.get(&role) else {
+            return Err(RoleHarnessError::NoModel { role, kind });
+        };
+        if pick.context_window.is_none() {
+            return Err(RoleHarnessError::NoWindow { role, kind });
+        }
+        if on_endpoint(role) {
+            return Err(RoleHarnessError::Endpoint { role, kind });
+        }
+    }
+    Ok(picks
+        .get(&Role::Builder)
+        .filter(|kind| kind.is_subscription())
+        .map(|kind| {
+            format!(
+                "the builder runs in {kind}: it has the most sessions and the longest, and spends \
+                 the subscription's quota first"
+            )
+        }))
 }
 
 const HARNESS: Flag = Flag {
@@ -107,41 +163,128 @@ pub fn picks(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::role_models::RolePick;
+
+    fn model(window: Option<u64>) -> RolePick {
+        RolePick {
+            id: "gpt-5.5".into(),
+            context_window: window,
+        }
+    }
+
+    fn codex(roles: &[Role]) -> BTreeMap<Role, HarnessKind> {
+        roles.iter().map(|r| (*r, HarnessKind::Codex)).collect()
+    }
+
+    fn reviewer_with(window: Option<u64>) -> BTreeMap<Role, RolePick> {
+        BTreeMap::from([(Role::Reviewer, model(window))])
+    }
+
+    fn refused(
+        picks: &BTreeMap<Role, HarnessKind>,
+        models: &BTreeMap<Role, RolePick>,
+        on_endpoint: bool,
+    ) -> String {
+        check_subscriptions(picks, models, |_| on_endpoint)
+            .unwrap_err()
+            .to_string()
+    }
+
+    /// A role on Codex needs the vendor's model id and its window; another
+    /// kind needs neither (ADR 0054).
+    #[test]
+    fn a_subscription_role_needs_its_model_and_window() {
+        let reviewer = codex(&[Role::Reviewer]);
+        assert_eq!(
+            check_subscriptions(&reviewer, &reviewer_with(Some(400_000)), |_| false),
+            Ok(None)
+        );
+        assert_eq!(
+            refused(&reviewer, &BTreeMap::new(), false),
+            "--harness-for reviewer=codex needs --model-for reviewer=ID, the id codex knows the \
+             model by"
+        );
+        assert_eq!(
+            refused(&reviewer, &reviewer_with(None), false),
+            "--harness-for reviewer=codex needs --context-window-for reviewer=N, the window of \
+             its model"
+        );
+        let opencode = BTreeMap::from([(Role::Reviewer, HarnessKind::OpenCode)]);
+        assert_eq!(
+            check_subscriptions(&opencode, &BTreeMap::new(), |_| false),
+            Ok(None)
+        );
+    }
+
+    /// A role on Codex never talks to an endpoint; another kind may.
+    #[test]
+    fn a_subscription_role_takes_no_endpoint() {
+        assert_eq!(
+            refused(
+                &codex(&[Role::Reviewer]),
+                &reviewer_with(Some(400_000)),
+                true
+            ),
+            "--endpoint-for reviewer with --harness-for reviewer=codex: codex talks to its \
+             vendor, never to an endpoint"
+        );
+        let opencode = BTreeMap::from([(Role::Reviewer, HarnessKind::OpenCode)]);
+        assert_eq!(
+            check_subscriptions(&opencode, &BTreeMap::new(), |_| true),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_run_keeps_one_role_on_the_local_model() {
+        let models = Role::ALL
+            .iter()
+            .map(|role| (*role, model(Some(400_000))))
+            .collect();
+        let why = refused(&codex(&Role::ALL), &models, false);
+        assert!(why.contains("every role on a subscription agent"), "{why}");
+    }
+
+    /// The builder spends the quota first: `init` warns, and goes on.
+    #[test]
+    fn the_builder_on_a_subscription_is_warned_about() {
+        let models = BTreeMap::from([(Role::Builder, model(Some(400_000)))]);
+        let warned = check_subscriptions(&codex(&[Role::Builder]), &models, |_| false)
+            .unwrap()
+            .expect("a warning");
+        assert!(warned.starts_with("the builder runs in codex"), "{warned}");
+        // Another role on Codex is not warned about: see
+        // a_subscription_role_needs_its_model_and_window.
+    }
 
     fn given(pairs: &[&str]) -> Vec<String> {
         pairs.iter().map(|p| (*p).to_owned()).collect()
     }
 
+    /// Each role gets the harness it names, and two roles may name one.
     #[test]
     fn each_role_gets_the_harness_it_names() {
-        let picks = picks(
-            &given(&["reviewer=opencode", "final-reviewer=qwen"]),
-            HarnessKind::Pi,
-        )
-        .unwrap();
-        assert_eq!(
-            picks,
-            BTreeMap::from([
-                (Role::Reviewer, HarnessKind::OpenCode),
-                (Role::FinalReviewer, HarnessKind::Qwen),
-            ])
-        );
-    }
-
-    #[test]
-    fn two_roles_may_name_one_harness() {
-        let picks = picks(
-            &given(&["reviewer=opencode", "replan=opencode"]),
-            HarnessKind::Fx,
-        )
-        .unwrap();
-        assert_eq!(
-            picks,
-            BTreeMap::from([
-                (Role::Replan, HarnessKind::OpenCode),
-                (Role::Reviewer, HarnessKind::OpenCode),
-            ])
-        );
+        use HarnessKind::{OpenCode, Qwen};
+        type Pinned = &'static [(Role, HarnessKind)];
+        let cases: [(&[&str], HarnessKind, Pinned); 2] = [
+            (
+                &["reviewer=opencode", "final-reviewer=qwen"],
+                HarnessKind::Pi,
+                &[(Role::Reviewer, OpenCode), (Role::FinalReviewer, Qwen)],
+            ),
+            (
+                &["reviewer=opencode", "replan=opencode"],
+                HarnessKind::Fx,
+                &[(Role::Replan, OpenCode), (Role::Reviewer, OpenCode)],
+            ),
+        ];
+        for (pairs, run, expected) in cases {
+            assert_eq!(
+                picks(&given(pairs), run),
+                Ok(expected.iter().copied().collect()),
+                "{pairs:?}"
+            );
+        }
     }
 
     #[test]
@@ -159,10 +302,10 @@ mod tests {
                 "--harness-for: unknown role critic",
             ),
             (
-                &["reviewer=codex"],
+                &["reviewer=claude"],
                 HarnessKind::Fx,
-                "--harness-for reviewer: unknown harness codex; \
-                 harnesses: fx, pi, opencode, qwen, dsh, acp",
+                "--harness-for reviewer: unknown harness claude; \
+                 harnesses: fx, pi, opencode, qwen, dsh, acp, codex",
             ),
             (
                 &["reviewer=fx"],
@@ -181,7 +324,7 @@ mod tests {
             ),
             // A run on the scripted harness takes no pair, known or not.
             (
-                &["reviewer=codex"],
+                &["reviewer=claude"],
                 HarnessKind::Fake,
                 "--harness-for with --harness fake",
             ),

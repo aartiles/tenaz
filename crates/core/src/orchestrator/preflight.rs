@@ -399,7 +399,9 @@ fn details(harness: HarnessKind) -> &'static str {
         | HarnessKind::Qwen
         | HarnessKind::Dsh
         | HarnessKind::Acp
-        | HarnessKind::Fake => ".tenaz/run.json \"preflight\"",
+        | HarnessKind::Fake
+        // Never the run's harness: the preflight never runs in it.
+        | HarnessKind::Codex => ".tenaz/run.json \"preflight\"",
     }
 }
 

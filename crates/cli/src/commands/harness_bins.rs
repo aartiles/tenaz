@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 
 use tenaz_core::ledger::HarnessKind;
 
-/// `--fx-bin`, `--pi-bin`, `--opencode-bin`, `--qwen-bin`, `--dsh-bin`
-/// and `--acp-bin`. `run` uses
+/// `--fx-bin`, `--pi-bin`, `--opencode-bin`, `--qwen-bin`, `--dsh-bin`,
+/// `--acp-bin` and `--codex-bin`. `run` uses
 /// the one pinned at `init` when its flag is not given.
 #[derive(clap::Args, Clone, Debug, Default)]
 pub(crate) struct HarnessBins {
@@ -34,6 +34,27 @@ pub(crate) struct HarnessBins {
     /// run uses the pinned one unless this is given.
     #[arg(long = "acp-bin", value_name = "ACP_BIN")]
     pub(crate) acp: Option<PathBuf>,
+    /// Codex CLI's ACP adapter, for a role run in Codex (default:
+    /// codex-acp on PATH); init pins it, and run uses the pinned one
+    /// unless this is given (ADR 0054).
+    #[arg(long = "codex-bin", value_name = "CODEX_BIN")]
+    pub(crate) codex: Option<PathBuf>,
+}
+
+/// The program started for `kind` when no executable is given: its own
+/// name, but Codex's ACP adapter for Codex, since Codex CLI itself speaks
+/// no ACP.
+pub(crate) fn default_program(kind: HarnessKind) -> &'static str {
+    match kind {
+        HarnessKind::Codex => "codex-acp",
+        HarnessKind::Fx
+        | HarnessKind::Pi
+        | HarnessKind::OpenCode
+        | HarnessKind::Qwen
+        | HarnessKind::Dsh
+        | HarnessKind::Acp
+        | HarnessKind::Fake => kind.as_str(),
+    }
 }
 
 impl HarnessBins {
@@ -46,12 +67,13 @@ impl HarnessBins {
             HarnessKind::Qwen => self.qwen.as_deref(),
             HarnessKind::Dsh => self.dsh.as_deref(),
             HarnessKind::Acp => self.acp.as_deref(),
+            HarnessKind::Codex => self.codex.as_deref(),
             HarnessKind::Fake => None,
         }
     }
 
     /// Each flag's name and the path it was given, for a command line.
-    pub(crate) fn flags(&self) -> [(&'static str, Option<String>); 6] {
+    pub(crate) fn flags(&self) -> [(&'static str, Option<String>); 7] {
         let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string());
         [
             ("fx-bin", path(&self.fx)),
@@ -60,6 +82,20 @@ impl HarnessBins {
             ("qwen-bin", path(&self.qwen)),
             ("dsh-bin", path(&self.dsh)),
             ("acp-bin", path(&self.acp)),
+            ("codex-bin", path(&self.codex)),
         ]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without an executable given, each kind starts its own name, but
+    /// Codex its ACP adapter.
+    #[test]
+    fn codex_starts_its_adapter_by_default() {
+        assert_eq!(default_program(HarnessKind::Codex), "codex-acp");
+        assert_eq!(default_program(HarnessKind::OpenCode), "opencode");
     }
 }

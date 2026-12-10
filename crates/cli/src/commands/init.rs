@@ -63,17 +63,21 @@ impl HarnessArg {
 }
 
 /// The flag that names `kind`: a detected agent as the wizard writes it
-/// back as flags.
-impl From<HarnessKind> for HarnessArg {
-    fn from(kind: HarnessKind) -> Self {
+/// back as flags. A subscription agent has none: it runs a role, never a
+/// whole run (ADR 0054).
+impl TryFrom<HarnessKind> for HarnessArg {
+    type Error = HarnessKind;
+
+    fn try_from(kind: HarnessKind) -> Result<Self, HarnessKind> {
         match kind {
-            HarnessKind::Fx => Self::Fx,
-            HarnessKind::Pi => Self::Pi,
-            HarnessKind::OpenCode => Self::OpenCode,
-            HarnessKind::Qwen => Self::Qwen,
-            HarnessKind::Dsh => Self::Dsh,
-            HarnessKind::Acp => Self::Acp,
-            HarnessKind::Fake => Self::Fake,
+            HarnessKind::Fx => Ok(Self::Fx),
+            HarnessKind::Pi => Ok(Self::Pi),
+            HarnessKind::OpenCode => Ok(Self::OpenCode),
+            HarnessKind::Qwen => Ok(Self::Qwen),
+            HarnessKind::Dsh => Ok(Self::Dsh),
+            HarnessKind::Acp => Ok(Self::Acp),
+            HarnessKind::Fake => Ok(Self::Fake),
+            HarnessKind::Codex => Err(kind),
         }
     }
 }
@@ -101,8 +105,9 @@ pub(crate) struct InitArgs {
     #[arg(long, value_enum)]
     pub(crate) harness: Option<HarnessArg>,
     /// Another harness for one role, `ROLE=HARNESS` (repeatable; not the
-    /// run's --harness, not fake); give its executable with its --*-bin
-    /// flag (ADR 0054).
+    /// run's --harness, not fake; codex runs Codex CLI on your own
+    /// subscription); give its executable with its --*-bin flag (ADR
+    /// 0054).
     #[arg(long = "harness-for", value_name = "ROLE=HARNESS")]
     pub(crate) harnesses_for: Vec<String>,
     #[command(flatten)]
@@ -396,6 +401,7 @@ impl InitPlan {
         if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
             anyhow::bail!("{why}");
         }
+        check_subscriptions(&role_harnesses, &role_picks, &endpoints)?;
         for (name, endpoint) in endpoints.declared() {
             tenaz_proxy::check_endpoint_url(name, &endpoint.url)?;
         }
@@ -432,6 +438,23 @@ impl InitPlan {
             args,
         })
     }
+}
+
+/// Refuses a role on a subscription agent without its model and window
+/// or with an endpoint, or every role on one, and warns for the builder
+/// on one (ADR 0054).
+fn check_subscriptions(
+    picks: &BTreeMap<Role, HarnessKind>,
+    models: &BTreeMap<Role, RolePick>,
+    endpoints: &Endpoints,
+) -> anyhow::Result<()> {
+    let warning = role_harnesses::check_subscriptions(picks, models, |role| {
+        endpoints.for_role(role).is_some()
+    })?;
+    if let Some(warning) = warning {
+        eprintln!("warning: {warning}");
+    }
+    Ok(())
 }
 
 /// The `--mcp` servers, refused when `harness` would not see them.
@@ -592,7 +615,7 @@ fn init_at(
     let project = Project::new(placement.project_dir(given));
     let params = run_params(&plan.args)?;
     let config = model_config(&plan)?;
-    let agents = AgentHost::for_run(&config);
+    let agents = AgentHost::for_run(&config, &crate::wiring::user_home());
     check_agent_state(&params, &agents)?;
     let launch = launch(&plan)?;
     let brief = match placement {
@@ -701,9 +724,10 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
                 RoleHarness {
                     kind: *kind,
                     version,
-                    // Every kind `--harness-for` takes yet talks to the
-                    // engine through the proxy (ADR 0054).
-                    metered: true,
+                    // A subscription agent talks to its vendor past the
+                    // proxy; every other kind to the engine through it
+                    // (ADR 0054).
+                    metered: !kind.is_subscription(),
                 },
             )
         })
@@ -718,6 +742,7 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         provider: &plan.provider,
         context_window,
         input: &input,
+        harnesses: &plan.role_harnesses,
     };
     let role_listed = pi_listed.as_ref().unwrap_or(&listed);
     let known = |id: &str| role_listed.known(id, plan.args.vision);
@@ -808,7 +833,7 @@ fn pin_harness(
     if harness == HarnessKind::Acp && bin.is_none() {
         anyhow::bail!("--harness acp needs --acp-bin <command>");
     }
-    let bin = bin.unwrap_or_else(|| Path::new(harness.as_str()));
+    let bin = bin.unwrap_or_else(|| Path::new(super::harness_bins::default_program(harness)));
     let version = detect::agent_version(harness, bin)
         .with_context(|| format!("cannot run {} --version", bin.display()))?;
     let listed = match harness {
@@ -820,7 +845,8 @@ fn pin_harness(
         | HarnessKind::Qwen
         | HarnessKind::Dsh
         | HarnessKind::Acp
-        | HarnessKind::Fake => Listed::default(),
+        | HarnessKind::Fake
+        | HarnessKind::Codex => Listed::default(),
     };
     Ok((version, listed))
 }

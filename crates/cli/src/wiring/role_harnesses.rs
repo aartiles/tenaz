@@ -56,6 +56,8 @@ fn shared(config: &ModelConfig) -> Vec<(&RoleHarness, Vec<Role>)> {
 
 /// The harness `pinned` names, built with the run's inputs. Only an ACP
 /// agent can be unmetered: Pi and the fake have no figure of their own.
+/// A subscription agent is always unmetered: the proxy sees none of its
+/// requests.
 fn role_harness(
     inputs: &HarnessInputs<'_>,
     pinned: &RoleHarness,
@@ -66,17 +68,22 @@ fn role_harness(
             pinned.kind
         );
     }
+    if pinned.metered && pinned.kind.is_subscription() {
+        anyhow::bail!(
+            "run.json: {} is always unmetered; it talks to its vendor, not the proxy",
+            pinned.kind
+        );
+    }
     let config = ModelConfig {
         harness: pinned.kind,
         harness_version: pinned.version.clone(),
         ..inputs.config.clone()
     };
     let options = HarnessOptions {
-        bin: inputs
-            .options
-            .role_bins
-            .get(&pinned.kind)
-            .map_or_else(|| PathBuf::from(pinned.kind.as_str()), Clone::clone),
+        bin: inputs.options.role_bins.get(&pinned.kind).map_or_else(
+            || PathBuf::from(crate::commands::harness_bins::default_program(pinned.kind)),
+            Clone::clone,
+        ),
         fx_args: inputs.options.fx_args.clone(),
         acp_args: inputs.options.acp_args.clone(),
         role_bins: BTreeMap::new(),

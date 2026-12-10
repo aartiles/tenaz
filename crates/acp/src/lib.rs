@@ -6,6 +6,7 @@
 
 pub mod agent;
 pub mod caches;
+pub mod codex;
 pub mod dsh;
 pub mod fx;
 pub mod generic;
@@ -40,24 +41,63 @@ pub type ArgsFor = Arc<dyn Fn(&SessionSpec) -> Vec<String> + Send + Sync>;
 pub type UsageLimitCheck =
     Arc<dyn Fn(&agent_client_protocol::Error) -> Option<UsageLimit> + Send + Sync>;
 
-/// The environment an agent starts with: the variables it is given, and
-/// the inherited ones it starts without (its vendor's API keys, ADR 0054)
-/// besides the ones every process is started without (ADR 0049).
-#[derive(Clone, Debug, Default)]
+/// The variables one session's agent process is given besides the ones
+/// every session's is ([`agent::AgentProfile::session_env`]).
+pub type SessionEnv = Arc<dyn Fn(&SessionSpec) -> Vec<(String, String)> + Send + Sync>;
+
+/// The environment an agent starts with: the variables it is given, for
+/// every session and for each one, and the inherited ones it starts
+/// without (its vendor's API keys, ADR 0054) besides the ones every
+/// process is started without (ADR 0049).
+#[derive(Clone, Default)]
 pub struct AgentEnv {
     set: Vec<(String, String)>,
+    per_session: Option<SessionEnv>,
     unset: Vec<String>,
+}
+
+impl std::fmt::Debug for AgentEnv {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AgentEnv")
+            .field("set", &self.set)
+            .field("per_session", &self.per_session.is_some())
+            .field("unset", &self.unset)
+            .finish()
+    }
 }
 
 impl AgentEnv {
     /// The variables `set`, without the inherited ones `unset`; a name in
     /// both is set: `env -u` would remove it too.
     pub fn new(set: Vec<(String, String)>, unset: Vec<String>) -> Self {
-        let unset = unset
-            .into_iter()
-            .filter(|name| !set.iter().any(|(given, _)| given == name))
+        Self {
+            set,
+            per_session: None,
+            unset,
+        }
+    }
+
+    /// The same, with the variables `per_session` gives each session.
+    #[must_use]
+    pub fn with_session(mut self, per_session: SessionEnv) -> Self {
+        self.per_session = Some(per_session);
+        self
+    }
+
+    /// The variables the session `spec` is started with, and the
+    /// inherited ones it starts without: none that it is given.
+    fn for_session(&self, spec: &SessionSpec) -> (Vec<(String, String)>, Vec<String>) {
+        let mut vars = self.set.clone();
+        if let Some(per_session) = &self.per_session {
+            vars.extend(per_session(spec));
+        }
+        let unset = self
+            .unset
+            .iter()
+            .filter(|name| !vars.iter().any(|(given, _)| given == *name))
+            .cloned()
             .collect();
-        Self { set, unset }
+        (vars, unset)
     }
 }
 
@@ -129,21 +169,21 @@ impl AcpHarness {
         args_for: ArgsFor,
         env: AgentEnv,
     ) -> Self {
-        let AgentEnv { set: env, unset } = env;
         let command = command.into();
         let connector: Connector = Arc::new(move |spec: &SessionSpec| {
+            let (vars, unset) = env.for_session(spec);
             // The library cannot remove an inherited variable: `env -u`
             // leaves the keys out (ADRs 0049, 0054). An agent that is not
             // found is started as it is, to fail as a spawn and start nothing.
             let wrapper = tenaz_core::child_env::env_wrapper_without(&unset);
             let found = (!wrapper.is_empty())
-                .then(|| located(&command, &env))
+                .then(|| located(&command, &vars))
                 .flatten();
             let (program, args) = match found {
                 Some(found) => tenaz_core::util::wrap_command(&wrapper, &found, args_for(spec)),
                 None => (command.clone(), args_for(spec)),
             };
-            let config = AcpAgentConfig::new(program).args(args).envs(env.clone());
+            let config = AcpAgentConfig::new(program).args(args).envs(vars);
             let agent = AcpAgent::new(config);
             let agent = match spec.stderr_log.clone() {
                 Some(log) => agent.with_debug(move |line, direction| {
@@ -309,7 +349,9 @@ pub fn compaction_prompt(harness: HarnessKind) -> Option<&'static str> {
         | HarnessKind::Pi
         | HarnessKind::OpenCode
         | HarnessKind::Acp
-        | HarnessKind::Fake => None,
+        | HarnessKind::Fake
+        // Its requests never reach the proxy (ADR 0054).
+        | HarnessKind::Codex => None,
     }
 }
 
@@ -422,6 +464,40 @@ mod tests {
     use tenaz_adapters::testing::write_executable;
 
     use super::*;
+
+    /// A variable a session is given is never also removed, whether every
+    /// session or that one alone is given it: `env -u` would remove it.
+    #[test]
+    fn a_session_starts_with_every_variable_it_is_given() {
+        let spec = SessionSpec {
+            label: "001-builder-T001".into(),
+            role: None,
+            cwd: "/p".into(),
+            persist_dir: None,
+            raw_log: None,
+            thinking_log: None,
+            stderr_log: None,
+            model: SessionModel {
+                name: "codex/gpt-5.5".into(),
+                id: "gpt-5.5".into(),
+                context_window: 400_000,
+                supports_images: false,
+                thinking: None,
+            },
+        };
+        let var = |name: &str| (name.to_owned(), "1".to_owned());
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let env = AgentEnv::new(vec![var("ALWAYS")], names(&["ALWAYS", "PER", "KEY"]))
+            .with_session(Arc::new(move |spec: &SessionSpec| {
+                vec![("PER".to_owned(), spec.model.id.clone())]
+            }));
+        let (vars, unset) = env.for_session(&spec);
+        assert_eq!(
+            vars,
+            [var("ALWAYS"), ("PER".to_owned(), "gpt-5.5".to_owned())]
+        );
+        assert_eq!(unset, ["KEY"]);
+    }
 
     #[test]
     fn the_pinned_skills_replace_those_of_an_earlier_run() {

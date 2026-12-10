@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::ledger::HarnessKind;
 use crate::ports::SessionModel;
 use crate::role::Role;
 
@@ -244,6 +245,8 @@ pub struct RunDefaults<'a> {
     pub provider: &'a str,
     pub context_window: u64,
     pub input: &'a [String],
+    /// The harness each role runs in, when not the run's (`--harness-for`).
+    pub harnesses: &'a BTreeMap<Role, HarnessKind>,
 }
 
 /// What the harness's own configuration says of a model, when it says
@@ -254,7 +257,9 @@ pub struct Known {
     pub input: Option<Vec<String>>,
 }
 
-/// The models to pin: each pick under the run's provider. Its window is
+/// The models to pin: each pick under the run's provider, or under its
+/// subscription agent (`codex/<id>`) for a role that runs in one (ADR
+/// 0054), since that agent serves it, not the run's engine. Its window is
 /// the flag's, else what `known` says of its model, else the run's; its
 /// inputs are what `known` says, else the run's: a role's model is taken
 /// to read images when the run's does.
@@ -267,8 +272,13 @@ pub fn pin(
         .iter()
         .map(|(role, pick)| {
             let known = known(&pick.id);
+            let provider = run
+                .harnesses
+                .get(role)
+                .filter(|kind| kind.is_subscription())
+                .map_or(run.provider, |kind| kind.as_str());
             let model = RoleModel {
-                model: format!("{}/{}", run.provider, pick.id),
+                model: format!("{provider}/{}", pick.id),
                 id: pick.id.clone(),
                 context_window: pick
                     .context_window
@@ -455,6 +465,7 @@ mod tests {
                 provider: "sushi",
                 context_window: 131_072,
                 input: &input,
+                harnesses: &BTreeMap::new(),
             },
             |_| Known::default(),
         );
@@ -487,6 +498,7 @@ mod tests {
             provider: "sushi",
             context_window: 131_072,
             input: &input,
+            harnesses: &BTreeMap::new(),
         };
         let text = vec!["text".to_owned()];
         let known = |id: &str| match id {
@@ -508,5 +520,28 @@ mod tests {
                 (Role::Replan, (131_072, input.clone())),
             ])
         );
+    }
+
+    /// A role on a subscription agent names its model after that agent,
+    /// which serves it; a role on another harness keeps the run's provider.
+    #[test]
+    fn a_model_a_subscription_agent_serves_is_named_after_it() {
+        let picks = BTreeMap::from([
+            (Role::Reviewer, pick("gpt-5.5", Some(400_000))),
+            (Role::Split, pick("C", None)),
+        ]);
+        let harnesses = BTreeMap::from([
+            (Role::Reviewer, HarnessKind::Codex),
+            (Role::Split, HarnessKind::OpenCode),
+        ]);
+        let run = RunDefaults {
+            provider: "sushi",
+            context_window: 131_072,
+            input: &[],
+            harnesses: &harnesses,
+        };
+        let pinned = pin(&picks, run, |_| Known::default());
+        assert_eq!(pinned[&Role::Reviewer].model, "codex/gpt-5.5");
+        assert_eq!(pinned[&Role::Split].model, "sushi/C");
     }
 }

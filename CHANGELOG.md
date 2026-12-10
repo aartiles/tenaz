@@ -33,8 +33,8 @@ uses [Semantic Versioning](https://semver.org/).
   sandboxed run lets every session write, its configuration files,
   which the sandbox protects, and its vendor's API key variables, which
   that agent alone starts without. `init` names the folders, and `init`
-  and `tenaz run` refuse a `sandboxDenyRead` that would hide one. No
-  kind needs any of it yet, so no run changes. Tested with fakes only.
+  and `tenaz run` refuse a `sandboxDenyRead` that would hide one. Only
+  Codex needs any (see below). Tested with fakes only.
 - A run waits out a subscription agent's usage limit (ADR 0054, step 3).
   When an agent says its limit is reached and when it resets, the run
   waits until then plus a minute and reruns the session, counting no
@@ -43,8 +43,26 @@ uses [Semantic Versioning](https://semver.org/).
   given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
   default, for one session's waits in all), the run blocks as
   `quota exhausted: <role> on <kind>`; `tenaz run --resume` starts it
-  again. `tenaz watch` shows the limit. No agent's profile reads a usage
-  limit yet, so no run changes. Tested with fakes only.
+  again. `tenaz watch` shows the limit. Codex's profile is the first to
+  read one (see below). Tested with fakes only.
+- `tenaz init --harness-for ROLE=codex` runs a role in `OpenAI`'s Codex
+  CLI on the user's own ChatGPT subscription (ADR 0054, step 4),
+  through its ACP adapter `codex-acp` (`@agentclientprotocol/codex-acp`;
+  `--codex-bin` when it is not on PATH). The role needs `--model-for`
+  with Codex's model id and `--context-window-for`; `init` refuses an
+  `--endpoint-for` on it, `--harness codex`, and a run with every role
+  on Codex, and warns when the builder is on it. Its sessions are
+  unmetered: Codex keeps the user's `HOME` and sign-in in `~/.codex`
+  (or `CODEX_HOME`), which a sandboxed run lets every session write,
+  with `config.toml` and `AGENTS.md` there protected, and starts
+  without `CODEX_API_KEY` and `OPENAI_API_KEY` (and a relative
+  `CODEX_HOME`, which Codex would read from the project). Each session
+  starts the adapter in its `read-only` mode, so every write and command
+  is asked over ACP, with its model in `CODEX_CONFIG`; the run's MCP
+  servers are offered in `session/new`. The adapter's usage-limit error (-32003,
+  with `resetsAt`) makes the run wait or block as step 3 does. Tested
+  with a fake adapter only: `codex-acp` was not installed here (see
+  Known gaps in `docs/COMPATIBILITY.md`).
 
 - `tenaz init --final-cycles N` sets how many final reviews the run may
   take before it ends with gaps: the `maxFinalCycles` parameter (2 by
