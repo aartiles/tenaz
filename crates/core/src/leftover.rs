@@ -9,7 +9,7 @@
 //! a process group of its own (`setsid` makes it lead one; a shell's `&`
 //! job does not) or was left in a group whose leader is gone (as a
 //! command an agent's shell ran in a session of its own leaves; never
-//! Tenaz's own group, ADR 0050), its parent is one of those adopters or
+//! Tenaz's own group, ADR 0051), its parent is one of those adopters or
 //! a member of the command's own group, it has no controlling terminal,
 //! it runs as the same user as Tenaz, and its working directory is
 //! inside the project.
@@ -231,7 +231,7 @@ fn round_up(time: Duration) -> Duration {
 /// own, as `setsid` makes it, or `leader_gone` says its group's leader
 /// is gone. Pi runs each shell command in a session of its own; a
 /// browser a check started there and never stopped stays in that group
-/// once the shell exits (ADR 0050).
+/// once the shell exits (ADR 0051).
 fn cut_loose(row: &ProcessRow, leader_gone: impl Fn(u32) -> bool) -> bool {
     (row.pgid == row.pid || leader_gone(row.pgid)) && !row.terminal && row.name != NEVER_STOPPED
 }
@@ -446,7 +446,7 @@ mod tests {
     /// The Pocket Roads run of 2026-12-09: Pi ran a check in a shell of
     /// its own session (group 900), the check started headless Chrome
     /// and exited without stopping it, and the shell exited. Chrome was
-    /// adopted by launchd, still in the shell's group (ADR 0050).
+    /// adopted by launchd, still in the shell's group (ADR 0051).
     #[test]
     fn what_was_left_in_a_group_whose_leader_is_gone_is_a_candidate() {
         let rows = with(vec![row(806, 1, 900, 1)]);

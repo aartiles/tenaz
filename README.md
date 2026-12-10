@@ -276,7 +276,7 @@ it best; a run takes hours.
    that has exited (`npm run dev &`), as it does what the agent leaves
    running
    ([ADR 0039](docs/adr/0039-stop-what-an-agent-session-left-running.md),
-   [ADR 0050](docs/adr/0050-stop-what-was-left-in-a-group-whose-leader-is-gone.md)).
+   [ADR 0051](docs/adr/0051-stop-what-was-left-in-a-group-whose-leader-is-gone.md)).
 
 3. From another terminal, check on it:
 

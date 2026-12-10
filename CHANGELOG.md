@@ -156,7 +156,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 - A plain `&` job started without a terminal from inside the project
   during an agent session or `verify`, by a shell that has since
-  exited, is now stopped afterwards (ADR 0050), as a `nohup setsid ...` daemon already
+  exited, is now stopped afterwards (ADR 0051), as a `nohup setsid ...` daemon already
   was. A job of a shell that still runs, or one with a terminal, is
   still left alone.
 - A session the engine held well past (over 1.25 times) a lowered
@@ -208,7 +208,7 @@ uses [Semantic Versioning](https://semver.org/).
 
 - After `verify`, a heavy job or an agent session, Tenaz also stops what
   was left running in a process group whose leader is gone, not only
-  what leads a group of its own (ADR 0050). Pi's bash tool runs each
+  what leads a group of its own (ADR 0051). Pi's bash tool runs each
   command in a session of its own; in the Pocket Roads run of
   2026-12-09 checks run there left 11 headless Chrome processes, which
   held the user's default Chrome profile until killed by hand. Rules

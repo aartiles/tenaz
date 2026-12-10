@@ -45,7 +45,7 @@ Pure modules, each unit-tested without I/O:
 | `conflict` | A builder's declared conflict with checks of done tasks, and which checks a card's `amends` may name (ADR 0009, 0018). |
 | `job` | A heavy job a builder declares, and the report of how it ran (ADR 0010). |
 | `verify` | The `verify` contract: last-line JSON, exit code, clipping; whether a builder attempt passed. |
-| `leftover` | Which processes `verify`, a heavy job or an agent session left running in a session of their own or in a group whose leader is gone, from `ps` and `lsof` output, and the sweep that stops them, sparing what the engine's own commands started (ADR 0031, ADR 0039, ADR 0050). |
+| `leftover` | Which processes `verify`, a heavy job or an agent session left running in a session of their own or in a group whose leader is gone, from `ps` and `lsof` output, and the sweep that stops them, sparing what the engine's own commands started (ADR 0031, ADR 0039, ADR 0051). |
 | `watchdog` | Loop, repeat, idle, big-output, context, turn, compaction, tool-time, provider-error and outside-write rules; emits steer, abort or interrupt (stop the turn, prompt again). |
 | `novelty` | Whether a tool call reads something new for the idle rule: a read tool's new arguments, or a path a shell command or another tool's `path` names for the first time (ADR 0029). |
 | `mcp_servers` | The user's own MCP servers (`--mcp name=url`): parsing them, and which harnesses are given them (ADR 0032). |
@@ -90,7 +90,7 @@ and the crates above it. `tenaz-adapters` has a `testing` feature too:
 `tenaz-acp`'s tests use it too. `tenaz-adapters`' private `process`
 module starts and stops the process groups that `verify` and heavy jobs
 run in, and what they left in a session of their own or in a group
-whose leader is gone (ADR 0031, ADR 0050). Its
+whose leader is gone (ADR 0031, ADR 0051). Its
 `swept` module wraps the run's harness so that the same search runs when
 each agent session is closed, and `engine::spans` notes when the generic
 engine's own commands ran, so what they started is spared (ADR 0039).

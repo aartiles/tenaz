@@ -1,4 +1,4 @@
-# ADR 0050: Stop what was left in a group whose leader is gone
+# ADR 0051: Stop what was left in a group whose leader is gone
 
 Status: accepted, 2026-12-10. Amends ADR 0031 and ADR 0039, which left
 such a process alone.

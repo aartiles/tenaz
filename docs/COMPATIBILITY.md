@@ -349,7 +349,7 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 - **What verify or an agent session leaves in a session of its own is
   found by its age, group, parent and directory** (ADR 0031, ADR 0039,
-  ADR 0050). A process `verify`, a heavy job or an agent session
+  ADR 0051). A process `verify`, a heavy job or an agent session
   started is stopped afterwards only if it was born while the command
   or the session ran, leads a process group of its own or was left in
   a group whose leader is gone (not Tenaz's own), pid 1 or a `systemd`

@@ -225,7 +225,7 @@ mod tests {
 
     /// A check run in a session of its own starts a browser, here a
     /// `sleep`, and exits without stopping it: the check's grandchild is
-    /// left in a group whose leader is gone, and is stopped (ADR 0050).
+    /// left in a group whose leader is gone, and is stopped (ADR 0051).
     #[tokio::test]
     async fn stops_the_grandchild_a_check_left_in_a_group_whose_leader_is_gone() {
         use crate::testing::{KillOnDrop, gone_within, orphaned_sleep};

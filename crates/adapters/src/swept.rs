@@ -17,7 +17,7 @@ use crate::process::{Left, sweep};
 
 /// Wraps a harness: once one of its sessions is closed, what was born
 /// since it opened, from its working directory, in a session of its own
-/// or in a group whose leader is gone (ADR 0050), is stopped, except
+/// or in a group whose leader is gone (ADR 0051), is stopped, except
 /// what was born while one of the engine's commands in `spared` ran.
 pub struct SweptHarness {
     inner: Arc<dyn Harness>,
@@ -263,7 +263,7 @@ mod tests {
     /// tool, in a session of its own, and the check left headless Chrome
     /// running when it failed. Here the check's `sleep`, left in the
     /// group of the shell that ran it, is gone once the session is
-    /// closed (ADR 0050).
+    /// closed (ADR 0051).
     #[tokio::test]
     async fn stops_what_a_command_of_the_session_left_in_its_group() {
         let project = tempfile::tempdir().unwrap();

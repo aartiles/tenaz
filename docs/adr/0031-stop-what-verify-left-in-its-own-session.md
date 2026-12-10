@@ -109,7 +109,7 @@ dependency.
   No real run has used this yet.
 - (2026-12-10) A process left in a group whose leader is gone, such as
   the job of a shell that has exited, is now stopped too, unless the
-  group is Tenaz's own (ADR 0050). The paragraph above that leaves
+  group is Tenaz's own (ADR 0051). The paragraph above that leaves
   alone a job that "stays in its shell's group, even once its shell has
   exited" no longer holds for one without a terminal.
 - (2026-11-13) Tenaz and the processes above it are never stopped. A

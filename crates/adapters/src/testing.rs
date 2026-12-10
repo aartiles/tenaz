@@ -70,7 +70,7 @@ pub fn detached_sleep(pidfile: &Path) -> String {
 /// of its own; the command starts `sleep 30` without detaching it and
 /// exits, as a check that starts a browser and exits without stopping
 /// it. The `sleep` is left, adopted, in a group whose leader is gone
-/// (ADR 0050). Its pid is in `pidfile` once the lines end, written only
+/// (ADR 0051). Its pid is in `pidfile` once the lines end, written only
 /// once `sleep` runs: the pipe's end in the child closes when it execs,
 /// and a child that cannot exec writes to it. The caveat of
 /// [`detached_sleep`] applies.
