@@ -362,12 +362,14 @@ impl RunParams {
         }
     }
 
-    /// Applies one `key=value` override, parsed like a card value.
-    pub fn apply_override(&mut self, pair: &str) -> Result<(), ParamError> {
+    /// Applies one `key=value` override, parsed like a card value, and
+    /// gives back the key it set.
+    pub fn apply_override<'a>(&mut self, pair: &'a str) -> Result<&'a str, ParamError> {
         let (key, raw) = pair
             .split_once('=')
             .ok_or_else(|| ParamError::Syntax(pair.to_owned()))?;
-        self.set(key, raw)
+        self.set(key, raw)?;
+        Ok(key)
     }
 
     /// Sets one parameter from its textual value.
@@ -566,6 +568,12 @@ mod tests {
         p.apply_override("pastReasoningTokens=100").unwrap();
         p.apply_override("keepPastReasoning=true").unwrap();
         assert_eq!(p.past_reasoning_budget(), None);
+    }
+
+    #[test]
+    fn an_override_gives_back_the_key_it_set() {
+        let mut p = RunParams::default();
+        assert_eq!(p.apply_override("maxAttempts=5"), Ok("maxAttempts"));
     }
 
     #[test]

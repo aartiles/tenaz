@@ -535,14 +535,11 @@ pub(super) fn init_from_plan(plan: InitPlan) -> anyhow::Result<()> {
 /// `--final-cycles`, which cannot be given with `--set maxFinalCycles`.
 fn run_params(args: &InitArgs) -> anyhow::Result<RunParams> {
     let mut params = RunParams::default();
+    let mut set_too = false;
     for pair in &args.sets {
-        params.apply_override(pair)?;
+        set_too |= params.apply_override(pair)? == MAX_FINAL_CYCLES;
     }
     if let Some(cycles) = args.final_cycles {
-        let set_too = args.sets.iter().any(|pair| {
-            pair.split_once('=')
-                .is_some_and(|(key, _)| key == MAX_FINAL_CYCLES)
-        });
         anyhow::ensure!(
             !set_too,
             "--final-cycles and --set {MAX_FINAL_CYCLES} set the same parameter: give one"

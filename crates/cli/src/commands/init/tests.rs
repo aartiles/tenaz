@@ -545,6 +545,8 @@ fn final_cycles_with_set_max_final_cycles_is_refused() {
         "m",
         "--set",
         "maxFinalCycles=3",
+        "--set",
+        "maxAttempts=5",
         "--final-cycles",
         "5",
     ]);
