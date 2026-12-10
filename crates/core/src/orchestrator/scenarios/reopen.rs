@@ -1,7 +1,9 @@
 //! `tenaz run --reopen` (ADR 0052): a run whose last final review added a
-//! task and ran out of cycles builds that task, is reviewed once more and
-//! ends; a complete run is refused.
+//! task and ran out of cycles builds that task, is reviewed once more, or
+//! as many times as `--final-cycles` grants (ADR 0053), and ends; a
+//! complete run is refused.
 
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
@@ -36,8 +38,18 @@ async fn reopen(
     vcs: &Arc<SnapshotVcs>,
     gap_reviews: u32,
 ) -> Result<(), RunError> {
+    reopen_granting(project, vcs, gap_reviews, 1).await
+}
+
+/// `tenaz run --reopen --final-cycles <granted>` on `project`.
+async fn reopen_granting(
+    project: &Project,
+    vcs: &Arc<SnapshotVcs>,
+    gap_reviews: u32,
+    granted: u32,
+) -> Result<(), RunError> {
     let options = RunOptions {
-        restart: Restart::Reopen,
+        restart: Restart::Reopen(NonZeroU32::new(granted).unwrap()),
         ..RunOptions::default()
     };
     try_run(
@@ -137,7 +149,7 @@ async fn a_reopened_run_builds_its_todo_task_and_ends_after_one_more_review() {
     assert!(
         matches!(
             records.first(),
-            Some(JournalRecord::RunReopened { tasks, final_cycles: 1 })
+            Some(JournalRecord::RunReopened { tasks, final_cycles: 1, granted: 1 })
                 if tasks == std::slice::from_ref(&t005)
         ),
         "{records:#?}"
@@ -167,11 +179,13 @@ async fn a_reopened_run_builds_its_todo_task_and_ends_after_one_more_review() {
 }
 
 /// A reopen stopped before its first session leaves the run in the loop,
-/// not ended, and a plain run then finishes it.
+/// not ended, with the reviews it granted, and a plain run then finishes
+/// it.
 #[tokio::test(start_paused = true)]
 async fn a_reopen_stopped_before_its_first_session_is_continued_by_a_plain_run() {
     let work = tempfile::tempdir().unwrap();
-    let (project, vcs) = ended_with_gaps(&work, 1).await;
+    // Reviews 1 and 2 add T005 and T006; review 3 accepts.
+    let (project, vcs) = ended_with_gaps(&work, 2).await;
     // A replan for no task ready ran before the gaps.
     let mut ledger = project.load_ledger().unwrap();
     ledger.stuck_replanned = true;
@@ -179,11 +193,11 @@ async fn a_reopen_stopped_before_its_first_session_is_continued_by_a_plain_run()
     let stop = CancellationToken::new();
     stop.cancel();
     let options = RunOptions {
-        restart: Restart::Reopen,
+        restart: Restart::Reopen(NonZeroU32::new(3).unwrap()),
         ..RunOptions::default()
     };
 
-    try_run(&project, gap_deps(&project, &vcs, 1), stop, options)
+    try_run(&project, gap_deps(&project, &vcs, 2), stop, options)
         .await
         .unwrap();
 
@@ -194,40 +208,130 @@ async fn a_reopen_stopped_before_its_first_session_is_continued_by_a_plain_run()
         !ledger.stuck_replanned,
         "the replan for no task ready is given back"
     );
+    assert_eq!(ledger.final_cycle_limit, Some(4));
+    let saved: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(project.path(".tenaz/run.json")).unwrap())
+            .unwrap();
+    assert_eq!(saved["final_cycle_limit"], 4, "run.json names the limit");
     assert_eq!(status_of(&project, "T005"), TaskStatus::Todo);
 
     run(
         &project,
-        gap_deps(&project, &vcs, 1),
+        gap_deps(&project, &vcs, 2),
         CancellationToken::new(),
     )
     .await;
 
-    assert_eq!(project.load_ledger().unwrap().phase, Phase::Complete);
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::Complete);
+    assert_eq!(ledger.final_cycles, 3, "the granted reviews were kept");
     assert_eq!(status_of(&project, "T005"), TaskStatus::Done);
+    assert_eq!(status_of(&project, "T006"), TaskStatus::Done);
 }
 
-/// Each reopen grants one final review: one that adds a task again ends
-/// with gaps, and a second reopen builds that task.
+/// A reopen that grants three final reviews builds what each adds
+/// without another reopen, until one accepts.
 #[tokio::test(start_paused = true)]
-async fn each_reopen_grants_one_final_review() {
+async fn a_reopen_granting_three_reviews_builds_what_each_adds_until_one_accepts() {
     let work = tempfile::tempdir().unwrap();
-    let (project, vcs) = ended_with_gaps(&work, 2).await;
+    // Reviews 1 to 3 add T005 to T007; review 4 accepts.
+    let (project, vcs) = ended_with_gaps(&work, 3).await;
+    let before = project.journal().len();
 
-    reopen(&project, &vcs, 2).await.unwrap();
-
-    let ledger = project.load_ledger().unwrap();
-    assert_eq!(ledger.phase, Phase::CompleteWithGaps);
-    assert_eq!(ledger.final_cycles, 2);
-    assert_eq!(status_of(&project, "T005"), TaskStatus::Done);
-    assert_eq!(status_of(&project, "T006"), TaskStatus::Todo);
-
-    reopen(&project, &vcs, 2).await.unwrap();
+    reopen_granting(&project, &vcs, 3, 3).await.unwrap();
 
     let ledger = project.load_ledger().unwrap();
     assert_eq!(ledger.phase, Phase::Complete);
-    assert_eq!(ledger.final_cycles, 3);
-    assert_eq!(status_of(&project, "T006"), TaskStatus::Done);
+    assert_eq!(ledger.final_cycles, 4);
+    assert_eq!(ledger.final_cycle_limit, Some(4));
+    assert_eq!(ledger.params.max_final_cycles, 1, "init's limit is kept");
+    for id in ["T005", "T006", "T007"] {
+        assert_eq!(status_of(&project, id), TaskStatus::Done, "{id}");
+    }
+    let records = records_after(&project, before);
+    assert!(
+        matches!(
+            records.first(),
+            Some(JournalRecord::RunReopened {
+                final_cycles: 1,
+                granted: 3,
+                ..
+            })
+        ),
+        "{records:#?}"
+    );
+}
+
+/// What two reopens of a run lead to: after the first, the final reviews
+/// taken, the task built and the task left `todo`; after the second, the
+/// final reviews taken.
+struct TwoReopens {
+    first_cycles: u32,
+    built: &'static str,
+    left: &'static str,
+    second_cycles: u32,
+}
+
+/// Reopens twice, granting `granted` reviews each time, a run whose fake
+/// final reviews each add a task but the last: the first reopen runs out
+/// and ends with gaps; the second builds what was left and is accepted.
+async fn two_reopens_granting(granted: u32, expected: TwoReopens) {
+    let work = tempfile::tempdir().unwrap();
+    let gap_reviews = 2 * granted;
+    let (project, vcs) = ended_with_gaps(&work, gap_reviews).await;
+
+    reopen_granting(&project, &vcs, gap_reviews, granted)
+        .await
+        .unwrap();
+
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::CompleteWithGaps);
+    assert_eq!(ledger.final_cycles, expected.first_cycles);
+    assert_eq!(status_of(&project, expected.built), TaskStatus::Done);
+    assert_eq!(status_of(&project, expected.left), TaskStatus::Todo);
+
+    reopen_granting(&project, &vcs, gap_reviews, granted)
+        .await
+        .unwrap();
+
+    let ledger = project.load_ledger().unwrap();
+    assert_eq!(ledger.phase, Phase::Complete);
+    assert_eq!(ledger.final_cycles, expected.second_cycles);
+    assert_eq!(ledger.final_cycles_allowed(), expected.second_cycles);
+    let todo: Vec<_> = project
+        .load_backlog()
+        .backlog
+        .cards()
+        .filter(|card| card.status == TaskStatus::Todo)
+        .map(|card| card.id.clone())
+        .collect();
+    assert!(todo.is_empty(), "every added task was built: {todo:?}");
+}
+
+/// A plain reopen grants one final review. Reviews 1 and 2 add T005 and
+/// T006; review 3 accepts.
+#[tokio::test(start_paused = true)]
+async fn each_reopen_grants_one_final_review() {
+    let expected = TwoReopens {
+        first_cycles: 2,
+        built: "T005",
+        left: "T006",
+        second_cycles: 3,
+    };
+    two_reopens_granting(1, expected).await;
+}
+
+/// The reviews `--final-cycles` grants run out as `maxFinalCycles` does.
+/// Reviews 1 to 4 add T005 to T008; review 5 accepts.
+#[tokio::test(start_paused = true)]
+async fn a_reopen_whose_granted_reviews_run_out_ends_with_gaps_again() {
+    let expected = TwoReopens {
+        first_cycles: 3,
+        built: "T006",
+        left: "T007",
+        second_cycles: 5,
+    };
+    two_reopens_granting(2, expected).await;
 }
 
 #[tokio::test(start_paused = true)]

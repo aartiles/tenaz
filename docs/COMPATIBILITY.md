@@ -149,6 +149,10 @@ above), so a 32k context is the practical floor (`contextFloor`).
   added and completed after one more review, and a second reopen
   covered a review that added a task again. Not yet tried on a real run,
   such as the Pocket Roads run it was written for.
+- **`tenaz run --reopen --final-cycles N`** (ADR 0053). Tested with the
+  scripted harness only: a reopen granting three reviews, one whose two
+  reviews ran out, and one stopped before its first session. Not yet
+  tried on a real run.
 - **HTTPS** (ADR 0049). Tenaz's HTTP client speaks TLS. The endpoint
   check and a run's reviewer sessions reached Anthropic's API over
   `https://` on 2026-12-07, on macOS; no Linux system has been tried.

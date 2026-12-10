@@ -66,7 +66,7 @@ Exit codes (also when the run had already ended before this call):
   2  the command line is wrong.
   3  COMPLETE_WITH_GAPS: the final review cycles ran out with work missing.
      When tasks are still todo, tenaz run --reopen builds them and reviews
-     once more.
+     once more; --reopen --final-cycles N reviews up to N more times.
   4  BLOCKED: tenaz status gives the reason. Fix it, then tenaz run --resume.
   5  paused after Ctrl-C or SIGTERM. Run again, without --resume.";
 

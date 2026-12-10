@@ -15,6 +15,7 @@ mod session;
 mod status;
 
 use std::io;
+use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use thiserror::Error;
@@ -130,9 +131,10 @@ pub enum Restart {
     /// `--resume`: continue a BLOCKED run; any other is treated as `No`.
     Resume,
     /// `--reopen`: send a run that ended `COMPLETE_WITH_GAPS` back to the
-    /// loop with its `todo` tasks, and one more final review; refuse any
-    /// other (ADR 0052).
-    Reopen,
+    /// loop with its `todo` tasks, and this many more final reviews (1
+    /// unless `--final-cycles` says otherwise); refuse any other (ADR 0052,
+    /// ADR 0053).
+    Reopen(NonZeroU32),
 }
 
 /// Options for `run`.
@@ -573,7 +575,7 @@ impl Runner {
             )));
         }
         match options.restart {
-            Restart::Reopen => self.reopen()?,
+            Restart::Reopen(granted) => self.reopen(granted)?,
             Restart::Resume if self.ledger.phase == Phase::Blocked => self.unblock()?,
             Restart::Resume | Restart::No => {}
         }

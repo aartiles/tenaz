@@ -133,7 +133,8 @@ Write the brief outside the repository so it does not dirty the checkout.
    acp`, not Pi or dsh). The user starts that server; `tenaz run --no-mcp`
    drops the pinned ones. `--final-cycles 4` allows up to 4 final
    reviews (2 by default) before the run ends with gaps; tasks the last
-   one adds wait for `tenaz run --reopen`. `--set turnBudget=50` changes the turn budget
+   one adds wait for `tenaz run --reopen` (`--final-cycles N` with it
+   grants N more reviews). `--set turnBudget=50` changes the turn budget
    (40) of builder, bootstrap, replan and split sessions; reviewers keep
    25 turns and the final review 60. `--set turnAbort=2` stops every
    session at twice its budget (1.5 by default). A builder or bootstrap
@@ -281,7 +282,9 @@ met. Before reporting success:
    If its last final review added tasks that are still `todo`
    (`.tenaz/tasks/`), ask the user whether to build them in the same
    run: `tenaz run --project <dir> --reopen` in the background builds
-   them and reviews the product once more. It needs the run's worktree,
+   them and reviews the product once more; with `--final-cycles 3` up to
+   three more final reviews follow, and the run builds what each but the
+   last adds, without asking again. It needs the run's worktree,
    so reopen before `tenaz finish --remove-worktree`. Check the new
    result as above; `tenaz finish --project <dir> --force` (with the same
    `--branch`, if one was given) moves the branch to it.

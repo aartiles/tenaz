@@ -407,6 +407,11 @@ pub struct Ledger {
     pub done_since_replan: u32,
     pub stuck_replanned: bool,
     pub final_cycles: u32,
+    /// The final reviews the run may take in all, set by `tenaz run
+    /// --reopen` (ADR 0053); `None` until then, when `maxFinalCycles` is
+    /// the limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_cycle_limit: Option<u32>,
     pub current: Option<CurrentTask>,
     pub inflight: Option<Inflight>,
     pub preflight: Option<Preflight>,
@@ -527,6 +532,7 @@ impl Ledger {
             done_since_replan: 0,
             stuck_replanned: false,
             final_cycles: 0,
+            final_cycle_limit: None,
             current: None,
             inflight: None,
             preflight: None,
@@ -549,6 +555,18 @@ impl Ledger {
             origin: None,
             unreviewed: BTreeMap::new(),
         }
+    }
+
+    /// The final reviews the run may take: what the last `--reopen`
+    /// granted, else `maxFinalCycles` (ADR 0053).
+    pub fn final_cycles_allowed(&self) -> u32 {
+        self.final_cycle_limit
+            .unwrap_or(self.params.max_final_cycles)
+    }
+
+    /// Lets the run take `granted` final reviews more than it has taken.
+    pub fn grant_final_cycles(&mut self, granted: u32) {
+        self.final_cycle_limit = Some(self.final_cycles.saturating_add(granted));
     }
 
     /// `003-builder-T007`.
@@ -636,6 +654,12 @@ impl Verdict {
             Self::Changes => "CHANGES",
         }
     }
+}
+
+/// What a `run-reopened` record written before `--reopen` took a count
+/// granted: one final review (ADR 0052).
+const fn one_final_cycle() -> u32 {
+    1
 }
 
 /// One line of `journal.jsonl`, tagged by `type`.
@@ -837,10 +861,13 @@ pub enum JournalRecord {
     },
     /// `tenaz run --reopen` sent a run that ended with gaps back to the
     /// loop with these `todo` tasks, after `final_cycles` final reviews;
-    /// one more follows them (ADR 0052).
+    /// `granted` more may follow them (ADR 0052, ADR 0053).
     RunReopened {
         tasks: Vec<TaskId>,
         final_cycles: u32,
+        /// 1 in records written before `--final-cycles` came with `--reopen`.
+        #[serde(default = "one_final_cycle")]
+        granted: u32,
     },
     Run {
         outcome: String,
@@ -1212,6 +1239,24 @@ mod tests {
             context_window,
             input: vec!["text".into()],
         }
+    }
+
+    #[test]
+    fn a_run_reopened_record_keeps_its_fields() {
+        let line =
+            r#"{"at":"t","type":"run-reopened","tasks":["T014"],"final_cycles":2,"granted":3}"#;
+        let entry: JournalEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), line);
+    }
+
+    #[test]
+    fn an_old_run_reopened_record_granted_one_review() {
+        let old = r#"{"at":"t","type":"run-reopened","tasks":["T014"],"final_cycles":2}"#;
+        let entry: JournalEntry = serde_json::from_str(old).unwrap();
+        assert!(
+            matches!(entry.record, JournalRecord::RunReopened { granted: 1, .. }),
+            "{entry:?}"
+        );
     }
 
     #[test]

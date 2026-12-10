@@ -35,7 +35,7 @@ impl Runner {
             // The suite passes and every non-manual requirement is covered by a done task.
             all.ok && cov.missing.is_empty(),
             added.len(),
-            self.ledger.final_cycles < self.params.max_final_cycles,
+            self.ledger.final_cycles < self.ledger.final_cycles_allowed(),
         );
         let added_count = added.len();
         self.journal(JournalRecord::FinalReview {

@@ -1,6 +1,7 @@
 # ADR 0052: Reopen a run that ended with gaps
 
-Status: accepted, 2026-12-10.
+Status: accepted, 2026-12-10. ADR 0053 lets `--reopen --final-cycles N`
+grant several final reviews at once; without it, C below holds.
 
 ## Context
 

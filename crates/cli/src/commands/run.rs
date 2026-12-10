@@ -1,6 +1,7 @@
 //! `tenaz run`: the launch settings, the wiring, and the run until it
 //! ends, pauses or fails, with its exit code.
 
+use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -29,6 +30,10 @@ pub(crate) struct RunArgs {
     /// then review the product once more.
     #[arg(long, conflicts_with = "resume")]
     reopen: bool,
+    /// With --reopen: the final reviews the reopened run may take; the
+    /// loop builds what each but the last adds (default 1; at least 1).
+    #[arg(long, value_name = "N", requires = "reopen", value_parser = clap::value_parser!(NonZeroU32))]
+    final_cycles: Option<NonZeroU32>,
     /// Record a failed preflight and run anyway; not when the engine could
     /// not take its requests (out of memory, busy, not reached).
     #[arg(long)]
@@ -235,7 +240,7 @@ impl RunArgs {
     fn restart(&self) -> Restart {
         match (self.resume, self.reopen) {
             (true, _) => Restart::Resume,
-            (_, true) => Restart::Reopen,
+            (_, true) => Restart::Reopen(self.final_cycles.unwrap_or(NonZeroU32::MIN)),
             _ => Restart::No,
         }
     }
@@ -404,7 +409,29 @@ mod tests {
         let resume = run_args(&["tenaz", "run", "--resume"]);
         assert_eq!(resume.restart(), Restart::Resume);
         let reopen = run_args(&["tenaz", "run", "--reopen"]);
-        assert_eq!(reopen.restart(), Restart::Reopen);
+        assert_eq!(reopen.restart(), Restart::Reopen(NonZeroU32::MIN));
+        let three = run_args(&["tenaz", "run", "--reopen", "--final-cycles", "3"]);
+        assert_eq!(
+            three.restart(),
+            Restart::Reopen(NonZeroU32::new(3).unwrap())
+        );
+    }
+
+    #[test]
+    fn run_final_cycles_needs_reopen() {
+        let alone = ["tenaz", "run", "--final-cycles", "3"];
+        let error = crate::Cli::try_parse_from(alone).err().unwrap();
+        assert_eq!(
+            error.kind(),
+            clap::error::ErrorKind::MissingRequiredArgument
+        );
+    }
+
+    #[test]
+    fn run_final_cycles_refuses_zero() {
+        let zero = ["tenaz", "run", "--reopen", "--final-cycles", "0"];
+        let error = crate::Cli::try_parse_from(zero).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
     }
 
     #[test]

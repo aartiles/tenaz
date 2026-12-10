@@ -1,7 +1,9 @@
 //! `tenaz run --reopen`: a run that ended with gaps goes back to the loop
 //! with its tasks still `todo` (usually those its last final review added),
-//! and one more final review (ADR 0052). Not a replan's reopen of a
-//! blocked task (ADR 0018).
+//! and one more final review (ADR 0052), or as many as `--final-cycles`
+//! grants (ADR 0053). Not a replan's reopen of a blocked task (ADR 0018).
+
+use std::num::NonZeroU32;
 
 use crate::backlog::Backlog;
 use crate::ledger::{JournalRecord, Phase};
@@ -11,26 +13,30 @@ use crate::task::{TaskId, TaskStatus};
 impl Runner {
     /// Sends the run back to the loop with its `todo` tasks; or refuses a
     /// run it cannot reopen, with its ledger as it was. Once the loop has
-    /// built them, one final review follows, the last: the run already
-    /// used its `maxFinalCycles` (the final phase ends a run with gaps only
-    /// then), which stays as `init` pinned it.
-    pub(super) fn reopen(&mut self) -> Result<(), RunError> {
+    /// built them, up to `granted` more final reviews follow: the run's
+    /// limit becomes the reviews it took plus `granted`. `maxFinalCycles`
+    /// stays as `init` pinned it.
+    pub(super) fn reopen(&mut self, granted: NonZeroU32) -> Result<(), RunError> {
         let loaded = self.project.load_backlog();
         let tasks = reopenable(self.ledger.phase, &loaded.backlog)
             .map_err(|refusal| RunError::Precondition(refused(&refusal, &loaded.errors)))?;
+        let granted = granted.get();
+        let taken = self.ledger.final_cycles;
         self.ledger.phase = Phase::Loop;
         self.ledger.ended_at = None;
+        self.ledger.grant_final_cycles(granted);
         // As on `--resume`: the replan for no task ready may run once more.
         self.ledger.stuck_replanned = false;
         self.save()?;
         self.log(&format!(
-            "Run reopened with {} to build; final review {} follows, the last",
+            "Run reopened with {} to build; {}",
             tasks_named(&tasks),
-            self.ledger.final_cycles + 1
+            reviews_granted(taken, granted)
         ));
         self.journal(JournalRecord::RunReopened {
             tasks,
-            final_cycles: self.ledger.final_cycles,
+            final_cycles: taken,
+            granted,
         });
         Ok(())
     }
@@ -114,9 +120,22 @@ fn refused(refusal: &Refusal, card_errors: &[String]) -> String {
 pub(super) fn hint(phase: Phase, backlog: &Backlog) -> Option<String> {
     let tasks = reopenable(phase, backlog).ok()?;
     Some(format!(
-        "`tenaz run --reopen` builds {} still todo, then reviews the product once more.",
+        "`tenaz run --reopen` builds {} still todo, then reviews the product once more; \
+         `--final-cycles N` with it grants up to N more.",
         tasks_named(&tasks)
     ))
+}
+
+/// The final reviews a reopen of a run that took `taken` grants:
+/// `final review 3 follows, the last` or `final reviews 3 to 5 may follow`.
+fn reviews_granted(taken: u32, granted: u32) -> String {
+    let next = taken.saturating_add(1);
+    if granted == 1 {
+        format!("final review {next} follows, the last")
+    } else {
+        let last = taken.saturating_add(granted);
+        format!("final reviews {next} to {last} may follow")
+    }
 }
 
 /// `task T014` or `tasks T014, T015`.
@@ -251,12 +270,19 @@ mod tests {
         assert_eq!(
             hint(Phase::CompleteWithGaps, &todo).as_deref(),
             Some(
-                "`tenaz run --reopen` builds task T005 still todo, then reviews the product once more."
+                "`tenaz run --reopen` builds task T005 still todo, then reviews the product once more; \
+                 `--final-cycles N` with it grants up to N more."
             )
         );
         assert_eq!(hint(Phase::Complete, &todo), None);
         let nothing_todo = backlog(&[("T001", "done")]);
         assert_eq!(hint(Phase::CompleteWithGaps, &nothing_todo), None);
+    }
+
+    #[test]
+    fn the_log_says_which_final_reviews_a_reopen_grants() {
+        assert_eq!(reviews_granted(2, 1), "final review 3 follows, the last");
+        assert_eq!(reviews_granted(2, 3), "final reviews 3 to 5 may follow");
     }
 
     #[test]
