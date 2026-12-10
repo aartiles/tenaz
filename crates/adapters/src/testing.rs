@@ -77,6 +77,28 @@ pub fn detached_sleep_keeping_output(pidfile: &Path) -> String {
     )
 }
 
+/// Waits up to `limit` for `future`; a stall of the test process uses up
+/// at most a twentieth of it. `None` if it did not end.
+///
+/// `tokio::time::timeout` counts all the time that passes. When the whole
+/// test process stalls for longer than its limit (swapped out, or
+/// stopped), the deadline has passed when it runs again, before another
+/// thread has told the future what happened during the stall: a child's
+/// exit or the end of its output, which `async-process` learns on threads
+/// of its own. The test
+/// then fails though nothing hung. Here the limit is twenty timeouts of a
+/// twentieth of it, one after the other, and a stall uses up one of them.
+pub async fn within<F: Future>(limit: std::time::Duration, future: F) -> Option<F::Output> {
+    const STEPS: u32 = 20;
+    let mut future = std::pin::pin!(future);
+    for _ in 0..STEPS {
+        if let Ok(output) = tokio::time::timeout(limit / STEPS, future.as_mut()).await {
+            return Some(output);
+        }
+    }
+    None
+}
+
 /// Shell lines that start `sleep 30` in a session of its own, as Node's
 /// `spawn(..., { detached: true })` does, and wait until it has written
 /// its pid to `pidfile`, which it does once it has left the caller's
@@ -226,5 +248,49 @@ mod tests {
         assert!(ps("pid", &group).is_empty(), "the group's leader runs");
         let parent = ps("comm", &ps("ppid", &pid));
         assert!(!parent.ends_with("perl"), "the sleep was not adopted");
+    }
+
+    /// A stall: the clock passes the limit three times over while the
+    /// future is not polled, and it is woken only after that, as a child's
+    /// exit is once `async-process`'s thread runs again. Polled by hand, so
+    /// that each step happens in this order. `tokio::time::timeout` gives
+    /// up at the second poll.
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_longer_than_the_limit_does_not_use_it_up() {
+        use std::task::{Context, Poll, Waker};
+        let limit = std::time::Duration::from_millis(200);
+        let (exit, exited) = tokio::sync::oneshot::channel::<()>();
+        let mut waiting = std::pin::pin!(within(limit, exited));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        tokio::time::advance(limit * 3).await;
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_pending(),
+            "within gave up during the stall"
+        );
+        // The stall used up one of the twenty steps. 18 more pass, and the
+        // exit comes in the last one.
+        for _ in 0..18 {
+            tokio::time::advance(limit / 20).await;
+            assert!(
+                waiting.as_mut().poll(&mut cx).is_pending(),
+                "the stall used up more than a step"
+            );
+        }
+        exit.send(()).unwrap();
+        assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Ready(Some(Ok(()))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_future_that_never_ends_is_given_up_on_at_the_limit() {
+        let limit = std::time::Duration::from_millis(200);
+        // 200 ms splits into whole-millisecond steps, so the paused clock
+        // stops exactly at the limit.
+        let start = tokio::time::Instant::now();
+        let given_up = tokio::time::timeout(limit * 2, within(limit, std::future::pending::<()>()))
+            .await
+            .expect("within gave up by twice its limit");
+        assert_eq!(given_up, None);
+        assert_eq!(start.elapsed(), limit);
     }
 }

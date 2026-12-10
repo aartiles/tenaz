@@ -244,10 +244,10 @@ above), so a 32k context is the practical floor (`contextFloor`).
   the private folder.
 
 - **`tenaz run --reopen`** (ADR 0052). One real run: the Pocket Roads
-  run of 2026-12-10 (Inkling 2 Mini, Splash, Pi) was reopened twice by
-  hand; the first reopen built T014 to T016 and its review added T017,
-  the second built T017, and final review 4 accepted. Not yet tried
-  with another harness or model.
+  run of 2026-12-09 (Inkling 2 Mini, Splash, Pi) was reopened twice by
+  hand on 2026-12-10; the first reopen built T014 to T016 and its
+  review added T017, the second built T017, and final review 4
+  accepted. Not yet tried with another harness or model.
 - **`tenaz run --reopen --final-cycles N`** (ADR 0053). Tested with the
   scripted harness only: a reopen granting three reviews, one whose two
   reviews ran out, and one stopped before its first session. The guard
@@ -1156,9 +1156,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
   prefilled tokens and prefill time as each 2,048-token chunk ends, so a
   next request with a chunk done before the read makes its reply
   unmatched, unless the read before it also caught one of this reply's
-  chunks of the same size (two near misses in a row). Splash 1.7.3 and
-  other versions are untried, and no run has been made with this change
-  yet.
+  chunks of the same size (two near misses in a row). Splash 1.8.0 ran
+  with it in the Pocket Roads run of 2026-12-09 and its two reopens on
+  2026-12-10, and all 1,673 of their lines in `requests.jsonl` have
+  timings. Splash 1.7.3 and versions other than 1.7.6 and 1.8.0 are
+  untried.
 
 ## Model and engine behaviour seen in testing
 

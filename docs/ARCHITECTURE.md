@@ -91,8 +91,10 @@ listings a test gives it (ADR 0031), and `SnapshotVcs`, a repository kept as sna
 in memory; `vcs_contract_tests!` holds it and
 `GitRepo` to the same checks (ADR 0005). They serve the core's own tests
 and the crates above it. `tenaz-adapters` has a `testing` feature too:
-`write_executable`, for a test that writes a script and then runs it, and
-`gone_within`, which checks that a process is gone, zombies included.
+`write_executable`, for a test that writes a script and then runs it,
+`gone_within`, which checks that a process is gone, zombies included, and
+`within`, which waits for a future up to a limit, of which a stall of the
+test process uses at most a twentieth.
 `tenaz-acp`'s tests use it too. `tenaz-adapters`' private `process`
 module starts and stops the process groups that `verify` and heavy jobs
 run in, and what they left in a session of their own or in a group

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use tenaz_acp::agent::{AgentProfile, harness};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
+use tenaz_adapters::testing::within;
 use tenaz_core::ports::{Harness, SessionModel, SessionSpec};
 
 /// Qwen Code takes its model from its command line: `harness` launches
@@ -64,7 +65,7 @@ async fn qwen_starts_each_session_on_its_model() {
                 },
                 skills: Vec::new(),
             });
-            let opened = tokio::time::timeout(
+            let opened = within(
                 Duration::from_secs(10),
                 harness(agent, "1".into(), Vec::new()).open(spec),
             )

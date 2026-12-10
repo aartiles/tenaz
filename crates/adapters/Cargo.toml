@@ -33,6 +33,8 @@ tenaz-adapters = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 axum.workspace = true
 tokio-util.workspace = true
+# A paused clock, to stand for a stall in the tests of testing::within.
+tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
 workspace = true

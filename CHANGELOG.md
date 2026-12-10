@@ -73,17 +73,10 @@ uses [Semantic Versioning](https://semver.org/).
   the real Codex CLI 0.170.0 gave the ChatGPT and not-signed-in answers
   by hand; the API key answer is from Codex's source only.
 
-- `tenaz init --final-cycles N` sets how many final reviews the run may
-  take before it ends with gaps: the `maxFinalCycles` parameter (2 by
-  default), pinned in `run.json` like the others. It cannot be given
-  together with `--set maxFinalCycles`.
-- `tenaz run --reopen --final-cycles N` grants a run that ended with
-  gaps up to N more final reviews instead of one (ADR 0053): the loop
-  builds what each but the last adds, without another reopen by hand.
-  `run.json` gains `final_cycle_limit` and the `run-reopened` record
-  gains `granted`. `--reopen` alone still grants one. A reopen never
-  lowers the limit: a run that ended with reviews left keeps them.
-  Tested with the scripted harness; not yet on a real run.
+## [0.10.0] - 2026-12-10
+
+### Added
+
 - `tenaz run --reopen` continues a run that ended `COMPLETE_WITH_GAPS`
   (ADR 0052): the loop builds the tasks still `todo` (usually those the
   last final review added), then one more final review decides. It
@@ -91,8 +84,20 @@ uses [Semantic Versioning](https://semver.org/).
   values. A complete run, one with no `todo` task, or one that has not
   ended is refused with a message that says why. A plain `tenaz run` on
   such a run now says that `--reopen` can build its tasks. Tested with
-  the scripted harness, and on the Pocket Roads run of 2026-12-10,
-  reopened twice by hand until its fourth final review accepted.
+  the scripted harness, and on the Pocket Roads run of 2026-12-09,
+  reopened twice by hand on 2026-12-10 until its fourth final review
+  accepted.
+- `tenaz run --reopen --final-cycles N` grants a run that ended with
+  gaps up to N more final reviews instead of one (ADR 0053): the loop
+  builds what each but the last adds, without another reopen by hand.
+  `run.json` gains `final_cycle_limit`, and the `run-reopened` record
+  names N as `granted`. `--reopen` alone still grants one. A reopen
+  never lowers the limit: a run that ended with reviews left keeps them.
+  Tested with the scripted harness; not yet on a real run.
+- `tenaz init --final-cycles N` (ADR 0053) sets how many final reviews
+  the run may take before it ends with gaps: the `maxFinalCycles`
+  parameter (2 by default), pinned in `run.json` like the others. It
+  cannot be given together with `--set maxFinalCycles`.
 - `tenaz run` starts a run that gives roles to other endpoints (ADR
   0049), which it used to refuse: the proxy sends each such role's
   sessions to its endpoint with its key. `tenaz run --no-proxy` is
@@ -161,8 +166,8 @@ uses [Semantic Versioning](https://semver.org/).
   step of reaching a cloud API (ADR 0049). The binary grows by about
   3.4 MB (20.8 to 24.2 MB on macOS arm64). Certificates are checked
   against the system's (the keychain on macOS, the CA bundle on Linux);
-  on a Linux system with no CA bundle Tenaz still runs, and refuses every
-  `https://` server unless `SSL_CERT_FILE` or `SSL_CERT_DIR` names
+  on a Linux system with no CA bundle Tenaz still runs, and refuses
+  every `https://` server unless `SSL_CERT_FILE` or `SSL_CERT_DIR` names
   certificates. `HTTP_PROXY`, `ALL_PROXY` and `NO_PROXY` are honoured as
   before, and now `HTTPS_PROXY` for `https://` URLs; the system's proxy
   settings are not. Tried against Anthropic's API on macOS on
@@ -183,26 +188,27 @@ uses [Semantic Versioning](https://semver.org/).
   next step and names the variables it reads the keys from. See ADR
   0049.
 - The engine proxy sends a session's requests to its role's endpoint
-  (ADR 0049): the `/v1` the harness was given becomes the endpoint's
-  own path, and `Authorization: Bearer <key>` replaces what the harness
-  sent, the key read from its variable as the run starts. A request
-  sent while no session runs, or while one closes, goes to the engine
-  without the key, and no request is sent to an endpoint the run was
-  not given. The run refuses to send a key over plain `http://` to
-  another machine, or to a URL with user info, a query or a fragment;
-  a key sent over plain `http://` to this machine never goes through
-  an HTTP proxy. A request whose target is not a path (`OPTIONS *`),
-  or climbs out of the endpoint's path with `..`, is answered with a
-  400 and sent nowhere. A request refused for its output limit is sent
-  again to the same endpoint, and the word an endpoint takes for no
-  reasoning is learned for that endpoint alone. Whether the engine
-  reports its cached tokens is read from the engine's responses alone.
-  A session's record in `journal.jsonl`, and each of its lines in
-  `requests.jsonl`, gain `endpoint` for a role served by another
-  endpoint. Such lines carry no engine counters, since the engine never
-  saw those requests. `tenaz status`'s engine line and prompt cache
-  share, and a session's `engine` summary in `journal.jsonl`, count the
-  engine's requests alone. Tested against a fake second upstream only.
+  (ADR 0049): the `/v1` the harness was given becomes the endpoint's own
+  path, and an `Authorization` header with the endpoint's key as a
+  bearer token replaces what the harness sent, the key read from its
+  variable as the run starts. A request sent while no session runs, or
+  while one closes, goes to the engine without the key, and no request
+  is sent to an endpoint the run was not given. The run refuses to send
+  a key over plain `http://` to another machine, or to a URL with user
+  info, a query or a fragment; a key sent over plain `http://` to this
+  machine never goes through an HTTP proxy. A request whose target is
+  not a path (`OPTIONS *`), or climbs out of the endpoint's path with
+  `..`, is answered with a 400 and sent nowhere. A request refused for
+  its output limit is sent again to the same endpoint, and the word an
+  endpoint takes for no reasoning is learned for that endpoint alone.
+  Whether the engine reports its cached tokens is read from the engine's
+  responses alone. A session's record in `journal.jsonl`, and each of
+  its lines in `requests.jsonl`, gain `endpoint` for a role served by
+  another endpoint. Such lines carry no engine counters, since the
+  engine never saw those requests. `tenaz status`'s engine line and
+  prompt cache share, and a session's `engine` summary in
+  `journal.jsonl`, count the engine's requests alone. Tested against a
+  fake second upstream only.
 - The engine proxy sends a request again, once, with the output limit
   the engine says fits, when Sushi refuses it because the prompt and
   the output limit together do not fit its memory ("max_tokens 13186
@@ -224,7 +230,8 @@ uses [Semantic Versioning](https://semver.org/).
   under `unreviewed` for the rest of the run, and the final
   reviewer's briefing lists these tasks in a `Tasks accepted unreviewed`
   section, to judge them as a task reviewer would. The log line names
-  the task as accepted unreviewed, with why.
+  the task as accepted unreviewed, with why. Tested with the scripted
+  harness.
 - Engine timings for Splash, read from its own `splash_*` counters on
   `/metrics`: the `Engine:` line of `tenaz status` has its TTFT median
   and decode rate, as with Sushi and mlx-serve, and `requests.jsonl` its
@@ -235,7 +242,9 @@ uses [Semantic Versioning](https://semver.org/).
   prompt count is not compared, as Splash counts a request's prompt when
   it starts, so the next request's prompt can land in a reply's change
   before its counters are read. The `engine` object of Splash's lines in
-  `requests.jsonl` gains `ttft_requests` and `uncached_tokens`.
+  `requests.jsonl` gains `ttft_requests` and `uncached_tokens`. Used
+  on Splash 1.8.0 in the Pocket Roads run of 2026-12-09 and its two
+  reopens: all 1,673 of its lines in `requests.jsonl` have timings.
 
 ### Changed
 
@@ -257,7 +266,8 @@ uses [Semantic Versioning](https://semver.org/).
   during an agent session or `verify`, by a shell that has since
   exited, is now stopped afterwards (ADR 0051), as a `nohup setsid ...`
   daemon already was. A job of a shell that still runs, or one with a
-  terminal, is still left alone.
+  terminal, is still left alone. Tested with a real orphaned `sleep` on
+  macOS (see Fixed).
 - A session the engine held well past (over 1.25 times) a lowered
   context budget, with no engine error, now raises the budget to its
   peak, not to 0.8 of it. Before, each session stopped at 1.3 times the
@@ -280,8 +290,8 @@ uses [Semantic Versioning](https://semver.org/).
 - The bootstrap, replan and split planners are told the builder's turn
   budget next to its context budget, and size cards to fit both: the
   briefing section is now "Builder budget". In four runs 216 builder
-  sessions were stopped at their turn budget, the most common stop, while
-  the planners sized cards by context alone.
+  sessions were stopped at their turn budget, the most common stop,
+  while the planners sized cards by context alone.
 - A session that continues stopped work (after a context or turn stop,
   or a refused request or image) is told what the sessions before it on
   the same work did, under "What the earlier sessions on this work did":
@@ -294,14 +304,24 @@ uses [Semantic Versioning](https://semver.org/).
   pause gets the note alone, as before. See ADR 0045. Replayed over the
   43 builder continuations of a Last Delivery run (fx, 2026-11-18), one
   stopped session at a time, it came to 0.4 to 1.3 KB, with a last check
-  in 36; one stopped session had done nothing and gave none.
+  in 36; one stopped session had done nothing and gave none. Not yet
+  run live.
 - The protocol tells sessions that a check starting Chrome or Chromium
   passes it `--use-mock-keychain`. Without it, each headless Chrome a
   check started could open a macOS keychain dialog: in the Hy4 Pocket
   Roads run of 2026-11-26 (fx 0.0.18, sandbox on), `verify` started
   Chrome for every browser check and the user saw "No se encuentra un
   llavero para guardar Chrome" (no keychain found) many times, as in
-  earlier sandboxed fx runs.
+  earlier sandboxed fx runs. Not yet used in a run.
+- A run started with 0.9.0 or earlier gets the new protocol and prompts
+  (cards sized to the builder's turns as well as its context, Chrome
+  started with `--use-mock-keychain`, the run's own `verify` time
+  limit, `od -c` instead of `cat -v`) when `--refresh-templates` is
+  added to the `tenaz run` that continues it (with `--resume` for a
+  blocked run, `--reopen` for one that ended with gaps). Without it,
+  what Tenaz enforces still applies, but the run's prompts do not state
+  it, its checks are not told about `--use-mock-keychain`, and its
+  protocol still gives `verify` 120 seconds.
 
 ### Fixed
 
@@ -322,23 +342,24 @@ uses [Semantic Versioning](https://semver.org/).
   proxy now sends such a refused request once more with the other word
   (`off` for `none`, `none` for `off`), and uses the word the engine
   took for the rest of the run, so the harness never sees the refusal.
-  See ADR 0048.
+  See ADR 0048. Tested with a fake engine; not yet on a real run.
 - The working protocol names the run's own `verify` time limit
   (`verifyTimeoutSec`) instead of a fixed 120 seconds, so a run pinned
-  with `--set verifyTimeoutSec=240` no longer tells the model to keep its
-  checks under 120 seconds. `tenaz run --refresh-templates` writes it too.
-  The protocol now says a brief can only shorten the limit, as Tenaz
-  always stopped `verify` at it.
+  with `--set verifyTimeoutSec=240` no longer tells the model to keep
+  its checks under 120 seconds. The protocol now says a brief can only
+  shorten the limit, as Tenaz always stopped `verify` at it.
 - After the harness crashes on output that is not valid UTF-8 from
   `cat -v`, `cat -e` or `cat -t` (alone or combined, as in `cat -et`),
   the next briefing says to use `od -c` or `grep -n` instead of those
   flags, where it used to say only not to cut output by bytes. The
   protocol says it too. On macOS, in a UTF-8 locale, these flags print
-  dashes, curly quotes and arrows as invalid UTF-8.
+  dashes, curly quotes and arrows as invalid UTF-8. Tested with the
+  fake harness only.
 - A review retried after one that left no verdict is told why that one
   ended (for example the tool call its harness crashed on), in a new
   `Earlier review` section of its briefing. The retry used to get the
   same briefing, and could repeat the call that ended the first.
+  Tested with the scripted harness.
 - Sushi's refusal of a request whose prompt and output limit do not fit
   its memory ("max_tokens 13186 fits (asked 16384); maximum context:
   99840 tokens"), when it is passed on to the harness (see Added), now
@@ -349,6 +370,13 @@ uses [Semantic Versioning](https://semver.org/).
   wait at the same budget, and, with jobs on, a builder rerun was told
   to declare heavy work as a job. In the Last Delivery run of 2026-11-18
   none of 7 such refusals, in 6 builder sessions, was read.
+
+### Security
+
+- serde_json goes from 1.0.154 to 1.0.157 for RUSTSEC-2026-0649:
+  deserializing a `RawValue` from a map skipped JSON validation. Tenaz's
+  own code does not use `RawValue`; the ACP schema crate does, for
+  extension methods and notifications an agent sends.
 
 ## [0.9.0] - 2026-11-25
 
