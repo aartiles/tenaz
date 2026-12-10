@@ -39,7 +39,7 @@ impl Player {
                 .await;
             }
             ScriptedFinal::NoVerdict => {}
-            ScriptedFinal::Stalled => {
+            ScriptedFinal::ChangesNoCard => {
                 self.write_tool(
                     ".tenaz/reviews/FINAL.md",
                     "Verdict: CHANGES\n- [MAJOR] the stage still looks flat\n",

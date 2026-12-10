@@ -48,14 +48,14 @@ fn gaps(gap_reviews: usize) -> ScriptedHarness {
 
 /// A `tenaz run --reopen --final-cycles <granted>`, stopped by `stop`.
 struct Reopen {
-    granted: u32,
+    granted: NonZeroU32,
     stop: CancellationToken,
 }
 
 impl Reopen {
     fn granting(granted: u32) -> Self {
         Self {
-            granted,
+            granted: NonZeroU32::new(granted).expect("a reopen grants one review at least"),
             stop: CancellationToken::new(),
         }
     }
@@ -73,7 +73,7 @@ async fn reopen_with(
     reopen: Reopen,
 ) -> Result<(), RunError> {
     let options = RunOptions {
-        restart: Restart::Reopen(NonZeroU32::new(reopen.granted).unwrap()),
+        restart: Restart::Reopen(reopen.granted),
         ..RunOptions::default()
     };
     let deps = harness_deps(project, vcs, harness);
@@ -366,7 +366,7 @@ async fn a_reopen_whose_granted_reviews_run_out_ends_with_gaps_again() {
 async fn a_final_review_after_no_task_was_done_ends_with_gaps_whatever_cycles_are_left() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = ended_with_gaps(&work, 1).await;
-    let script = ScriptedFinal::gaps_then(1, &[ScriptedFinal::Stalled; 2]);
+    let script = ScriptedFinal::gaps_then(1, &[ScriptedFinal::ChangesNoCard; 2]);
 
     reopen_with(&project, &vcs, scripted(script), Reopen::granting(5))
         .await
@@ -400,8 +400,8 @@ async fn a_final_review_with_no_verdict_is_not_checked_against() {
         1,
         &[
             ScriptedFinal::NoVerdict,
-            ScriptedFinal::Stalled,
-            ScriptedFinal::Stalled,
+            ScriptedFinal::ChangesNoCard,
+            ScriptedFinal::ChangesNoCard,
         ],
     );
 
@@ -481,7 +481,7 @@ async fn a_final_review_stopped_and_continued_is_not_stalled() {
 async fn the_tasks_done_at_a_retried_review_survive_a_stop() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = ended_with_gaps(&work, 1).await;
-    let script = ScriptedFinal::gaps_then(1, &[ScriptedFinal::Stalled; 2]);
+    let script = ScriptedFinal::gaps_then(1, &[ScriptedFinal::ChangesNoCard; 2]);
     let stop = CancellationToken::new();
     let harness = ScriptedHarness {
         final_reviews: script.clone(),
@@ -516,7 +516,7 @@ async fn the_tasks_done_at_a_retried_review_survive_a_stop() {
 /// adds T006 with no task done since review 2, and stalls; review 4
 /// accepts.
 fn stalls_with_a_task() -> Vec<ScriptedFinal> {
-    ScriptedFinal::gaps_then(1, &[ScriptedFinal::Stalled, ScriptedFinal::Gap])
+    ScriptedFinal::gaps_then(1, &[ScriptedFinal::ChangesNoCard, ScriptedFinal::Gap])
 }
 
 /// A project whose run a reopen granting 5 reviews (a limit of 6) took to

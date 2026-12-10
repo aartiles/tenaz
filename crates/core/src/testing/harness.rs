@@ -363,7 +363,7 @@ pub enum ScriptedFinal {
     NoVerdict,
     /// Asks for changes and adds no card, as a review of a gap no task
     /// closes.
-    Stalled,
+    ChangesNoCard,
     /// Accepts the product, as every review past the script does.
     Accept,
 }

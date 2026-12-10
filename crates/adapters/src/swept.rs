@@ -273,14 +273,8 @@ mod tests {
             EngineSpans::default(),
         );
         let opened = run_session(&harness, project.path()).await;
-        // Read before the unwrap, so the browser is stopped on drop even
-        // when the session failed to open.
-        let browser = KillOnDrop::read(&pidfile);
+        assert!(gone(&pidfile), "the browser the check left still runs");
         opened.unwrap();
-        assert!(
-            gone_within(browser.pid(), Duration::from_secs(5)),
-            "the browser the check left still runs"
-        );
     }
 
     /// A harness that started the server and then failed to open the
