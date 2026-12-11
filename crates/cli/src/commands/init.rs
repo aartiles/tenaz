@@ -1,7 +1,7 @@
 //! `tenaz init`: the plan, from flags or from the setup wizard, then the
 //! project, its placement (a worktree, in place or fresh) and run.json.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::IsTerminal as _;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,6 @@ use tenaz_core::orchestrator::{InitOptions, init};
 use tenaz_core::params::{MAX_FINAL_CYCLES, RunParams};
 use tenaz_core::project::Project;
 use tenaz_core::role::Role;
-use tenaz_core::role_harnesses::{self, RoleHarness};
 use tenaz_core::role_models::{self, Known, RoleFlags, RolePick, RunDefaults};
 use tenaz_pi::models::ModelEntry;
 
@@ -27,6 +26,8 @@ use super::{
 use crate::detect::{self, Engine};
 use crate::wiring::endpoint_key;
 use crate::{wizard, worktree};
+
+mod role_harnesses;
 
 /// Which harness runs the sessions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -385,7 +386,7 @@ impl InitPlan {
             anyhow::bail!("--project is required");
         };
         let harness = args.harness.map_or(HarnessKind::Fx, HarnessArg::kind);
-        let role_harnesses = role_harness_picks(&args, harness)?;
+        let role_harnesses = role_harnesses::picks(&args, harness)?;
         let flags = RoleFlags {
             models: &args.models_for,
             windows: &args.context_windows_for,
@@ -401,7 +402,7 @@ impl InitPlan {
         if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
             anyhow::bail!("{why}");
         }
-        check_subscriptions(&role_harnesses, &role_picks, &endpoints)?;
+        role_harnesses::check_subscriptions(&role_harnesses, &role_picks, &endpoints)?;
         for (name, endpoint) in endpoints.declared() {
             tenaz_proxy::check_endpoint_url(name, &endpoint.url)?;
         }
@@ -440,23 +441,6 @@ impl InitPlan {
     }
 }
 
-/// Refuses a role on a subscription agent without its model and window
-/// or with an endpoint, or every role on one, and warns for the builder
-/// on one (ADR 0054).
-fn check_subscriptions(
-    picks: &BTreeMap<Role, HarnessKind>,
-    models: &BTreeMap<Role, RolePick>,
-    endpoints: &Endpoints,
-) -> anyhow::Result<()> {
-    let warning = role_harnesses::check_subscriptions(picks, models, |role| {
-        endpoints.for_role(role).is_some()
-    })?;
-    if let Some(warning) = warning {
-        eprintln!("warning: {warning}");
-    }
-    Ok(())
-}
-
 /// The `--mcp` servers, refused when `harness` would not see them.
 pub(crate) fn mcp_servers_for(
     specs: &[String],
@@ -467,21 +451,6 @@ pub(crate) fn mcp_servers_for(
         anyhow::anyhow!("{why}; drop --mcp or use --harness {}", mcp_harness_names())
     })?;
     Ok(servers)
-}
-
-/// The `--harness-for` picks for a run in `harness`, refused as
-/// `role_harnesses::picks` refuses them, or when a role on the generic
-/// agent has no `--acp-bin`: that agent has no name to find on PATH.
-fn role_harness_picks(
-    args: &InitArgs,
-    harness: HarnessKind,
-) -> anyhow::Result<BTreeMap<Role, HarnessKind>> {
-    let picks = role_harnesses::picks(&args.harnesses_for, harness)?;
-    let acp_role = picks.iter().find(|(_, kind)| **kind == HarnessKind::Acp);
-    if let (Some((role, _)), None) = (acp_role, args.bins.get(HarnessKind::Acp)) {
-        anyhow::bail!("--harness-for {role}=acp needs --acp-bin <command>");
-    }
-    Ok(picks)
 }
 
 /// The `--harness` values whose agent is given the user's own MCP servers,
@@ -702,32 +671,7 @@ fn agent_state_note(agents: &AgentHost) -> Option<String> {
 fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
     let (harness_version, listed) =
         pin_harness(plan.harness, plan.harness_bin.as_deref(), &plan.provider)?;
-    let mut pi_listed = None;
-    let mut versions = BTreeMap::new();
-    let kinds: BTreeSet<HarnessKind> = plan.role_harnesses.values().copied().collect();
-    for kind in kinds {
-        let (version, its_listed) = pin_harness(kind, plan.args.bins.get(kind), &plan.provider)?;
-        // Pi's models.json says what it knows of the role models when a
-        // role runs in Pi; the run's own model keeps the run harness's.
-        if kind == HarnessKind::Pi {
-            pi_listed = Some(its_listed);
-        }
-        versions.insert(kind, version);
-    }
-    let role_harnesses = plan
-        .role_harnesses
-        .iter()
-        .map(|(role, kind)| {
-            let version = versions[kind].clone();
-            (
-                *role,
-                RoleHarness {
-                    kind: *kind,
-                    version,
-                },
-            )
-        })
-        .collect();
+    let (role_harnesses, pi_listed) = role_harnesses::pin(plan)?;
     let (input, base_url, context_window) = resolve_model(
         listed.entry(&plan.model),
         plan.args.vision,
@@ -826,9 +770,7 @@ fn pin_harness(
     bin: Option<&Path>,
     provider: &str,
 ) -> anyhow::Result<(String, Listed)> {
-    if harness == HarnessKind::Acp && bin.is_none() {
-        anyhow::bail!("--harness acp needs --acp-bin <command>");
-    }
+    needs_acp_bin(harness, bin, "--harness acp")?;
     let bin = bin.unwrap_or_else(|| Path::new(super::harness_bins::default_program(harness)));
     let version = detect::agent_version(harness, bin)
         .with_context(|| format!("cannot run {} --version", bin.display()))?;
@@ -845,6 +787,15 @@ fn pin_harness(
         | HarnessKind::Codex => Listed::default(),
     };
     Ok((version, listed))
+}
+
+/// Refuses the generic agent without `--acp-bin`, which `flag` asked for:
+/// it has no name to find on PATH.
+fn needs_acp_bin(harness: HarnessKind, bin: Option<&Path>, flag: &str) -> anyhow::Result<()> {
+    if harness == HarnessKind::Acp && bin.is_none() {
+        anyhow::bail!("{flag} needs --acp-bin <command>");
+    }
+    Ok(())
 }
 
 /// The models the user's Pi `models` file lists under the run's provider:
