@@ -248,16 +248,16 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
 }
 
 /// The harnesses' executables and arguments `launch` pins for a run
-/// configured as `config`: the run's own name when no executable is
-/// pinned for it; a role's harness falls back the same way when it is
+/// configured as `config`: the kind's default program when no executable
+/// is pinned for it; a role's harness falls back the same way when it is
 /// built.
 fn harness_options(config: &ModelConfig, launch: &Launch) -> wiring::HarnessOptions {
     wiring::HarnessOptions {
         bin: PathBuf::from(
             launch
                 .harness_bin
-                .clone()
-                .unwrap_or_else(|| config.harness.as_str().to_owned()),
+                .as_deref()
+                .unwrap_or_else(|| super::harness_bins::default_program(config.harness)),
         ),
         fx_args: launch
             .fx_args
@@ -567,15 +567,21 @@ mod tests {
         );
     }
 
-    /// The executables a run starts: the pinned ones, the run's own name
-    /// when none is pinned, and a role's only when pinned, as its
-    /// harness falls back to its name when built.
+    /// The executables a run starts: the pinned ones, the kind's default
+    /// program when none is pinned, and a role's only when pinned, as its
+    /// harness falls back to its default program when built.
     #[test]
     fn a_run_starts_the_pinned_executables() {
         let ledger = opencode_reviewer(HarnessKind::Pi);
         let bare = harness_options(&ledger.config, &Launch::default());
         assert_eq!(bare.bin, PathBuf::from("pi"));
         assert!(bare.role_bins.is_empty());
+        // A kind whose program has another name than the kind. A run on
+        // Codex is refused today; this keeps the fallback right if it is
+        // not.
+        let codex = crate::testing::ledger_for(HarnessKind::Codex);
+        let codex = harness_options(&codex.config, &Launch::default());
+        assert_eq!(codex.bin, PathBuf::from("codex-acp"));
         let launch = Launch {
             harness_bin: Some("/opt/pi".into()),
             harness_bins: BTreeMap::from([(HarnessKind::OpenCode, "/opt/opencode".into())]),
