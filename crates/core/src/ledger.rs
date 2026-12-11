@@ -150,7 +150,9 @@ impl HarnessKind {
 
     /// Whether the agent talks to its vendor's own backend with the
     /// user's sign-in to a subscription (ADR 0054): it runs one role, never
-    /// a whole run, and the proxy sees none of its requests.
+    /// a whole run, and the proxy sees none of its requests, so its
+    /// sessions are unmetered. Such a kind must be an ACP agent built by
+    /// `tenaz_acp::agent::harness`, which runs it unmetered too.
     pub fn is_subscription(self) -> bool {
         match self {
             Self::Codex => true,
@@ -652,6 +654,20 @@ impl Ledger {
     }
 }
 
+/// What a session record without `metered` means: the session is metered.
+fn metered() -> bool {
+    true
+}
+
+/// Whether `metered` is the default, which is not written.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_metered(metered: &bool) -> bool {
+    *metered
+}
+
 /// The session's journal record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -672,10 +688,7 @@ pub struct SessionRecord {
     /// own backend: its `usage` is zero, not the tokens it spent, and
     /// `context_peak` is the agent's own report (ADR 0054). Written only
     /// when `false`.
-    #[serde(
-        default = "crate::role_harnesses::metered",
-        skip_serializing_if = "crate::role_harnesses::is_metered"
-    )]
+    #[serde(default = "metered", skip_serializing_if = "is_metered")]
     pub metered: bool,
     pub task: Option<TaskId>,
     pub attempt: Option<u32>,

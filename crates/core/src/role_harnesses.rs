@@ -11,32 +11,16 @@ use crate::ledger::HarnessKind;
 use crate::role::Role;
 use crate::role_models::{Flag, RoleModelError, pairs};
 
-/// A harness that runs one role instead of the run's.
+/// A harness that runs one role instead of the run's. Whether the run
+/// counts its sessions' tokens follows from its kind
+/// ([`HarnessKind::is_subscription`]), so it is not written: a `run.json`
+/// from before that, with `metered`, still loads.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleHarness {
     pub kind: HarnessKind,
     /// What `<bin> --version` said at `init`.
     pub version: String,
-    /// Whether the run counts its sessions' tokens: `false` for an agent
-    /// that talks to its vendor's own backend, past the proxy (ADR 0054).
-    /// Written only when `false`.
-    #[serde(default = "metered", skip_serializing_if = "is_metered")]
-    pub metered: bool,
-}
-
-/// What a `run.json` without `metered` means: the session is metered.
-pub(crate) fn metered() -> bool {
-    true
-}
-
-/// Whether `metered` is the default, which is not written.
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde's skip_serializing_if passes the field by reference"
-)]
-pub(crate) fn is_metered(metered: &bool) -> bool {
-    *metered
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -73,6 +57,18 @@ pub enum RoleHarnessError {
         HARNESS.name
     )]
     Endpoint { role: Role, kind: HarnessKind },
+    #[error("{kind} runs a role ({}), never the run", HARNESS.name)]
+    SubscriptionRun { kind: HarnessKind },
+}
+
+/// The run's own harness is never a subscription agent (ADR 0054): it
+/// drives the local model, and its sessions are metered. `init` cannot
+/// pin one; a hand-edited `run.json` can.
+pub fn check_run_harness(kind: HarnessKind) -> Result<(), RoleHarnessError> {
+    if kind.is_subscription() {
+        return Err(RoleHarnessError::SubscriptionRun { kind });
+    }
+    Ok(())
 }
 
 /// What a role on a subscription agent needs, from `picks` (ADR 0054):
@@ -164,6 +160,23 @@ pub fn picks(
 mod tests {
     use super::*;
     use crate::role_models::RolePick;
+
+    /// The run's own harness is never a subscription agent.
+    #[test]
+    fn the_run_s_harness_is_never_a_subscription_agent() {
+        let refused = check_run_harness(HarnessKind::Codex).unwrap_err();
+        assert_eq!(
+            refused,
+            RoleHarnessError::SubscriptionRun {
+                kind: HarnessKind::Codex
+            }
+        );
+        assert_eq!(
+            refused.to_string(),
+            "codex runs a role (--harness-for), never the run"
+        );
+        assert_eq!(check_run_harness(HarnessKind::OpenCode), Ok(()));
+    }
 
     fn model(window: Option<u64>) -> RolePick {
         RolePick {

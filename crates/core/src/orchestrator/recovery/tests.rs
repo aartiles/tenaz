@@ -740,7 +740,7 @@ fn mixed_failures_on_an_endpoint_share_their_retries() {
 fn an_agent_s_failures_are_the_agent_s() {
     let agent = |sessions: &[SessionMetrics]| {
         played(
-            Recovery::resuming(false, ServedBy::Agent(HarnessKind::OpenCode)),
+            Recovery::resuming(false, ServedBy::Agent(HarnessKind::Codex)),
             &params(),
             Role::Reviewer,
             sessions,

@@ -724,10 +724,6 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
                 RoleHarness {
                     kind: *kind,
                     version,
-                    // A subscription agent talks to its vendor past the
-                    // proxy; every other kind to the engine through it
-                    // (ADR 0054).
-                    metered: !kind.is_subscription(),
                 },
             )
         })

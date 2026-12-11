@@ -201,7 +201,6 @@ mod tests {
                 RoleHarness {
                     kind: HarnessKind::OpenCode,
                     version: "1".into(),
-                    metered: false,
                 },
             )]),
         };

@@ -190,6 +190,10 @@ fn replace<T: Clone>(slot: &mut Option<T>, flag: Option<&T>) {
 pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let project = move_private(initialized(args.project.clone())?)?;
     let mut ledger = project.load_ledger()?;
+    // Before anything is started or saved: a hand-edited run.json can make
+    // a subscription agent the run's harness, which `init` cannot.
+    tenaz_core::role_harnesses::check_run_harness(ledger.config.harness)
+        .map_err(|why| anyhow::anyhow!("run.json: {why}"))?;
     // No process the run starts from here inherits an endpoint's key.
     let _kept_out = crate::wiring::keep_keys_out(&ledger.config.endpoints);
     if let Some(origin) = &ledger.origin {
@@ -265,8 +269,6 @@ fn harness_options(config: &ModelConfig, launch: &Launch) -> wiring::HarnessOpti
             .iter()
             .map(|(kind, bin)| (*kind, PathBuf::from(bin)))
             .collect(),
-        // The run's harness always talks to the engine.
-        unmetered: false,
     }
 }
 
@@ -531,7 +533,6 @@ mod tests {
         let pinned = tenaz_core::role_harnesses::RoleHarness {
             kind: HarnessKind::OpenCode,
             version: "1".into(),
-            metered: true,
         };
         ledger.config.role_harnesses.insert(Role::Reviewer, pinned);
         ledger

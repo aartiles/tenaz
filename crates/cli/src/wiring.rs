@@ -111,9 +111,6 @@ pub struct HarnessOptions {
     /// The executable of each harness that runs a role instead of the
     /// run's (ADR 0054).
     pub role_bins: BTreeMap<HarnessKind, PathBuf>,
-    /// The agent talks to its vendor's own backend: it gets no feed of
-    /// the proxy's observations (ADR 0054). Only a role's harness is.
-    pub unmetered: bool,
 }
 
 pub struct MediaOptions {
@@ -1075,7 +1072,6 @@ mod tests {
             RoleHarness {
                 kind: HarnessKind::Qwen,
                 version: "1".into(),
-                metered: true,
             },
         );
         let mut proxy = tenaz_proxy::Proxy::new(

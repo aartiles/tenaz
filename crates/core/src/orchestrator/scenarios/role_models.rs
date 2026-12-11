@@ -62,8 +62,8 @@ struct Setup<'a> {
     levels: &'a [(Role, &'a str)],
     run_level: Option<&'a str>,
     cloud: &'a [Role],
-    /// Roles in an unmetered agent of their own (ADR 0054).
-    unmetered: &'a [Role],
+    /// Roles on a subscription agent, Codex, unmetered (ADR 0054).
+    on_subscription: &'a [Role],
 }
 
 /// A run played to its end with some roles pinned to their own models.
@@ -99,7 +99,7 @@ impl Played {
             levels,
             run_level,
             cloud,
-            unmetered,
+            on_subscription,
         } = setup;
         let work = tempfile::tempdir().unwrap();
         // A replan every two tasks, so every role plays.
@@ -118,11 +118,10 @@ impl Played {
             ledger.config.endpoints =
                 Endpoints::one("cloud", "https://api.example.com/v1", "CLOUD_KEY", cloud);
         }
-        for role in unmetered {
+        for role in on_subscription {
             let agent = crate::role_harnesses::RoleHarness {
-                kind: crate::ledger::HarnessKind::OpenCode,
+                kind: crate::ledger::HarnessKind::Codex,
                 version: "1.2.0".into(),
-                metered: false,
             };
             ledger.config.role_harnesses.insert(*role, agent);
         }
@@ -277,15 +276,15 @@ async fn the_preflight_asks_for_no_effort_when_the_run_is_off() {
     assert_eq!(asked.unwrap().1.as_deref(), Some("high"));
 }
 
-/// An unmetered agent's requests are none of the proxy's to set: its
+/// A subscription agent's requests are none of the proxy's to set: its
 /// sessions find the dial cleared, after a builder that set it
 /// (ADR 0054).
 #[tokio::test(start_paused = true)]
-async fn an_unmetered_agent_s_sessions_clear_the_effort_dial() {
+async fn a_subscription_agent_s_sessions_clear_the_effort_dial() {
     let levels = [(Role::Reviewer, "high"), (Role::Builder, "high")];
     let setup = Setup {
         levels: &levels,
-        unmetered: &[Role::Reviewer],
+        on_subscription: &[Role::Reviewer],
         ..Setup::default()
     };
     let run = Box::pin(Played::at(ScriptedHarness::default(), &[], setup)).await;

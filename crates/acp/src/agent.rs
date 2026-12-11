@@ -68,7 +68,8 @@ pub trait AgentProfile: Send + Sync + 'static {
 /// The agent as a subprocess per session, through its wrapper, reporting
 /// `version`, started without its vendor's API key variables `key_vars`
 /// it inherits, but with any the profile sets itself (ADR 0054; see
-/// [`tenaz_core::agent_host`]).
+/// [`tenaz_core::agent_host`]). A subscription agent runs unmetered, as
+/// its kind says.
 pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<String>) -> AcpHarness {
     let info = HarnessInfo {
         name: agent.kind().as_str().to_owned(),
@@ -80,12 +81,14 @@ pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<Stri
         .with_session(Arc::new(move |spec| per_session.session_env(spec)));
     let limits = agent.clone();
     let mcp = agent.session_mcp();
+    let kind = agent.kind();
     AcpHarness::subprocess_with(
         info,
         program,
         Arc::new(move |spec| wrap_command(agent.wrapper(), agent.program(), agent.args(spec)).1),
         env,
     )
+    .metered_as(kind)
     .with_mcp_servers(mcp)
     .with_usage_limit(Arc::new(move |error| limits.usage_limit(error)))
 }
@@ -155,6 +158,24 @@ mod tests {
             (info.name.as_str(), info.version.as_str()),
             ("opencode", "1.19.5")
         );
+    }
+
+    /// The profile's kind decides whether its agent runs unmetered: only a
+    /// subscription agent's does (ADR 0054). A test of the wiring: the
+    /// sessions' side is in `tests/fake_agent.rs`.
+    #[test]
+    fn only_a_subscription_agent_runs_unmetered() {
+        let opencode: Arc<dyn AgentProfile> = Arc::new(Idle {
+            program: "/opt/agent".into(),
+            wrapper: Vec::new(),
+        });
+        let codex: Arc<dyn AgentProfile> = Arc::new(crate::codex::CodexAgent {
+            binary: "/opt/codex-acp".into(),
+            wrapper: Vec::new(),
+            mcp: Vec::new(),
+        });
+        assert!(!harness(opencode, "1".into(), Vec::new()).unmetered);
+        assert!(harness(codex, "1".into(), Vec::new()).unmetered);
     }
 
     /// Each session starts the agent's arguments for it, through the

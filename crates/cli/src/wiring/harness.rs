@@ -90,9 +90,6 @@ impl HarnessInputs<'_> {
         let version = self.config.harness_version.clone();
         let mut acp: AcpHarness =
             agent::harness(agent.clone(), version, key_vars).with_observations(self.feed.clone());
-        if self.options.unmetered {
-            acp = acp.unmetered();
-        }
         if let Some(meta) = meta {
             acp = acp.with_session_meta(meta);
         }
@@ -461,8 +458,6 @@ mod tests {
         caches: &'a [(String, String)],
         max_output_tokens: Option<NonZeroU64>,
         role_harnesses: &'a [(Role, HarnessKind)],
-        /// Every role harness talks to its vendor's backend (ADR 0054).
-        unmetered: bool,
         /// What each kind's agent needs of the machine; none by default.
         agent_host: Option<fn(HarnessKind) -> AgentHost>,
     }
@@ -493,7 +488,6 @@ mod tests {
                     let pinned = RoleHarness {
                         kind: *kind,
                         version: "2".into(),
-                        metered: !extras.unmetered,
                     };
                     (*role, pinned)
                 })
@@ -505,7 +499,6 @@ mod tests {
             fx_args: Vec::new(),
             acp_args: Vec::new(),
             role_bins: std::collections::BTreeMap::new(),
-            unmetered: false,
         };
         let (feed, _) = tokio::sync::broadcast::channel(1);
         let params = RunParams {
@@ -648,39 +641,6 @@ mod tests {
         assert_eq!(key_seen(Some(Role::Builder)).await, inherited);
     }
 
-    /// Pi and the fake have no figure of their own to report, and Codex
-    /// is never seen by the proxy: a hand-edited `run.json` that runs one
-    /// of the first unmetered, or Codex metered, is refused (ADR 0054).
-    #[test]
-    fn only_an_acp_agent_runs_unmetered() {
-        let dir = tempfile::tempdir().unwrap();
-        let build_metered = |kind, metered: bool| {
-            let extras = Extras {
-                role_harnesses: &[(Role::Reviewer, kind)],
-                unmetered: !metered,
-                ..Extras::default()
-            };
-            build_with(dir.path(), HarnessKind::Qwen, &extras).map(|_| ())
-        };
-        let build = |kind| build_metered(kind, false);
-        assert_eq!(
-            build_metered(HarnessKind::Codex, true)
-                .unwrap_err()
-                .to_string(),
-            "run.json: codex is always unmetered; it talks to its vendor, not the proxy"
-        );
-        assert!(build(HarnessKind::Codex).is_ok());
-        assert_eq!(
-            build(HarnessKind::Pi).unwrap_err().to_string(),
-            "run.json: pi cannot run unmetered; only an ACP agent can"
-        );
-        assert_eq!(
-            build(HarnessKind::Fake).unwrap_err().to_string(),
-            "run.json: fake cannot run unmetered; only an ACP agent can"
-        );
-        assert!(build(HarnessKind::OpenCode).is_ok());
-    }
-
     /// Pi's `models.json` marks a model as reasoning when the run's level
     /// or that of a role that plays it asks for an effort (ADR 0042).
     #[test]
@@ -762,11 +722,11 @@ mod tests {
         match kind {
             // fx starts through Tenaz's own shim.
             HarnessKind::Fx => Some(std::env::current_exe().unwrap().display().to_string()),
-            HarnessKind::OpenCode
-            | HarnessKind::Qwen
-            | HarnessKind::Dsh
-            | HarnessKind::Acp
-            | HarnessKind::Codex => Some(dir.join("no-such-agent").display().to_string()),
+            HarnessKind::OpenCode | HarnessKind::Qwen | HarnessKind::Dsh | HarnessKind::Acp => {
+                Some(dir.join("no-such-agent").display().to_string())
+            }
+            // A role's harness only, with no `--codex-bin`: its name on PATH.
+            HarnessKind::Codex => Some("codex-acp".to_owned()),
             HarnessKind::Pi | HarnessKind::Fake => None,
         }
     }
@@ -778,7 +738,13 @@ mod tests {
     async fn every_acp_agent_starts_through_the_wrapper() {
         for kind in HarnessKind::ALL {
             let dir = tempfile::tempdir().unwrap();
-            let Some(program) = acp_program(kind, dir.path()) else {
+            let program = acp_program(kind, dir.path());
+            // A subscription agent runs unmetered as an ACP agent alone.
+            assert!(
+                program.is_some() || !kind.is_subscription(),
+                "{kind}: a subscription agent that is not an ACP agent"
+            );
+            let Some(program) = program else {
                 continue;
             };
             let argv = dir.path().join("argv");
@@ -791,12 +757,23 @@ mod tests {
                 ),
             );
             let wrapper = [recorder.display().to_string(), "--sandboxed".into()];
+            // A subscription agent runs a role, beside the run's Qwen.
+            let (run, role) = if kind.is_subscription() {
+                (HarnessKind::Qwen, Some(Role::Reviewer))
+            } else {
+                (kind, None)
+            };
+            let roles: Vec<(Role, HarnessKind)> = role.map(|r| (r, kind)).into_iter().collect();
             let extras = Extras {
                 wrapper: &wrapper,
+                role_harnesses: &roles,
                 ..Extras::default()
             };
-            let harness = build_with(dir.path(), kind, &extras).unwrap();
-            let spec = session_spec(dir.path());
+            let harness = build_with(dir.path(), run, &extras).unwrap();
+            let spec = tenaz_core::ports::SessionSpec {
+                role,
+                ..session_spec(dir.path())
+            };
             let opened = within(Duration::from_secs(10), harness.open(spec))
                 .await
                 .expect("the launch ends");

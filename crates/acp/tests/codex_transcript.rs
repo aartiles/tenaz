@@ -105,7 +105,7 @@ async fn codex_s_usage_limit_ends_the_session_with_its_reset() {
             url: "http://127.0.0.1:4002/mcp".into(),
         }],
     });
-    let codex = harness(agent, "2.13.0".into(), Vec::new()).unmetered();
+    let codex = harness(agent, "2.13.0".into(), Vec::new());
     let expected = SessionEvent::QuotaExhausted {
         limit: UsageLimit {
             resets_at: Some(datetime!(2026-12-10 18:30:00 UTC)),

@@ -120,7 +120,8 @@ pub struct AcpHarness {
     mcp_servers: Vec<McpEndpoint>,
     session_meta: Option<serde_json::Map<String, serde_json::Value>>,
     observations: Option<ObservationFeed>,
-    /// The agent talks to its vendor's own backend (ADR 0054).
+    /// Its agent is a subscription's, which talks to its vendor's own
+    /// backend (ADR 0054), as [`Self::metered_as`] sets.
     unmetered: bool,
     /// Tells the agent's usage limit from its other errors (ADR 0054).
     usage_limit: Option<UsageLimitCheck>,
@@ -221,12 +222,13 @@ impl AcpHarness {
         self
     }
 
-    /// An agent that talks to its vendor's own backend, past the proxy:
-    /// it gets no feed, and its figure is its context, with a zero `usage`
-    /// (ADR 0054).
+    /// Metered as an agent of `kind` is. A subscription agent
+    /// ([`HarnessKind::is_subscription`]) talks to its vendor's own
+    /// backend, past the proxy: it gets no feed, and its figure is its
+    /// context, with a zero `usage` (ADR 0054).
     #[must_use]
-    pub fn unmetered(mut self) -> Self {
-        self.unmetered = true;
+    pub fn metered_as(mut self, kind: HarnessKind) -> Self {
+        self.unmetered = kind.is_subscription();
         self
     }
 

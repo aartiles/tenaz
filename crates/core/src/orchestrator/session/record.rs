@@ -452,8 +452,8 @@ mod tests {
             "failed (endpoint cloud out of memory)"
         );
         assert_eq!(
-            outcome(false, &metrics, ServedBy::Agent(HarnessKind::OpenCode)),
-            "failed (opencode out of memory)"
+            outcome(false, &metrics, ServedBy::Agent(HarnessKind::Codex)),
+            "failed (codex out of memory)"
         );
         let aborted = SessionMetrics {
             abort_reason: Some("loop".to_owned()),
@@ -482,7 +482,7 @@ mod tests {
                 thinking: None,
             },
             endpoint: Some("cloud".to_owned()),
-            harness: Some(HarnessKind::OpenCode),
+            harness: Some(HarnessKind::Codex),
             metered: false,
             watch: WatchConfig {
                 turns: 40,
@@ -508,7 +508,7 @@ mod tests {
         );
         assert_eq!(record.model.as_deref(), Some("p/m"));
         assert_eq!(record.endpoint.as_deref(), Some("cloud"));
-        assert_eq!(record.harness, Some(HarnessKind::OpenCode));
+        assert_eq!(record.harness, Some(HarnessKind::Codex));
         assert!(!record.metered);
         assert_eq!(record.task, ctx.task);
         assert_eq!(record.reverted, ["README.md"]);

@@ -122,15 +122,14 @@ mod tests {
         );
     }
 
-    /// A role an unmetered agent serves is not the endpoint's, whatever
+    /// A role a subscription agent serves is not the endpoint's, whatever
     /// the endpoints say: `cloud` need not list its model (ADR 0054).
     #[test]
-    fn an_endpoint_need_not_list_an_unmetered_agent_s_model() {
+    fn an_endpoint_need_not_list_a_subscription_agent_s_model() {
         let mut config = cloud_reviewer();
         let agent = crate::role_harnesses::RoleHarness {
-            kind: HarnessKind::OpenCode,
+            kind: HarnessKind::Codex,
             version: "1.2.0".into(),
-            metered: false,
         };
         config.role_harnesses.insert(Role::Reviewer, agent);
         let listed = Ok(vec!["other".to_owned()]);

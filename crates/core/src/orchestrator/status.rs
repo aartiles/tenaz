@@ -179,7 +179,7 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
     if !config.endpoints.is_empty() {
         let served: Vec<String> = Role::ALL
             .into_iter()
-            // A role an unmetered agent serves is not its endpoint's.
+            // A role a subscription agent serves is not its endpoint's.
             .filter(|role| !matches!(config.served_by(*role), ServedBy::Agent(_)))
             .filter_map(|role| {
                 let (name, e) = config.endpoints.for_role(role)?;
@@ -192,7 +192,8 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
         lines.push(format!("Role endpoints: {}", served.join(", ")));
     }
     // The pins as `run.json` holds them, a hand-edited one on the run's
-    // own kind included, which runs in the run's harness, metered.
+    // own kind included, which runs in the run's harness, metered; any
+    // other role is metered unless its kind is a subscription's.
     if !config.role_harnesses.is_empty() {
         let harnesses: Vec<String> = config
             .role_harnesses
@@ -482,14 +483,13 @@ mod tests {
     fn status_names_the_roles_that_run_in_a_harness_of_their_own() {
         let (_work, project) = project_with(BTreeMap::new());
         let mut ledger = project.load_ledger().unwrap();
-        let pinned = |metered| crate::role_harnesses::RoleHarness {
-            kind: crate::ledger::HarnessKind::OpenCode,
+        let pinned = |kind| crate::role_harnesses::RoleHarness {
+            kind,
             version: "1.2.0".to_owned(),
-            metered,
         };
         ledger.config.role_harnesses = BTreeMap::from([
-            (Role::Reviewer, pinned(true)),
-            (Role::Replan, pinned(false)),
+            (Role::Reviewer, pinned(crate::ledger::HarnessKind::OpenCode)),
+            (Role::Replan, pinned(crate::ledger::HarnessKind::Codex)),
         ]);
         let frontier = role_model("openai/frontier", 200_000);
         ledger.config.role_models = BTreeMap::from([(Role::Replan, frontier)]);
@@ -497,13 +497,13 @@ mod tests {
         let text = status_text(&project);
         assert!(
             text.contains(
-                "\nRole harnesses: reviewer opencode 1.2.0, replan opencode 1.2.0 (unmetered)\n"
+                "\nRole harnesses: reviewer opencode 1.2.0, replan codex 1.2.0 (unmetered)\n"
             ),
             "{text}"
         );
-        // An unmetered agent's model is named by the agent, not the engine.
+        // A subscription agent's model is named by the agent, not the engine.
         assert!(
-            text.contains("replan opencode/frontier (200000 tokens)"),
+            text.contains("replan codex/frontier (200000 tokens)"),
             "{text}"
         );
         let json = status_json(&project);
@@ -511,7 +511,7 @@ mod tests {
             json["role_harnesses"],
             json!({
                 "reviewer": {"kind": "opencode", "version": "1.2.0", "metered": true},
-                "replan": {"kind": "opencode", "version": "1.2.0", "metered": false},
+                "replan": {"kind": "codex", "version": "1.2.0", "metered": false},
             })
         );
     }

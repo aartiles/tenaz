@@ -140,11 +140,12 @@ impl ModelConfig {
         ids
     }
 
-    /// What serves `role`: an unmetered agent of its own (ADR 0054), else
-    /// another endpoint (ADR 0049), else the run's engine.
+    /// What serves `role`: a subscription agent of its own, which talks
+    /// to its vendor and runs unmetered (ADR 0054), else another endpoint
+    /// (ADR 0049), else the run's engine.
     pub fn served_by(&self, role: Role) -> ServedBy<'_> {
         if let Some(kind) = self.own_harness(role)
-            && !self.role_harnesses[&role].metered
+            && kind.is_subscription()
         {
             return ServedBy::Agent(kind);
         }
@@ -153,8 +154,8 @@ impl ModelConfig {
             .map_or(ServedBy::Engine, |(name, _)| ServedBy::Endpoint(name))
     }
 
-    /// Whether the run counts the tokens of `role`'s sessions: not for
-    /// an unmetered agent (ADR 0054).
+    /// Whether the run counts the tokens of `role`'s sessions: not for a
+    /// role on a subscription agent, which `served_by` names (ADR 0054).
     pub fn metered(&self, role: Role) -> bool {
         !matches!(self.served_by(role), ServedBy::Agent(_))
     }
@@ -228,7 +229,6 @@ mod tests {
         let opencode = RoleHarness {
             kind: HarnessKind::OpenCode,
             version: "1.2".into(),
-            metered: true,
         };
         config
             .role_harnesses
@@ -243,11 +243,11 @@ mod tests {
         assert_eq!(config.role_kinds(), [HarnessKind::OpenCode]);
     }
 
-    /// An unmetered agent serves its role: neither the engine nor an
-    /// endpoint the role names, so the engine holds none of its model
-    /// (ADR 0054).
+    /// A subscription agent serves its role: neither the engine nor an
+    /// endpoint the role names, so the engine holds none of its model, and
+    /// its tokens are not counted (ADR 0054).
     #[test]
-    fn an_unmetered_agent_serves_its_role() {
+    fn a_subscription_agent_serves_its_role() {
         let mut config = config();
         config.role_models.insert(
             Role::Reviewer,
@@ -259,11 +259,10 @@ mod tests {
             },
         );
         let agent = RoleHarness {
-            kind: HarnessKind::OpenCode,
+            kind: HarnessKind::Codex,
             version: "1".into(),
-            metered: false,
         };
-        config.role_harnesses.insert(Role::Reviewer, agent.clone());
+        config.role_harnesses.insert(Role::Reviewer, agent);
         config.endpoints = Endpoints::one(
             "cloud",
             "https://api.example.com/v1",
@@ -272,16 +271,53 @@ mod tests {
         );
         assert_eq!(
             config.served_by(Role::Reviewer),
-            ServedBy::Agent(HarnessKind::OpenCode)
+            ServedBy::Agent(HarnessKind::Codex)
         );
         assert!(!config.metered(Role::Reviewer));
         assert!(config.metered(Role::Builder));
         assert!(!config.engine_serves(Role::Reviewer));
         assert_eq!(config.engine_model_ids(), [config.id.clone()]);
-        let json = serde_json::to_value(&config.role_harnesses).unwrap();
-        assert_eq!(json["reviewer"]["metered"], false);
-        let back: RoleHarness = serde_json::from_value(json["reviewer"].clone()).unwrap();
-        assert_eq!(back, agent);
+        assert_eq!(config.served_by(Role::Replan), ServedBy::Engine);
+    }
+
+    /// A role on an agent that is not a subscription's is metered, served
+    /// by the engine or its endpoint as the run's harness would be.
+    #[test]
+    fn a_role_on_another_agent_is_served_as_in_the_run_s_harness() {
+        let mut config = config();
+        let opencode = RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1".into(),
+        };
+        config.role_harnesses.insert(Role::Reviewer, opencode);
+        assert_eq!(config.served_by(Role::Reviewer), ServedBy::Engine);
+        assert!(config.metered(Role::Reviewer));
+        config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "KEY",
+            &[Role::Reviewer],
+        );
+        assert_eq!(
+            config.served_by(Role::Reviewer),
+            ServedBy::Endpoint("cloud")
+        );
+        assert!(config.metered(Role::Reviewer));
+    }
+
+    /// A `run.json` written before `metered` followed from the kind still
+    /// loads: the field is dropped, and the kind alone decides, even for
+    /// an `OpenCode` once marked unmetered by hand, which is now metered.
+    #[test]
+    fn a_role_harness_with_metered_still_loads() {
+        for (kind, metered) in [(HarnessKind::Codex, false), (HarnessKind::OpenCode, true)] {
+            let mut json = serde_json::to_value(config()).unwrap();
+            json["roleHarnesses"] = serde_json::json!({
+                "reviewer": {"kind": kind, "version": "1", "metered": false},
+            });
+            let loaded: ModelConfig = serde_json::from_value(json).unwrap();
+            assert_eq!(loaded.metered(Role::Reviewer), metered, "{kind}");
+        }
     }
 
     /// A role pinned to the run's own kind, as only a hand-edited
@@ -292,7 +328,6 @@ mod tests {
         let same = RoleHarness {
             kind: config.harness,
             version: "other".into(),
-            metered: true,
         };
         config.role_harnesses.insert(Role::Reviewer, same);
         assert_eq!(config.own_harness(Role::Reviewer), None);
@@ -312,7 +347,6 @@ mod tests {
             RoleHarness {
                 kind: HarnessKind::OpenCode,
                 version: "1.2".into(),
-                metered: true,
             },
         );
         let json = serde_json::to_value(&config).unwrap();

@@ -35,16 +35,15 @@ pub(super) fn build_harnesses(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<
 }
 
 /// Each harness the roles of `config` run in instead of the run's, as the
-/// first role on it pins it, with the roles that share it: the roles on
-/// one kind, unless one counts its tokens and another does not.
+/// first role on it pins it, with the roles on its kind, which share it.
 fn shared(config: &ModelConfig) -> Vec<(&RoleHarness, Vec<Role>)> {
-    let mut by_kind: BTreeMap<(HarnessKind, bool), (&RoleHarness, Vec<Role>)> = BTreeMap::new();
+    let mut by_kind: BTreeMap<HarnessKind, (&RoleHarness, Vec<Role>)> = BTreeMap::new();
     for role in Role::ALL {
         if config.own_harness(role).is_none() {
             continue;
         }
         let pinned = &config.role_harnesses[&role];
-        match by_kind.entry((pinned.kind, pinned.metered)) {
+        match by_kind.entry(pinned.kind) {
             Entry::Occupied(mut group) => group.get_mut().1.push(role),
             Entry::Vacant(slot) => {
                 slot.insert((pinned, vec![role]));
@@ -54,26 +53,12 @@ fn shared(config: &ModelConfig) -> Vec<(&RoleHarness, Vec<Role>)> {
     by_kind.into_values().collect()
 }
 
-/// The harness `pinned` names, built with the run's inputs. Only an ACP
-/// agent can be unmetered: Pi and the fake have no figure of their own.
-/// A subscription agent is always unmetered: the proxy sees none of its
-/// requests.
+/// The harness `pinned` names, built with the run's inputs. A
+/// subscription agent's runs unmetered, as its kind says (ADR 0054).
 fn role_harness(
     inputs: &HarnessInputs<'_>,
     pinned: &RoleHarness,
 ) -> anyhow::Result<Arc<dyn Harness>> {
-    if !pinned.metered && matches!(pinned.kind, HarnessKind::Pi | HarnessKind::Fake) {
-        anyhow::bail!(
-            "run.json: {} cannot run unmetered; only an ACP agent can",
-            pinned.kind
-        );
-    }
-    if pinned.metered && pinned.kind.is_subscription() {
-        anyhow::bail!(
-            "run.json: {} is always unmetered; it talks to its vendor, not the proxy",
-            pinned.kind
-        );
-    }
     let config = ModelConfig {
         harness: pinned.kind,
         harness_version: pinned.version.clone(),
@@ -87,7 +72,6 @@ fn role_harness(
         fx_args: inputs.options.fx_args.clone(),
         acp_args: inputs.options.acp_args.clone(),
         role_bins: BTreeMap::new(),
-        unmetered: !pinned.metered,
     };
     build_harness(&HarnessInputs {
         config: &config,
@@ -101,20 +85,17 @@ fn role_harness(
 mod tests {
     use super::*;
 
-    fn pinned(kind: HarnessKind, metered: bool) -> RoleHarness {
+    fn pinned(kind: HarnessKind) -> RoleHarness {
         RoleHarness {
             kind,
             version: "1".into(),
-            metered,
         }
     }
 
-    /// Roles on one kind share a harness when they count their tokens
-    /// alike, and get one each otherwise: an unmetered agent takes no
-    /// proxy feed (ADR 0054). A role on the run's own kind runs in the
-    /// run's harness.
+    /// Roles on one kind share a harness; a role on the run's own kind
+    /// runs in the run's harness.
     #[test]
-    fn roles_share_a_harness_only_when_metered_alike() {
+    fn roles_on_one_kind_share_a_harness() {
         let config = ModelConfig {
             harness: HarnessKind::Fx,
             harness_version: "1".into(),
@@ -129,24 +110,28 @@ mod tests {
             role_thinking: BTreeMap::new(),
             endpoints: tenaz_core::endpoints::Endpoints::default(),
             role_harnesses: BTreeMap::from([
-                (Role::Reviewer, pinned(HarnessKind::OpenCode, false)),
-                (Role::Split, pinned(HarnessKind::OpenCode, true)),
-                (Role::Replan, pinned(HarnessKind::OpenCode, true)),
-                (Role::Bootstrap, pinned(HarnessKind::Qwen, true)),
+                (Role::Reviewer, pinned(HarnessKind::Codex)),
+                (Role::Split, pinned(HarnessKind::OpenCode)),
+                (Role::Replan, pinned(HarnessKind::OpenCode)),
+                (Role::FinalReviewer, pinned(HarnessKind::Codex)),
+                (Role::Bootstrap, pinned(HarnessKind::Qwen)),
                 // Only a hand-edited run.json pins a role to the run's kind.
-                (Role::FinalReviewer, pinned(HarnessKind::Fx, true)),
+                (Role::Builder, pinned(HarnessKind::Fx)),
             ]),
         };
-        let groups: Vec<(HarnessKind, bool, Vec<Role>)> = shared(&config)
+        let groups: Vec<(HarnessKind, Vec<Role>)> = shared(&config)
             .into_iter()
-            .map(|(pinned, roles)| (pinned.kind, pinned.metered, roles))
+            .map(|(pinned, roles)| (pinned.kind, roles))
             .collect();
         assert_eq!(
             groups,
             [
-                (HarnessKind::OpenCode, false, vec![Role::Reviewer]),
-                (HarnessKind::OpenCode, true, vec![Role::Split, Role::Replan]),
-                (HarnessKind::Qwen, true, vec![Role::Bootstrap]),
+                (HarnessKind::OpenCode, vec![Role::Split, Role::Replan]),
+                (HarnessKind::Qwen, vec![Role::Bootstrap]),
+                (
+                    HarnessKind::Codex,
+                    vec![Role::Reviewer, Role::FinalReviewer]
+                ),
             ]
         );
     }

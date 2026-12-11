@@ -82,8 +82,8 @@ impl Limit {
     }
 }
 
-/// A run of the fake goal with `overrides`, whose `limit.role` is an
-/// unmetered agent in `OpenCode` that reports `limit`; `stop` pauses the
+/// A run of the fake goal with `overrides`, whose `limit.role` is on a
+/// subscription agent, Codex, that reports `limit`; `stop` pauses the
 /// run during its wait. The project, kept with its directory, and the
 /// clock.
 async fn run_with_quota(
@@ -97,9 +97,8 @@ async fn run_with_quota(
     ledger.config.role_harnesses.insert(
         limit.role,
         RoleHarness {
-            kind: HarnessKind::OpenCode,
+            kind: HarnessKind::Codex,
             version: "1.2.0".into(),
-            metered: false,
         },
     );
     project.save_ledger(&ledger).unwrap();
@@ -174,7 +173,7 @@ fn assert_waited_out(project: &Project, role: Role) {
     assert_eq!(waits.len(), 1, "{waits:?}");
     let wait = &waits[0];
     assert_eq!(wait["role"], role.to_string());
-    assert_eq!(wait["harness"], "opencode");
+    assert_eq!(wait["harness"], "codex");
     assert!(
         wait["label"]
             .as_str()
@@ -248,7 +247,7 @@ async fn a_usage_limit_with_no_reset_blocks_the_run() {
     assert!(quota_waits(&project).is_empty());
     let blocked = Blocked::read(work, project);
     blocked.assert_reason_has(&[
-        "quota exhausted: reviewer on opencode",
+        "quota exhausted: reviewer on codex",
         "did not say when it resets",
         "run with --resume",
     ]);
@@ -267,7 +266,7 @@ async fn a_reset_past_quota_wait_max_sec_blocks_the_run() {
     assert!(quota_waits(&project).is_empty());
     let blocked = Blocked::read(work, project);
     blocked.assert_reason_has(&[
-        "quota exhausted: reviewer on opencode",
+        "quota exhausted: reviewer on codex",
         "quotaWaitMaxSec (600 s)",
     ]);
     assert!(!blocked.retried());
@@ -301,7 +300,7 @@ async fn a_builder_blocked_at_its_usage_limit_keeps_its_attempt() {
     let (work, project, _) = run_with_quota(&[], limit, None).await;
     assert_eq!(t001_attempts(&project), 0);
     let blocked = Blocked::read(work, project);
-    blocked.assert_reason_has(&["quota exhausted: builder on opencode"]);
+    blocked.assert_reason_has(&["quota exhausted: builder on codex"]);
     assert!(!blocked.retried());
 }
 

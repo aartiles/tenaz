@@ -38,7 +38,6 @@ async fn run_on(
         let pinned = RoleHarness {
             kind: *kind,
             version: "1.0.0".into(),
-            metered: !kind.is_subscription(),
         };
         ledger.config.role_harnesses.insert(*role, pinned);
     }

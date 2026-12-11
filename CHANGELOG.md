@@ -19,14 +19,14 @@ uses [Semantic Versioning](https://semver.org/).
   gains `harness` when it ran in another agent than the run's. Such an
   agent that cannot open a session blocks the run. Tested with the
   scripted harness only.
-- A role's agent can run unmetered (ADR 0054, step 2): its sessions'
-  tokens are not counted, as for an agent that talks to its vendor's own
-  backend. No kind is unmetered yet; a hand-edited `run.json` marks one
-  with `metered: false` in `roleHarnesses`, for an ACP agent only. Its
-  session record in `journal.jsonl` says `metered: false`, with a zero
-  `usage` and the agent's own context as `context_peak`; its failures
-  are rerun as an `engine-retry` with the cause `agent`, and lower no
-  context cap. `tenaz status` marks it `(unmetered)`, and every entry of
+- A role on a subscription agent runs unmetered (ADR 0054, step 2): its
+  sessions' tokens are not counted, since the agent talks to its
+  vendor's own backend. Whether a role is unmetered follows from its
+  harness kind; Codex is the only such kind (see below). Its session
+  record in `journal.jsonl` says `metered: false`, with a zero `usage`
+  and the agent's own context as `context_peak`; its failures are rerun
+  as an `engine-retry` with the cause `agent`, and lower no context cap.
+  `tenaz status` marks it `(unmetered)`, and every entry of
   `role_harnesses` in `--json` gains `metered`. Tested with fakes only.
 - What an agent that keeps the user's `HOME` needs of the machine is
   set per harness kind (ADR 0054, step 2): its state folders, which a
@@ -50,7 +50,8 @@ uses [Semantic Versioning](https://semver.org/).
   through its ACP adapter `codex-acp` (`@agentclientprotocol/codex-acp`;
   `--codex-bin` when it is not on PATH). The role needs `--model-for`
   with Codex's model id and `--context-window-for`; `init` refuses an
-  `--endpoint-for` on it, `--harness codex`, and a run with every role
+  `--endpoint-for` on it, `--harness codex` (and `tenaz run` a
+  `run.json` whose `harness` is `codex`), and a run with every role
   on Codex, and warns when the builder is on it. Its sessions are
   unmetered: Codex keeps the user's `HOME` and sign-in in `~/.codex`
   (or `CODEX_HOME`), which a sandboxed run lets every session write,

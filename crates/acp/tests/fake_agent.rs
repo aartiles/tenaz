@@ -22,6 +22,7 @@ use tenaz_acp::opencode::{OpenCodeAgent, OpenCodeConfig, OpenCodeLaunch};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
 use tenaz_acp::{AcpHarness, EngineObservation, McpEndpoint};
 use tenaz_adapters::testing::within;
+use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::{
     Harness, HarnessError, HarnessInfo, PermissionDecision, SessionModel, SessionSpec,
 };
@@ -416,19 +417,22 @@ async fn proxy_observations_become_per_request_turns() {
     session.close(Duration::from_secs(5)).await;
 }
 
-/// An unmetered agent talks to its vendor's backend, past the proxy
+/// A subscription agent talks to its vendor's backend, past the proxy
 /// (ADR 0054): what the proxy sees is not its, and its own figure is its
 /// context, with a zero `usage`.
 #[tokio::test]
-async fn an_unmetered_agent_reports_its_context_and_spends_nothing() {
+async fn a_subscription_agent_reports_its_context_and_spends_nothing() {
     let seen = Arc::new(Mutex::new(Seen::default()));
     let dir = tempfile::tempdir().unwrap();
     let (feed, _keep) = tokio::sync::broadcast::channel(16);
-    let harness = harness(seen).with_observations(feed.clone()).unmetered();
+    let harness = harness(seen)
+        .with_observations(feed.clone())
+        .metered_as(HarnessKind::Codex);
     let mut session = harness.open(spec(dir.path())).await.unwrap();
     assert_eq!(feed.receiver_count(), 1, "only the test's own receiver");
     session.prompt("render a cat").await.unwrap();
-    // Another session's request: the unmetered one has no feed to take it.
+    // Another session's request: the subscription agent's session has no
+    // feed to take it.
     feed.send(EngineObservation::Completed {
         usage: Usage {
             input: 100,

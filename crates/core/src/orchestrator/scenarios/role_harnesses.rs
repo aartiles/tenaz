@@ -46,13 +46,13 @@ impl Harness for ByRole {
 async fn run_with_reviewer_in_opencode(
     refused: Option<Role>,
 ) -> (tempfile::TempDir, Project, Vec<Option<Role>>) {
-    run_with_reviewer_in(refused, true).await
+    run_with_reviewer_in(refused, HarnessKind::OpenCode).await
 }
 
-/// [`run_with_reviewer_in_opencode`], with `OpenCode` `metered` or not.
+/// [`run_with_reviewer_in_opencode`], with the reviewer on `kind`.
 async fn run_with_reviewer_in(
     refused: Option<Role>,
-    metered: bool,
+    kind: HarnessKind,
 ) -> (tempfile::TempDir, Project, Vec<Option<Role>>) {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &[]);
@@ -60,9 +60,8 @@ async fn run_with_reviewer_in(
     ledger.config.role_harnesses.insert(
         Role::Reviewer,
         RoleHarness {
-            kind: HarnessKind::OpenCode,
+            kind,
             version: "1.2.0".into(),
-            metered,
         },
     );
     project.save_ledger(&ledger).unwrap();
@@ -120,48 +119,64 @@ async fn a_role_s_harness_that_cannot_open_a_session_blocks_the_run() {
     );
 }
 
-/// A session of an unmetered agent is journaled as such, so a script
-/// that adds up `usage` leaves it out; the others are written as before
-/// (ADR 0054).
-#[tokio::test(start_paused = true)]
-async fn an_unmetered_agent_s_sessions_are_journaled_as_unmetered() {
-    let (_work, project, _) = run_with_reviewer_in(None, false).await;
+/// Runs the fake goal with the reviewer on `kind` and checks, as a
+/// script reads `journal.jsonl`, that its sessions are `metered` as said,
+/// and that the engine recorded its requests only then (ADR 0054); the
+/// run's own sessions are metered either way.
+async fn assert_reviews_journaled(kind: HarnessKind, metered: bool) {
+    let (_work, project, _) = run_with_reviewer_in(None, kind).await;
     assert_eq!(project.load_ledger().unwrap().phase, Phase::Complete);
-    // Read as a script would, from the lines themselves.
     let journal = std::fs::read_to_string(project.root().join(".tenaz/journal.jsonl")).unwrap();
     let sessions: Vec<serde_json::Value> = journal
         .lines()
         .map(|line| serde_json::from_str(line).unwrap())
         .filter(|entry: &serde_json::Value| entry["type"] == "session")
         .collect();
-    let reviews: Vec<bool> = sessions.iter().map(|s| s["role"] == "reviewer").collect();
+    assert!(
+        sessions.iter().any(|s| s["role"] == "reviewer"),
+        "no review was journaled"
+    );
+    let expect_unmetered: Vec<bool> = sessions
+        .iter()
+        .map(|s| s["role"] == "reviewer" && !metered)
+        .collect();
     let unmetered: Vec<bool> = sessions
         .iter()
         .map(|s| s.get("metered") == Some(&serde_json::Value::Bool(false)))
         .collect();
-    assert!(reviews.contains(&true), "no review was journaled");
-    assert_eq!(unmetered, reviews);
-    // Nor is any request of a review recorded as the engine's.
+    assert_eq!(unmetered, expect_unmetered);
     let requests = project
         .read_private_if(crate::project::REQUESTS)
         .unwrap_or_default();
-    assert!(!requests.contains("-reviewer-"), "{requests}");
+    assert_eq!(requests.contains("-reviewer-"), metered, "{requests}");
     assert!(requests.contains("-builder-"), "{requests}");
 }
 
-/// A builder in an unmetered agent whose sessions keep ending before
+/// A subscription agent's sessions are journaled as unmetered, so a
+/// script that adds up `usage` leaves them out.
+#[tokio::test(start_paused = true)]
+async fn a_subscription_agent_s_sessions_are_journaled_as_unmetered() {
+    assert_reviews_journaled(HarnessKind::Codex, false).await;
+}
+
+/// Another agent's sessions are metered, as the run's are.
+#[tokio::test(start_paused = true)]
+async fn another_agent_s_sessions_are_journaled_as_metered() {
+    assert_reviews_journaled(HarnessKind::OpenCode, true).await;
+}
+
+/// A builder on a subscription agent whose sessions keep ending before
 /// they start: the agent is what serves the builder, so its exits are
 /// its errors, rerun with the cause `agent` until the run gives up on
 /// them, and the harness is not blamed for missing the engine (ADR 0054).
 #[tokio::test(start_paused = true)]
-async fn an_unmetered_agent_s_exits_are_its_errors() {
+async fn a_subscription_agent_s_exits_are_its_errors() {
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = fake_project(work.path(), &["maxAttempts=1"]);
     let mut ledger = project.load_ledger().unwrap();
     let agent = RoleHarness {
-        kind: HarnessKind::OpenCode,
+        kind: HarnessKind::Codex,
         version: "1.2.0".into(),
-        metered: false,
     };
     ledger.config.role_harnesses.insert(Role::Builder, agent);
     project.save_ledger(&ledger).unwrap();
@@ -188,9 +203,7 @@ async fn an_unmetered_agent_s_exits_are_its_errors() {
     assert!(causes.iter().all(|c| c == "agent"), "{causes:?}");
     let blocked = Blocked::read(work, project);
     assert!(
-        blocked
-            .reason
-            .contains("sessions in a row in opencode failed"),
+        blocked.reason.contains("sessions in a row in codex failed"),
         "{}",
         blocked.reason
     );

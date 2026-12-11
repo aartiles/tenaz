@@ -127,8 +127,8 @@ fn the_run_s_harness_is_never_codex() {
     assert!(error.to_string().contains("'codex'"), "{error}");
 }
 
-/// `init` pins a role on Codex unmetered, with the adapter's version and
-/// its model named `codex/<id>`.
+/// `init` pins a role on Codex, unmetered as its kind says, with the
+/// adapter's version and its model named `codex/<id>`.
 #[cfg(unix)]
 #[test]
 fn init_pins_a_role_on_codex_unmetered() {
@@ -157,9 +157,10 @@ fn init_pins_a_role_on_codex_unmetered() {
     let config = model_config(&plan(&line, None)).unwrap();
     let pinned = &config.role_harnesses[&Role::Reviewer];
     assert_eq!(
-        (pinned.kind, pinned.version.as_str(), pinned.metered),
-        (HarnessKind::Codex, "2.13.0", false)
+        (pinned.kind, pinned.version.as_str()),
+        (HarnessKind::Codex, "2.13.0")
     );
+    assert!(!config.metered(Role::Reviewer));
     let model = &config.role_models[&Role::Reviewer];
     assert_eq!(
         (model.model.as_str(), model.context_window),
