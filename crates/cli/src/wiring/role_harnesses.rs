@@ -38,11 +38,10 @@ pub(super) fn build_harnesses(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<
 /// first role on it pins it, with the roles on its kind, which share it.
 fn shared(config: &ModelConfig) -> Vec<(&RoleHarness, Vec<Role>)> {
     let mut by_kind: BTreeMap<HarnessKind, (&RoleHarness, Vec<Role>)> = BTreeMap::new();
-    for role in Role::ALL {
-        if config.own_harness(role).is_none() {
-            continue;
-        }
-        let pinned = &config.role_harnesses[&role];
+    let pins = Role::ALL
+        .into_iter()
+        .filter_map(|role| Some((role, config.role_harnesses.get(&role)?)));
+    for (role, pinned) in pins {
         match by_kind.entry(pinned.kind) {
             Entry::Occupied(mut group) => group.get_mut().1.push(role),
             Entry::Vacant(slot) => {
