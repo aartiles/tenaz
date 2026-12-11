@@ -6,7 +6,7 @@ use agent_client_protocol::schema::v1::{
     StopReason as AcpStop, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
     ToolKind,
 };
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use tenaz_core::session::{PermissionOption, SessionEvent, StopReason, ToolEffect, Usage};
 
 /// A tool call the agent announced that has not run yet.
@@ -26,58 +26,57 @@ struct Pending {
 /// shortened view, not all of it (not checked how much).
 const MAX_PRINTED: usize = 16 * 1024;
 
-/// A reported call that has not ended.
-#[derive(Debug)]
-struct Running {
-    name: String,
-    /// What it printed, when the agent sends that as
-    /// `_meta.terminal_output_delta` and not as content. `codex-acp` does,
-    /// with a `terminal` content block, even to a client without
-    /// terminals. It is the call's result when nothing else is.
-    printed: String,
-    /// The bytes cut from the front of `printed`.
+/// What a call printed, when the agent sends that as
+/// `_meta.terminal_output_delta` and not as content. `codex-acp` does,
+/// with a `terminal` content block, even to a client without terminals.
+/// It is the call's result when nothing else is.
+#[derive(Debug, Default)]
+struct Printed {
+    text: String,
+    /// The bytes cut from the front of `text`.
     cut: usize,
 }
 
-impl Running {
-    fn new(name: String) -> Self {
-        Self {
-            name,
-            printed: String::new(),
-            cut: 0,
-        }
-    }
-
+impl Printed {
     /// Adds output. The front is cut only past twice the cap, so a long
     /// output is not shifted on every delta.
-    fn print(&mut self, delta: &str) {
-        self.printed.push_str(delta);
-        if self.printed.len() > 2 * MAX_PRINTED {
+    fn push(&mut self, delta: &str) {
+        self.text.push_str(delta);
+        if self.text.len() > 2 * MAX_PRINTED {
             self.keep_tail();
         }
     }
 
-    /// Cuts `printed` to its last [`MAX_PRINTED`] bytes, at a character.
+    /// Cuts `text` to its last [`MAX_PRINTED`] bytes, at a character.
     fn keep_tail(&mut self) {
-        let Some(mut from) = self.printed.len().checked_sub(MAX_PRINTED) else {
+        let Some(mut from) = self.text.len().checked_sub(MAX_PRINTED) else {
             return;
         };
-        while !self.printed.is_char_boundary(from) {
+        while !self.text.is_char_boundary(from) {
             from += 1;
         }
-        self.printed.drain(..from);
+        self.text.drain(..from);
         self.cut += from;
     }
 
-    /// Its name, and what it printed with a note of the bytes cut.
-    fn finish(mut self) -> (String, Option<String>) {
+    /// The output, with a note of the bytes cut; none if nothing printed.
+    fn finish(mut self) -> Option<String> {
         self.keep_tail();
-        let printed = (!self.printed.is_empty()).then(|| match self.cut {
-            0 => self.printed,
-            cut => format!("[{cut} bytes cut]\n{}", self.printed),
-        });
-        (self.name, printed)
+        (!self.text.is_empty()).then(|| match self.cut {
+            0 => self.text,
+            cut => format!("[{cut} bytes cut]\n{}", self.text),
+        })
     }
+}
+
+/// The most calls whose output is kept before they start.
+const MAX_EARLY: usize = 64;
+
+/// A reported call that has not ended.
+#[derive(Debug)]
+struct Running {
+    name: String,
+    printed: Printed,
 }
 
 /// Session state the translation depends on.
@@ -92,6 +91,16 @@ pub struct Translator {
     announced: HashMap<String, Pending>,
     /// Reported calls, by id, until they end.
     running: HashMap<String, Running>,
+    /// Output for calls not yet running, by id, until they start or the
+    /// prompt ends: at most [`MAX_EARLY`] calls, each capped as
+    /// [`Printed`] is. In a real run, 3 of 5 long results kept only their
+    /// tail with no cut note, as if the start of their output came before
+    /// the call ran. No capture has shown that order: this is a defence,
+    /// not a known fix.
+    early: HashMap<String, Printed>,
+    /// Calls that ended in this prompt, whose late output is dropped. An
+    /// id reused in the same prompt keeps only output sent once it runs.
+    ended: HashSet<String>,
     text: String,
     thinking_chars: usize,
     first_token_sent: bool,
@@ -165,18 +174,34 @@ impl Translator {
             Some(_) => self.start(&id),
         };
         // Output on the update that starts or ends a call is the call's too.
-        if let (Some(delta), Some(call)) =
-            (terminal_output_delta(update), self.running.get_mut(&id))
-        {
-            call.print(delta);
+        if let Some(delta) = terminal_output_delta(update) {
+            let printed = match self.running.get_mut(&id) {
+                Some(call) => Some(&mut call.printed),
+                None => self.early_output(&id),
+            };
+            if let Some(printed) = printed {
+                printed.push(delta);
+            }
         }
-        let ended = match update.fields.status {
+        let end_event = match update.fields.status {
             Some(status @ (ToolCallStatus::Completed | ToolCallStatus::Failed)) => {
                 self.end(&id, &update.fields, status == ToolCallStatus::Failed)
             }
             _ => None,
         };
-        started.into_iter().chain(ended).collect()
+        started.into_iter().chain(end_event).collect()
+    }
+
+    /// Where output for a call not yet running goes (see `early`): none
+    /// for a call that ended, or a new one past [`MAX_EARLY`].
+    fn early_output(&mut self, id: &str) -> Option<&mut Printed> {
+        if self.ended.contains(id) {
+            return None;
+        }
+        if !self.early.contains_key(id) && self.early.len() >= MAX_EARLY {
+            return None;
+        }
+        Some(self.early.entry(id.to_owned()).or_default())
     }
 
     /// Takes the name and input an update brings for a pending call. A new
@@ -200,8 +225,13 @@ impl Translator {
     /// The start of a pending call, which then runs.
     fn start(&mut self, id: &str) -> Option<SessionEvent> {
         let call = self.announced.remove(id)?;
-        self.running
-            .insert(id.to_owned(), Running::new(call.name.clone()));
+        self.running.insert(
+            id.to_owned(),
+            Running {
+                name: call.name.clone(),
+                printed: self.early.remove(id).unwrap_or_default(),
+            },
+        );
         Some(SessionEvent::ToolCallStart {
             id: id.to_owned(),
             name: call.name,
@@ -218,7 +248,9 @@ impl Translator {
         fields: &ToolCallUpdateFields,
         is_error: bool,
     ) -> Option<SessionEvent> {
-        let (name, printed) = self.running.remove(id)?.finish();
+        let Running { name, printed } = self.running.remove(id)?;
+        self.ended.insert(id.to_owned());
+        let printed = printed.finish();
         let result_text = fields
             .content
             .as_ref()
@@ -279,6 +311,8 @@ impl Translator {
     /// sends it so) is kept as late text of that message.
     pub fn prompt_end(&mut self, stop: AcpStop, request_seen: bool) -> Vec<SessionEvent> {
         self.announced.clear();
+        self.early.clear();
+        self.ended.clear();
         let aborted = stop == AcpStop::Cancelled;
         let mut events = Vec::new();
         if !request_seen {
@@ -610,21 +644,103 @@ mod tests {
         );
     }
 
-    /// Output for a call that is not running (unknown, still pending, or
-    /// ended) belongs to no call.
+    /// Output that comes before its call is announced, or while it is
+    /// pending, is the call's once it starts. No capture shows
+    /// `codex-acp` sending it so; see `early`.
     #[test]
-    fn printed_output_for_a_call_not_running_is_dropped() {
+    fn output_before_the_call_starts_is_the_call_s() {
         let mut t = Translator::new();
-        t.update(&printed("unknown\n"));
+        t.update(&printed("before the call\n"));
         announce(&mut t, "bash", serde_json::json!({}));
         t.update(&printed("pending\n"));
         t.update(&update(running()));
         t.update(&printed("ran\n"));
-        assert_eq!(t.update(&done()), vec![end("bash", "ran\n", false)]);
+        assert_eq!(
+            t.update(&done()),
+            vec![end("bash", "before the call\npending\nran\n", false)]
+        );
+    }
+
+    /// Output after a call's end is dropped, even if its id comes again.
+    #[test]
+    fn output_after_a_call_s_end_is_dropped() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        assert_eq!(t.update(&done()), vec![end("bash", "", false)]);
         t.update(&printed("after the end\n"));
         announce(&mut t, "bash", serde_json::json!({}));
         t.update(&update(running()));
         assert_eq!(t.update(&done()), vec![end("bash", "", false)]);
+    }
+
+    /// Output for a call that has not started when the prompt ends goes
+    /// with it.
+    #[test]
+    fn output_of_a_call_not_started_is_dropped_at_the_prompt_s_end() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&printed("pending\n"));
+        t.prompt_end(AcpStop::EndTurn, true);
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        assert_eq!(t.update(&done()), vec![end("bash", "", false)]);
+    }
+
+    /// Output from the `n`th of many other calls.
+    fn printed_by_other(n: usize) -> SessionUpdate {
+        serde_json::from_value(serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": format!("other-{n}"), "_meta": {"terminal_output_delta": {"data": "x"}}}))
+        .unwrap()
+    }
+
+    /// Past [`MAX_EARLY`] calls, a new call's output before its start is
+    /// dropped.
+    #[test]
+    fn output_for_a_call_past_max_early_is_dropped() {
+        let mut t = Translator::new();
+        for n in 0..MAX_EARLY {
+            t.update(&printed_by_other(n));
+        }
+        t.update(&printed("dropped\n"));
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        t.update(&printed("ran\n"));
+        assert_eq!(t.update(&done()), vec![end("bash", "ran\n", false)]);
+    }
+
+    /// Output is kept for at most [`MAX_EARLY`] calls before they start;
+    /// a call already kept keeps getting its output.
+    #[test]
+    fn output_before_a_start_is_kept_for_a_bounded_number_of_calls() {
+        let mut t = Translator::new();
+        for n in 0..MAX_EARLY - 1 {
+            t.update(&printed_by_other(n));
+        }
+        t.update(&printed("first\n"));
+        t.update(&printed_by_other(MAX_EARLY));
+        t.update(&printed("second\n"));
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        assert_eq!(
+            t.update(&done()),
+            vec![end("bash", "first\nsecond\n", false)]
+        );
+    }
+
+    /// A new prompt forgets which calls ended, so an id used again then
+    /// keeps the output sent before it starts.
+    #[test]
+    fn a_new_prompt_forgets_the_calls_that_ended() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        t.update(&done());
+        t.prompt_end(AcpStop::EndTurn, true);
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&printed("pending\n"));
+        t.update(&update(running()));
+        assert_eq!(t.update(&done()), vec![end("bash", "pending\n", false)]);
     }
 
     /// Output sent with the update that starts the call, or that starts
