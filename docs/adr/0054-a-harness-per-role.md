@@ -462,9 +462,10 @@ Dropped from B while building it:
 - The vendor's terms bind how its subscription is used. Tenaz runs the
   vendor's own agent, signed in by the user; the steps read those terms
   before building for them.
-- What scripts read gains and loses nothing else: new `HarnessKind`
-  values (`codex`, `claude`, `gemini`) in `roleHarnesses`; `run.json`'s
-  `roleHarnesses`, `harnessBins` and the parameter `quotaWaitMaxSec`;
+- What scripts read gains and loses nothing else: the new `HarnessKind`
+  value `codex` in `roleHarnesses` (`claude` and `gemini` would come with
+  step 5); `run.json`'s `roleHarnesses`, `harnessBins` and the parameter
+  `quotaWaitMaxSec`;
   `tenaz status --json`'s `role_harnesses`; the journal's `harness`,
   `metered`, `quota-wait` record and the cause `agent`. In code,
   `SessionSpec`, `SessionEvent`, `ServedBy` and `AgentProfile` gain a
@@ -479,5 +480,10 @@ Dropped from B while building it:
   are new; the `Clock` port gives the time itself (`now`), with
   `now_rfc3339` formatting it, and the RFC 3339 helpers are
   `tenaz_core::rfc3339`; `time` serializes with its RFC 3339 support
-  (amended in step 3). Nothing that scripts read is
-  renamed or removed.
+  (amended in step 3). `tenaz_core::role_harnesses`, `tenaz_acp::codex`,
+  the `SignInCheck` port with `tenaz_core::sign_in`'s `SignIn` and
+  `SignInError`, the adapters' `VendorCli` behind it, `RoutedHarness`,
+  `HarnessError::UsageLimit`, `SessionEvent::ContextUsed`,
+  `HarnessKind::ALL` and `HarnessKind::is_subscription` are new
+  (amended after the push review). Nothing that scripts read is renamed
+  or removed.
