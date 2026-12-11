@@ -56,6 +56,11 @@ uses [Semantic Versioning](https://semver.org/).
     default, for one session's waits in all), the run blocks as
     `quota exhausted: <role> on codex`; `tenaz run --resume` starts it
     again. `tenaz watch` shows the limit.
+  - A command's output, which `codex-acp` sends in `_meta` rather than
+    as the call's content, is its result (its last 16 KiB) in the
+    session's transcript, the loop checks and what the next session is
+    told of the last check (seen in a replay's raw ACP; not yet in a
+    real run).
 
   Tested with fakes and a fake adapter, and in one real run with
   `codex-acp` 2.13.0 in the earlier `read-only` mode; no run has used

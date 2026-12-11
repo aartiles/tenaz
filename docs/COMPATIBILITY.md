@@ -195,8 +195,16 @@ above), so a 32k context is the practical floor (`contextFloor`).
   it may not write and did not ask, and `verify` failed in its sandbox.
   Replayed alone, that review gave a verdict 0 times in 3 in
   `read-only` and 3 in 3 in `workspace-write`, the mode Tenaz now
-  starts; no run has used that mode yet. Not checked against the real
-  adapter:
+  starts; no run has used that mode yet. A replay's raw ACP showed how
+  it sends a command: a `terminal` content block even to a client
+  without terminals, the output in `_meta.terminal_output_delta`, and
+  `_meta.terminal_exit` with the `completed` or `failed` status; Tenaz
+  takes that output as the call's result (its last 16 KiB). Not checked
+  against the real adapter:
+  - whether the output holds ANSI codes or `\r`, kept as they come, and
+    whether an end ever brings `rawOutput` too; and how much of the
+    output Codex shows its model: the result keeps the last 16 KiB
+    whatever Codex shows;
   - that `CODEX_CONFIG` sets `model_reasoning_effort`, and that
     `INITIAL_AGENT_MODE=workspace-write` asks over ACP before a write
     outside the project or network access;

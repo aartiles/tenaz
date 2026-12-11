@@ -19,6 +19,67 @@ struct Pending {
     effect: Option<ToolEffect>,
 }
 
+/// The most of a call's printed output kept as its result: the tail.
+/// 16 KiB is about 4,100 tokens by `approx_tokens` (bytes / 4), half the
+/// watchdog's default big-output size (`bigOutputTokens`, 8000), so a
+/// cut output does not set off that check: Codex shows its model its own
+/// shortened view, not all of it (not checked how much).
+const MAX_PRINTED: usize = 16 * 1024;
+
+/// A reported call that has not ended.
+#[derive(Debug)]
+struct Running {
+    name: String,
+    /// What it printed, when the agent sends that as
+    /// `_meta.terminal_output_delta` and not as content. `codex-acp` does,
+    /// with a `terminal` content block, even to a client without
+    /// terminals. It is the call's result when nothing else is.
+    printed: String,
+    /// The bytes cut from the front of `printed`.
+    cut: usize,
+}
+
+impl Running {
+    fn new(name: String) -> Self {
+        Self {
+            name,
+            printed: String::new(),
+            cut: 0,
+        }
+    }
+
+    /// Adds output. The front is cut only past twice the cap, so a long
+    /// output is not shifted on every delta.
+    fn print(&mut self, delta: &str) {
+        self.printed.push_str(delta);
+        if self.printed.len() > 2 * MAX_PRINTED {
+            self.keep_tail();
+        }
+    }
+
+    /// Cuts `printed` to its last [`MAX_PRINTED`] bytes, at a character.
+    fn keep_tail(&mut self) {
+        let Some(mut from) = self.printed.len().checked_sub(MAX_PRINTED) else {
+            return;
+        };
+        while !self.printed.is_char_boundary(from) {
+            from += 1;
+        }
+        self.printed.drain(..from);
+        self.cut += from;
+    }
+
+    /// Its name, and what it printed with a note of the bytes cut.
+    fn finish(mut self) -> (String, Option<String>) {
+        self.keep_tail();
+        let printed = (!self.printed.is_empty()).then(|| match self.cut {
+            0 => self.printed,
+            cut => format!("[{cut} bytes cut]\n{}", self.printed),
+        });
+        (self.name, printed)
+    }
+}
+
 /// Session state the translation depends on.
 #[derive(Debug, Default)]
 pub struct Translator {
@@ -29,8 +90,8 @@ pub struct Translator {
     /// `{}`) and send the input with `in_progress`; fx sends it whole. Loop
     /// checks then see what the call really does.
     announced: HashMap<String, Pending>,
-    /// The names of reported calls, by id, until they end.
-    running: HashMap<String, String>,
+    /// Reported calls, by id, until they end.
+    running: HashMap<String, Running>,
     text: String,
     thinking_chars: usize,
     first_token_sent: bool,
@@ -97,16 +158,25 @@ impl Translator {
     fn tool_call_update(&mut self, update: &ToolCallUpdate) -> Vec<SessionEvent> {
         let id = update.tool_call_id.to_string();
         self.refresh(&id, &update.fields);
-        match update.fields.status {
-            None | Some(ToolCallStatus::Pending) => Vec::new(),
-            Some(status @ (ToolCallStatus::Completed | ToolCallStatus::Failed)) => self
-                .start(&id)
-                .into_iter()
-                .chain(self.end(&id, &update.fields, status == ToolCallStatus::Failed))
-                .collect(),
-            // `in_progress`, and any status a later protocol adds: the call runs.
-            Some(_) => self.start(&id).into_iter().collect(),
+        // `None` and `pending` leave the call as it is; any other status,
+        // `in_progress` or one a later protocol adds, runs it.
+        let started = match update.fields.status {
+            None | Some(ToolCallStatus::Pending) => None,
+            Some(_) => self.start(&id),
+        };
+        // Output on the update that starts or ends a call is the call's too.
+        if let (Some(delta), Some(call)) =
+            (terminal_output_delta(update), self.running.get_mut(&id))
+        {
+            call.print(delta);
         }
+        let ended = match update.fields.status {
+            Some(status @ (ToolCallStatus::Completed | ToolCallStatus::Failed)) => {
+                self.end(&id, &update.fields, status == ToolCallStatus::Failed)
+            }
+            _ => None,
+        };
+        started.into_iter().chain(ended).collect()
     }
 
     /// Takes the name and input an update brings for a pending call. A new
@@ -130,7 +200,8 @@ impl Translator {
     /// The start of a pending call, which then runs.
     fn start(&mut self, id: &str) -> Option<SessionEvent> {
         let call = self.announced.remove(id)?;
-        self.running.insert(id.to_owned(), call.name.clone());
+        self.running
+            .insert(id.to_owned(), Running::new(call.name.clone()));
         Some(SessionEvent::ToolCallStart {
             id: id.to_owned(),
             name: call.name,
@@ -147,17 +218,18 @@ impl Translator {
         fields: &ToolCallUpdateFields,
         is_error: bool,
     ) -> Option<SessionEvent> {
-        let started = self.running.remove(id)?;
+        let (name, printed) = self.running.remove(id)?.finish();
         let result_text = fields
             .content
             .as_ref()
             .map(|c| content_text(c))
             .filter(|t| !t.is_empty())
             .or_else(|| fields.raw_output.as_ref().map(ToString::to_string))
+            .or(printed)
             .unwrap_or_default();
         Some(SessionEvent::ToolCallEnd {
             id: id.to_owned(),
-            name: fields.name.clone().unwrap_or(started),
+            name: fields.name.clone().unwrap_or(name),
             result_text,
             is_error,
         })
@@ -239,7 +311,7 @@ impl Translator {
             Some(SessionEvent::ToolCallStart { name, args, .. }) => {
                 (Some(name.clone()), Some(args.clone()))
             }
-            _ => (self.running.get(&id).cloned(), None),
+            _ => (self.running.get(&id).map(|call| call.name.clone()), None),
         };
         let mut events: Vec<_> = start.into_iter().collect();
         events.push(Self::permission(request, tool, args));
@@ -348,6 +420,16 @@ fn content_text(content: &[ToolCallContent]) -> String {
         .collect::<String>()
 }
 
+/// The output a call's update carries in `_meta.terminal_output_delta.data`.
+fn terminal_output_delta(update: &ToolCallUpdate) -> Option<&str> {
+    update
+        .meta
+        .as_ref()?
+        .get("terminal_output_delta")?
+        .get("data")?
+        .as_str()
+}
+
 /// ACP stop reasons as the runner names them.
 pub fn stop_reason(stop: AcpStop) -> StopReason {
     match stop {
@@ -386,6 +468,23 @@ mod tests {
 
     fn running() -> ToolCallUpdateFields {
         ToolCallUpdateFields::new().status(ToolCallStatus::InProgress)
+    }
+
+    fn printed(delta: &str) -> SessionUpdate {
+        serde_json::from_value(serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": ID, "_meta": {"terminal_output_delta": {"data": delta}}}))
+        .unwrap()
+    }
+
+    fn done() -> SessionUpdate {
+        update(ToolCallUpdateFields::new().status(ToolCallStatus::Completed))
+    }
+
+    fn result_of(events: &[SessionEvent]) -> &str {
+        match events {
+            [SessionEvent::ToolCallEnd { result_text, .. }] => result_text,
+            _ => panic!("{events:?}"),
+        }
     }
 
     fn start(name: &str, args: serde_json::Value) -> SessionEvent {
@@ -431,6 +530,151 @@ mod tests {
             t.update(&update(done)),
             vec![end("Edit", "wrote /w/a.py\n", false)]
         );
+    }
+
+    /// `codex-acp`'s command, as a replay's raw ACP showed it (run of
+    /// 2026-12-11): a `terminal` content block, the output in `_meta`
+    /// deltas, then the end.
+    #[test]
+    fn a_command_ends_with_what_it_printed_in_terminal_deltas() {
+        let mut t = Translator::new();
+        let updates = [
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": ID,
+                "title": "./verify --all", "kind": "execute", "status": "in_progress",
+                "rawInput": {"command": "./verify --all"},
+                "content": [{"type": "terminal", "terminalId": ID}]}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": ID,
+                "_meta": {"terminal_output_delta": {"data": "PASS T000\n", "terminal_id": ID}}}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": ID,
+                "_meta": {"terminal_output_delta": {"data": "FAIL T001\n", "terminal_id": ID}}}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": ID,
+                "status": "failed",
+                "_meta": {"terminal_exit": {"exit_code": 1, "signal": null, "terminal_id": ID}}}),
+        ];
+        let events: Vec<SessionEvent> = updates
+            .into_iter()
+            .flat_map(|json| t.update(&serde_json::from_value(json).unwrap()))
+            .collect();
+        let command = serde_json::json!({"command": "./verify --all"});
+        assert_eq!(
+            events,
+            vec![
+                SessionEvent::ToolCallStart {
+                    id: ID.into(),
+                    name: "./verify --all".into(),
+                    args: command,
+                    effect: effect(ToolKind::Execute),
+                },
+                end("./verify --all", "PASS T000\nFAIL T001\n", true),
+            ]
+        );
+    }
+
+    /// What a call printed is its result only when the end brings nothing.
+    #[test]
+    fn content_and_raw_output_come_before_the_printed_output() {
+        let ends = [
+            (
+                ToolCallUpdateFields::new().content(vec![ToolCallContent::from(
+                    ContentBlock::Text(TextContent::new("content")),
+                )]),
+                "content",
+            ),
+            (
+                ToolCallUpdateFields::new().raw_output(serde_json::json!("raw")),
+                "\"raw\"",
+            ),
+        ];
+        for (fields, want) in ends {
+            let mut t = Translator::new();
+            announce(&mut t, "bash", serde_json::json!({}));
+            t.update(&update(running()));
+            t.update(&printed("printed\n"));
+            let done = fields.status(ToolCallStatus::Completed);
+            assert_eq!(t.update(&update(done)), vec![end("bash", want, false)]);
+        }
+    }
+
+    /// Output printed before a cancelled prompt's end stays the call's.
+    #[test]
+    fn a_call_running_past_the_prompt_s_end_keeps_what_it_printed() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        t.update(&printed("before\n"));
+        t.prompt_end(AcpStop::Cancelled, true);
+        t.update(&printed("after\n"));
+        assert_eq!(
+            t.update(&done()),
+            vec![end("bash", "before\nafter\n", false)]
+        );
+    }
+
+    /// Output for a call that is not running (unknown, still pending, or
+    /// ended) belongs to no call.
+    #[test]
+    fn printed_output_for_a_call_not_running_is_dropped() {
+        let mut t = Translator::new();
+        t.update(&printed("unknown\n"));
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&printed("pending\n"));
+        t.update(&update(running()));
+        t.update(&printed("ran\n"));
+        assert_eq!(t.update(&done()), vec![end("bash", "ran\n", false)]);
+        t.update(&printed("after the end\n"));
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        assert_eq!(t.update(&done()), vec![end("bash", "", false)]);
+    }
+
+    /// Output sent with the update that starts the call, or that starts
+    /// and ends it at once, is the call's.
+    #[test]
+    fn output_on_the_update_that_starts_or_ends_a_call_is_kept() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        let started = serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": ID, "status": "in_progress",
+            "_meta": {"terminal_output_delta": {"data": "first\n"}}});
+        t.update(&serde_json::from_value(started).unwrap());
+        let ended = serde_json::json!({"sessionUpdate": "tool_call_update",
+            "toolCallId": ID, "status": "completed",
+            "_meta": {"terminal_output_delta": {"data": "last\n"}}});
+        let events = t.update(&serde_json::from_value(ended).unwrap());
+        assert_eq!(result_of(&events), "first\nlast\n");
+    }
+
+    /// A long output keeps its last bytes, with a note of how many were cut.
+    #[test]
+    fn a_long_output_keeps_its_tail_with_a_note() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        for _ in 0..3 {
+            t.update(&printed(&"a".repeat(MAX_PRINTED)));
+        }
+        t.update(&printed("tail"));
+        let events = t.update(&done());
+        let result = result_of(&events);
+        let cut = 2 * MAX_PRINTED + 4;
+        let note = format!("[{cut} bytes cut]\n");
+        assert!(result.starts_with(&note), "{result:.40}");
+        assert!(result.ends_with("atail"));
+        assert_eq!(result.len(), note.len() + MAX_PRINTED);
+    }
+
+    /// The cut never splits a character: it moves to the next one.
+    #[test]
+    fn a_cut_output_starts_on_a_whole_character() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        // "é" is two bytes; the cap falls on its second byte.
+        t.update(&printed(&format!("xé{}", "a".repeat(MAX_PRINTED - 1))));
+        let events = t.update(&done());
+        let result = result_of(&events);
+        assert!(result.starts_with("[3 bytes cut]\naaa"), "{result:.40}");
+        assert_eq!(result.len(), "[3 bytes cut]\n".len() + MAX_PRINTED - 1);
     }
 
     #[test]
