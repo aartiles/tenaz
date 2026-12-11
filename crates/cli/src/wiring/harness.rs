@@ -53,6 +53,17 @@ pub(super) struct HarnessInputs<'a> {
     pub(super) agent_host: &'a dyn Fn(HarnessKind) -> AgentHost,
 }
 
+/// What an agent's `session/new` carries besides the session itself.
+#[derive(Default)]
+struct SessionNew {
+    /// The request's `_meta`.
+    meta: Option<serde_json::Map<String, serde_json::Value>>,
+    /// The MCP servers offered there: for an agent whose own configuration
+    /// Tenaz does not write (Codex's adapter). The others list theirs in
+    /// that configuration.
+    mcp: Vec<McpEndpoint>,
+}
+
 impl HarnessInputs<'_> {
     /// The run's MCP servers as an agent's own configuration lists them,
     /// with the media time limit.
@@ -74,23 +85,24 @@ impl HarnessInputs<'_> {
     }
 
     /// Every ACP agent the same way: launched as `agent` says without its
-    /// kind's key variables, fed the engine's observations, given `meta` in
-    /// `session/new`, with its configuration (the links to the pinned
-    /// skills included, for an agent that takes them) written for the
-    /// run's model: a home that cannot be written stops the run here, not
-    /// in its first session. The agent writes it again before every
-    /// session, so a shell command that removed the private folder does
-    /// not leave the next one without it.
+    /// kind's key variables, fed the engine's observations, given what
+    /// `new` sets in `session/new`, with its configuration (the links to
+    /// the pinned skills included, for an agent that takes them) written
+    /// for the run's model: a home that cannot be written stops the run
+    /// here, not in its first session. The agent writes it again before
+    /// every session, so a shell command that removed the private folder
+    /// does not leave the next one without it.
     fn acp_agent(
         &self,
         agent: Arc<dyn AgentProfile>,
-        meta: Option<serde_json::Map<String, serde_json::Value>>,
+        new: SessionNew,
     ) -> anyhow::Result<Arc<dyn Harness>> {
         let key_vars = (self.agent_host)(self.config.harness).key_vars;
         let version = self.config.harness_version.clone();
-        let mut acp: AcpHarness =
-            agent::harness(agent.clone(), version, key_vars).with_observations(self.feed.clone());
-        if let Some(meta) = meta {
+        let mut acp: AcpHarness = agent::harness(agent.clone(), version, key_vars)
+            .with_observations(self.feed.clone())
+            .with_mcp_servers(new.mcp);
+        if let Some(meta) = new.meta {
             acp = acp.with_session_meta(meta);
         }
         let configured = agent::configured(agent, acp, &self.config.run_model())?;
@@ -212,7 +224,10 @@ fn fx_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> {
             mcp: inputs.profile_mcp(),
             skills: inputs.skill_folders(),
         }),
-        meta,
+        SessionNew {
+            meta,
+            ..SessionNew::default()
+        },
     )
 }
 
@@ -243,7 +258,7 @@ fn opencode_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harnes
             config: opencode,
             skills: inputs.skill_folders(),
         }),
-        None,
+        SessionNew::default(),
     )
 }
 
@@ -264,7 +279,7 @@ fn qwen_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> 
             settings,
             skills: inputs.skill_folders(),
         }),
-        None,
+        SessionNew::default(),
     )
 }
 
@@ -292,7 +307,7 @@ fn dsh_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>> {
     launch.wrapper = inputs.wrapper.to_vec();
     launch.caches = inputs.caches.to_vec();
     inputs.warn_no_skills();
-    inputs.acp_agent(Arc::new(DshAgent { launch, patch }), None)
+    inputs.acp_agent(Arc::new(DshAgent { launch, patch }), SessionNew::default())
 }
 
 /// The user's ACP command, told about each session in
@@ -310,7 +325,7 @@ fn generic_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness
         wrapper: inputs.wrapper.to_vec(),
     };
     inputs.warn_no_skills();
-    inputs.acp_agent(Arc::new(agent), None)
+    inputs.acp_agent(Arc::new(agent), SessionNew::default())
 }
 
 /// Codex CLI's ACP adapter, signed in by the user (ADR 0054): it keeps
@@ -321,10 +336,13 @@ fn codex_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>>
     let agent = CodexAgent {
         binary: inputs.options.bin.clone(),
         wrapper: inputs.wrapper.to_vec(),
-        mcp: inputs.mcp_endpoints.to_vec(),
     };
     inputs.warn_no_skills();
-    inputs.acp_agent(Arc::new(agent), None)
+    let new = SessionNew {
+        mcp: inputs.mcp_endpoints.to_vec(),
+        ..SessionNew::default()
+    };
+    inputs.acp_agent(Arc::new(agent), new)
 }
 
 /// The user's browser and package caches under `home`, for an agent with

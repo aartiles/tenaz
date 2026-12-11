@@ -25,7 +25,6 @@ use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::{SessionModel, SessionSpec};
 use tenaz_core::session::UsageLimit;
 
-use crate::McpEndpoint;
 use crate::agent::AgentProfile;
 
 /// The adapter's starting mode: Codex asks before every write and command.
@@ -42,8 +41,6 @@ pub struct CodexAgent {
     /// A program and leading arguments it is started through: the sandbox
     /// launcher, when the run is sandboxed.
     pub wrapper: Vec<String>,
-    /// The run's MCP servers, offered in `session/new`.
-    pub mcp: Vec<McpEndpoint>,
 }
 
 impl CodexAgent {
@@ -104,10 +101,6 @@ impl AgentProfile for CodexAgent {
             ),
             ("INITIAL_AGENT_MODE".to_owned(), INITIAL_MODE.to_owned()),
         ]
-    }
-
-    fn session_mcp(&self) -> Vec<McpEndpoint> {
-        self.mcp.clone()
     }
 
     fn wrapper(&self) -> &[String] {
@@ -175,7 +168,6 @@ mod tests {
         let agent = CodexAgent {
             binary: "/opt/codex-acp".into(),
             wrapper: Vec::new(),
-            mcp: Vec::new(),
         };
         assert_eq!(
             agent.session_env(&spec(model("gpt-5.5", Some("high")))),

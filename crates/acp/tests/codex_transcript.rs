@@ -62,12 +62,14 @@ fn codex_in(dir: &std::path::Path) -> (impl Harness, std::path::PathBuf) {
     let agent: Arc<dyn AgentProfile> = Arc::new(CodexAgent {
         binary: adapter,
         wrapper,
-        mcp: vec![McpEndpoint {
-            name: "media".into(),
-            url: "http://127.0.0.1:4002/mcp".into(),
-        }],
     });
-    (harness(agent, "2.13.0".into(), Vec::new()), seen)
+    // As the run's wiring offers Codex the run's MCP servers.
+    let media = McpEndpoint {
+        name: "media".into(),
+        url: "http://127.0.0.1:4002/mcp".into(),
+    };
+    let codex = harness(agent, "2.13.0".into(), Vec::new()).with_mcp_servers(vec![media]);
+    (codex, seen)
 }
 
 /// The values of the records named `name` in `seen`, in order.

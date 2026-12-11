@@ -196,11 +196,12 @@ Some of this is already in place:
 **`AgentProfile`**
 
 - The trait gains what a profile needs beyond writing a configuration:
-  how it tells a usage limit from its other errors (`usage_limit`),
-  each session's environment (`session_env`) and the MCP servers it
-  offers in `session/new` (`session_mcp`). Whether it keeps the user's
-  `HOME` stays with its `env()`. The existing profiles keep their
-  behaviour.
+  how it tells a usage limit from its other errors (`usage_limit`) and
+  each session's environment (`session_env`). Whether it keeps the
+  user's `HOME` stays with its `env()`. The existing profiles keep their
+  behaviour. The MCP servers offered in `session/new` are the
+  `AcpHarness`'s, which the run's wiring gives Codex's adapter, the one
+  agent whose configuration Tenaz does not write.
 - The state folders, configuration files and key variables are the
   kind's, in `tenaz_core::agent_host`, since `init` and the sandbox
   need them before any profile is built. The sign-in check is its own
@@ -374,8 +375,8 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    and the user's other sessions included: Codex writes its refreshed
    sign-in, sessions and logs there, and narrowing it waits for a real
    session to show which paths it needs. The run's MCP servers go in
-   `session/new` (`AgentProfile::session_mcp`). The adapter answers a
-   prompt at the usage limit with the JSON-RPC error -32003 and
+   `session/new`, set on its harness by the run's wiring. The adapter
+   answers a prompt at the usage limit with the JSON-RPC error -32003 and
    `data.resetsAt` in RFC 3339, which its profile reads; Codex's words
    alone, or a reset in another form, are not read until a real session
    shows them. Its reserve is the run's `harnessReserveTokens` until a

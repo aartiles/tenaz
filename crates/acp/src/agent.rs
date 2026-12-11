@@ -16,7 +16,7 @@ use tenaz_core::ports::{HarnessInfo, SessionModel, SessionSpec};
 use tenaz_core::session::UsageLimit;
 use tenaz_core::util::wrap_command;
 
-use crate::{AcpHarness, AgentEnv, ConfiguredHarness, McpEndpoint};
+use crate::{AcpHarness, AgentEnv, ConfiguredHarness};
 
 /// One ACP agent: how it starts and what it reads when it does.
 pub trait AgentProfile: Send + Sync + 'static {
@@ -39,13 +39,6 @@ pub trait AgentProfile: Send + Sync + 'static {
     /// [`Self::env`]: for an agent that reads its settings from its
     /// environment (Codex's adapter). None by default.
     fn session_env(&self, _spec: &SessionSpec) -> Vec<(String, String)> {
-        Vec::new()
-    }
-
-    /// The MCP servers offered in `session/new`: for an agent whose own
-    /// configuration Tenaz does not write (Codex's adapter). None by
-    /// default.
-    fn session_mcp(&self) -> Vec<McpEndpoint> {
         Vec::new()
     }
 
@@ -80,7 +73,6 @@ pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<Stri
     let env = AgentEnv::new(agent.env(), key_vars)
         .with_session(Arc::new(move |spec| per_session.session_env(spec)));
     let limits = agent.clone();
-    let mcp = agent.session_mcp();
     let kind = agent.kind();
     AcpHarness::subprocess_with(
         info,
@@ -89,7 +81,6 @@ pub fn harness(agent: Arc<dyn AgentProfile>, version: String, key_vars: Vec<Stri
         env,
     )
     .metered_as(kind)
-    .with_mcp_servers(mcp)
     .with_usage_limit(Arc::new(move |error| limits.usage_limit(error)))
 }
 
@@ -172,7 +163,6 @@ mod tests {
         let codex: Arc<dyn AgentProfile> = Arc::new(crate::codex::CodexAgent {
             binary: "/opt/codex-acp".into(),
             wrapper: Vec::new(),
-            mcp: Vec::new(),
         });
         assert!(!harness(opencode, "1".into(), Vec::new()).unmetered);
         assert!(harness(codex, "1".into(), Vec::new()).unmetered);
