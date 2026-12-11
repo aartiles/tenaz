@@ -114,6 +114,9 @@ async fn events_until(
     last: impl Fn(&SessionEvent) -> bool,
 ) -> Vec<SessionEvent> {
     let mut events = Vec::new();
+    // A plain timeout, not `within`: the fake agent runs in this process,
+    // with no child process whose answer a stall of this one could leave
+    // unread past the deadline.
     while let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
         .await
         .expect("event within 10 s")

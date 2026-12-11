@@ -356,14 +356,15 @@ pub struct ScriptedUnstartable {
     pub engine_down: Option<(u32, Arc<std::sync::atomic::AtomicBool>)>,
 }
 
-/// The first `times` sessions of `role` (reviewer or builder) on `task`
-/// report their agent's usage limit, which resets at `resets_at` if they
-/// say, and end once the runner has handled it: as the agent's prompt
-/// failing with it, or, `at_open`, as `session/new` refusing it.
+/// The first `times` sessions of `role` on `task` (`None` for a replan
+/// or a final review, which have none) report their agent's usage limit,
+/// which resets at `resets_at` if they say, and end once the runner has
+/// handled it: as the agent's prompt failing with it, or, `at_open`, as
+/// `session/new` refusing it.
 #[derive(Clone, Debug)]
 pub struct ScriptedQuota {
     pub role: crate::role::Role,
-    pub task: String,
+    pub task: Option<String>,
     pub times: u32,
     pub resets_at: Option<time::OffsetDateTime>,
     pub at_open: bool,
@@ -371,8 +372,8 @@ pub struct ScriptedQuota {
 
 impl ScriptedQuota {
     /// Whether session number `nth` of `role` on `task` reports the limit.
-    pub(crate) fn limits(&self, role: crate::role::Role, task: &str, nth: u32) -> bool {
-        self.role == role && self.task == task && nth <= self.times
+    pub(crate) fn limits(&self, role: crate::role::Role, task: Option<&str>, nth: u32) -> bool {
+        self.role == role && self.task.as_deref() == task && nth <= self.times
     }
 }
 

@@ -173,7 +173,8 @@ mod tests {
     }
 
     /// A CLI that cannot be asked stops the run with the fix for its
-    /// cause: install it, or look at what it says.
+    /// cause: install it, look at what it says, or, for an agent Tenaz
+    /// has no check for, run the role in another harness.
     #[test]
     fn a_cli_that_cannot_be_asked_is_named_with_its_fix() {
         let refused = |error| refusal(HarnessKind::Codex, &[Role::Reviewer], Err(error)).unwrap();
@@ -191,6 +192,16 @@ mod tests {
             refused(SignInError::NoAnswer),
             "codex cannot be asked whether it is signed in (it did not answer in time), for the \
              reviewer. Run `codex login status` to see why, then run again"
+        );
+        assert_eq!(
+            refused(SignInError::Unknown),
+            "codex cannot be asked whether it is signed in (it gave an answer Tenaz does not \
+             know), for the reviewer. Run `codex login status` to see why, then run again"
+        );
+        assert_eq!(
+            refused(SignInError::NoCheck),
+            "codex cannot be asked whether it is signed in, for the reviewer. Tenaz cannot check \
+             codex's sign-in yet: run that role in another harness"
         );
     }
 }
