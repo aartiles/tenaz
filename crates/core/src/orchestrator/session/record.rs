@@ -344,22 +344,20 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
 
 /// How a session that was `ok` (or not) ended, for its log line. Out of
 /// memory is that of what `served_by` names: the engine or an endpoint
-/// (ADR 0049).
+/// (ADR 0049). A subscription agent's vendor serves no model Tenaz
+/// knows the memory of, so its session says why it stopped instead.
 fn outcome(ok: bool, metrics: &SessionMetrics, served_by: ServedBy<'_>) -> String {
     if ok {
         return "settled".to_owned();
     }
-    let why = if metrics.engine_out_of_memory && metrics.abort_reason.is_none() {
-        match served_by {
-            ServedBy::Engine => "engine out of memory".to_owned(),
-            ServedBy::Endpoint(name) => format!("endpoint {name} out of memory"),
-            ServedBy::Agent(kind) => format!("{kind} out of memory"),
-        }
-    } else {
-        metrics
+    let out_of_memory = metrics.engine_out_of_memory && metrics.abort_reason.is_none();
+    let why = match served_by {
+        ServedBy::Engine if out_of_memory => "engine out of memory".to_owned(),
+        ServedBy::Endpoint(name) if out_of_memory => format!("endpoint {name} out of memory"),
+        _ => metrics
             .stop_cause()
             .or_else(|| metrics.exit_code.map(|c| c.to_string()))
-            .unwrap_or_default()
+            .unwrap_or_default(),
     };
     format!("failed ({why})")
 }
@@ -451,15 +449,27 @@ mod tests {
             outcome(false, &metrics, ServedBy::Endpoint("cloud")),
             "failed (endpoint cloud out of memory)"
         );
-        assert_eq!(
-            outcome(false, &metrics, ServedBy::Agent(HarnessKind::Codex)),
-            "failed (codex out of memory)"
-        );
         let aborted = SessionMetrics {
             abort_reason: Some("loop".to_owned()),
             ..metrics
         };
         assert_eq!(outcome(false, &aborted, ServedBy::Engine), "failed (loop)");
+    }
+
+    /// A subscription agent's vendor is no engine whose memory Tenaz knows:
+    /// its failed session says how it stopped, whatever its error said.
+    #[test]
+    fn an_agent_s_failed_session_gives_its_stop_even_when_out_of_memory() {
+        let metrics = SessionMetrics {
+            last_stop_reason: Some(crate::session::StopReason::ToolUse),
+            engine_out_of_memory: true,
+            exit_code: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Agent(HarnessKind::Codex)),
+            "failed (toolUse)"
+        );
     }
 
     #[test]
