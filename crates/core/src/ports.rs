@@ -12,7 +12,7 @@ use crate::leftover::ProcessRow;
 use crate::memory::MemoryReading;
 use crate::metrics::EngineCounters;
 use crate::role::Role;
-use crate::session::SessionEvent;
+use crate::session::{SessionEvent, UsageLimit};
 use crate::verify::RawVerifyOutput;
 
 // ---------- harness ----------
@@ -87,6 +87,10 @@ pub enum HarnessError {
     Protocol(String),
     #[error("the session is closed")]
     Closed,
+    /// The agent refused to open the session at its usage limit
+    /// (ADR 0054). The run waits it out as it does one that ends a prompt.
+    #[error("the agent is at its usage limit: {0}")]
+    UsageLimit(UsageLimit),
 }
 
 /// Opens sessions.

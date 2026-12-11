@@ -159,7 +159,7 @@ module with unit tests turns the harness's own records into those events.
 | Usage per request | from the engine proxy's observation feed | from Pi's `message_end.message.usage` (input, output, cacheRead, cacheWrite) |
 | Permissions | `request_permission`, answered by the runner | none: Pi's built-in tools run unasked in RPC mode |
 | Raw log | the translated events, one JSON line each; the reasoning text goes to `<label>.thinking.md` | Pi's own stdout lines, verbatim |
-| Usage limit | an error the agent answered with that its profile's `usage_limit` reads as one becomes `QuotaExhausted` (ADR 0054); Codex's adapter answers -32003 with `resetsAt` | none: Pi is never unmetered |
+| Usage limit | an error the agent answered with that its profile's `usage_limit` reads as one becomes `QuotaExhausted` when it ends a prompt, and `HarnessError::UsageLimit` when it refuses `session/new` (ADR 0054); Codex's adapter answers -32003 with `resetsAt` | none: Pi is never unmetered |
 | Close | end the connection, wait, kill after the grace | end stdin (Pi's orderly shutdown), wait, kill after the grace |
 | Engine path | through the proxy (usage, hold while swapping) | the `baseUrl` of the run's own agent directory (`pi-agent/models.json` in the private folder), which points at the proxy, or at the engine with `--no-proxy` |
 

@@ -1,7 +1,8 @@
 //! Runs where a role on a subscription agent reaches its usage limit
 //! (ADR 0054): the run waits for the reset the agent
 //! gives and reruns the session, counting no failure, whether the limit
-//! ends a prompt or refuses `session/new`; it blocks when the agent gives
+//! ends a prompt or the harness refuses to open the session with it
+//! (`HarnessError::UsageLimit`); it blocks when the agent gives
 //! no reset, or when a session's waits would pass `quotaWaitMaxSec`; and
 //! a stop during the wait pauses it.
 
@@ -15,12 +16,13 @@ use tokio_util::sync::CancellationToken;
 use super::{Blocked, deps, fake_project, resume, run, sessions};
 use crate::ledger::{BootstrapStep, HarnessKind, JournalRecord, Phase, SessionRecord};
 use crate::orchestrator::Deps;
-use crate::ports::Clock;
+use crate::ports::{Clock, Harness, HarnessError, HarnessInfo, Session, SessionSpec};
 use crate::project::Project;
 use crate::quota;
 use crate::rfc3339;
 use crate::role::Role;
 use crate::role_harnesses::RoleHarness;
+use crate::session::UsageLimit;
 use crate::testing::{ScriptedHarness, ScriptedQuota, SignedIn, SnapshotVcs, VirtualClock};
 
 /// When the agent's window resets in the scenarios that wait for it.
@@ -63,7 +65,8 @@ impl Clock for StopDuringWait {
 
 /// Which sessions report the agent's usage limit (those of `role` on
 /// `task`, `None` for a role with none), when it resets after the run
-/// starts if they say, and whether `session/new` refuses it.
+/// starts if they say, and whether the harness refuses to open them
+/// with it rather than their prompt failing.
 #[derive(Clone, Copy)]
 struct Limit {
     role: Role,
@@ -114,7 +117,19 @@ async fn run_with_quota_on(
     let work = tempfile::tempdir().unwrap();
     let (project, vcs) = on_codex(work.path(), overrides, limit.role);
     let clock = Arc::new(VirtualClock::new());
-    let scripted = reporting(base, limit, clock.now());
+    let mut scripted = reporting(base, limit, clock.now());
+    let harness: Arc<dyn Harness> = if limit.at_open {
+        // The harness refuses the limit at open; the sessions it opens
+        // play without it.
+        let quota = scripted.quota.take().expect("reporting sets the quota");
+        Arc::new(RefusingOpen {
+            inner: scripted,
+            quota,
+            opened: std::sync::atomic::AtomicU32::new(0),
+        })
+    } else {
+        Arc::new(scripted)
+    };
     let run_clock: Arc<dyn Clock> = match &stop {
         Some(stop) => Arc::new(StopDuringWait {
             clock: clock.clone(),
@@ -123,7 +138,7 @@ async fn run_with_quota_on(
         }),
         None => clock.clone(),
     };
-    let deps = deps(&project, vcs, Arc::new(scripted), run_clock);
+    let deps = deps(&project, vcs, harness, run_clock);
     run(&project, deps, stop.unwrap_or_default()).await;
     (work, project, clock)
 }
@@ -156,9 +171,47 @@ fn reporting(
             task: limit.task.map(str::to_owned),
             times: limit.times,
             resets_at: limit.resets_in.map(|after| started + after),
-            at_open: limit.at_open,
         }),
         ..base
+    }
+}
+
+/// `inner`, except that the sessions `quota` limits are refused at
+/// open with the agent's usage limit, as Codex's adapter refuses
+/// `session/new` at it.
+struct RefusingOpen {
+    inner: ScriptedHarness,
+    quota: ScriptedQuota,
+    /// The sessions of `quota`'s role and task opened so far.
+    opened: std::sync::atomic::AtomicU32,
+}
+
+#[async_trait]
+impl Harness for RefusingOpen {
+    fn info(&self) -> HarnessInfo {
+        self.inner.info()
+    }
+
+    async fn open(&self, spec: SessionSpec) -> Result<Box<dyn Session>, HarnessError> {
+        let quota = &self.quota;
+        // A session's label ends in its role, then its task if it has one.
+        let task = spec
+            .label
+            .split_once(&format!("-{}-", quota.role))
+            .map(|(_, task)| task);
+        if spec.role == Some(quota.role) && task == quota.task.as_deref() {
+            let nth = self
+                .opened
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                + 1;
+            if quota.limits(quota.role, task, nth) {
+                let limit = UsageLimit {
+                    resets_at: quota.resets_at,
+                };
+                return Err(HarnessError::UsageLimit(limit));
+            }
+        }
+        self.inner.open(spec).await
     }
 }
 
@@ -260,6 +313,11 @@ fn assert_waited_out(project: &Project, limit: Limit, case: &str) {
         "{case}: {rerun_start}"
     );
     assert_eq!(runs[0].1.attempt, rerun.attempt, "{case}");
+    assert_eq!(
+        runs[0].1.abort_reason.as_deref(),
+        Some("usage limit reached"),
+        "{case}"
+    );
     assert!(
         project.journal().iter().all(|e| !matches!(
             e.record,

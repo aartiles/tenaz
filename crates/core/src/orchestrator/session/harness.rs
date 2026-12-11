@@ -13,7 +13,7 @@ use crate::orchestrator::{RunError, Runner};
 use crate::ports::{Clock, HarnessError, PermissionDecision, Session, SessionModel, SessionSpec};
 use crate::project::conflict_path;
 use crate::role::Role;
-use crate::session::{SessionEvent, SessionMetrics};
+use crate::session::{SessionEvent, SessionMetrics, UsageLimit};
 use crate::task::TaskId;
 use crate::util::clip;
 use crate::verify::retarget;
@@ -158,6 +158,15 @@ impl Runner {
         }
     }
 
+    /// The metrics of `run`, refused at `limit` before it started: those of
+    /// a session that reached it at once, with the same stop and event.
+    fn refused_for(&self, limit: UsageLimit, run: &HarnessRun<'_>) -> SessionMetrics {
+        let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
+        watchdog.handle(&SessionEvent::QuotaExhausted { limit }, 0, String::new);
+        watchdog.finish(None, 0);
+        watchdog.into_metrics()
+    }
+
     /// What serves `run`'s requests, for its records: an unmetered agent's
     /// are none of the engine's (ADR 0054).
     fn served(&self, run: &HarnessRun<'_>) -> Served {
@@ -184,12 +193,15 @@ impl Runner {
             .endpoint
             .as_ref()
             .map(|dial| dial.name(run.endpoint.clone()));
-        let session = self
-            .deps
-            .harness
-            .open(spec)
-            .await
-            .map_err(|error| self.open_failed(&run, error))?;
+        let session = match self.deps.harness.open(spec).await {
+            Ok(session) => session,
+            // No session to run: a role's limit is recorded as if it
+            // ended one, so the run waits it out (ADR 0054).
+            Err(HarnessError::UsageLimit(limit)) if run.role.is_some() => {
+                return Ok((self.refused_for(limit, &run), Vec::new()));
+            }
+            Err(error) => return Err(self.open_failed(&run, error)),
+        };
         let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
         if run.watch.is_some_and(|w| w.idle) {
             watchdog.set_fingerprint(self.deps.vcs.worktree_fingerprint().ok());

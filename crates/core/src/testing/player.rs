@@ -455,21 +455,13 @@ impl Player {
         self.finish("Done.");
     }
 
-    /// Reports the agent's usage limit as the ACP adapter does. When the
+    /// Reports the agent's usage limit as the ACP adapter does when the
     /// agent's prompt fails with it: during a shell call, with no settle,
-    /// then exit 1, which must not read as a crash in a tool call. When
-    /// `session/new` refuses it: with no turn, settled, then exit 0.
+    /// then exit 1, which must not read as a crash in a tool call.
     async fn usage_limit(&mut self, quota: &ScriptedQuota) {
         let limit = UsageLimit {
             resets_at: quota.resets_at,
         };
-        if quota.at_open {
-            self.emit(SessionEvent::QuotaExhausted { limit });
-            self.emit(SessionEvent::Settled { aborted: true });
-            self.events.handled().await;
-            self.emit(SessionEvent::Exited { code: Some(0) });
-            return;
-        }
         self.emit(SessionEvent::TurnStart);
         self.call += 1;
         self.emit(SessionEvent::ToolCallStart {

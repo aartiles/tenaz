@@ -232,10 +232,11 @@ impl AcpHarness {
         self
     }
 
-    /// Errors of the agent that `check` finds a usage limit in become a
-    /// [`tenaz_core::session::SessionEvent::QuotaExhausted`]: one that
-    /// ends a prompt, and one that refuses `session/new`, whose session
-    /// then opens only to report it (ADR 0054).
+    /// Errors of the agent that `check` finds a usage limit in are
+    /// reported (ADR 0054): one that ends a prompt as a
+    /// [`tenaz_core::session::SessionEvent::QuotaExhausted`], and one that
+    /// refuses `session/new` as the open's
+    /// [`tenaz_core::ports::HarnessError::UsageLimit`].
     #[must_use]
     pub fn with_usage_limit(mut self, check: UsageLimitCheck) -> Self {
         self.usage_limit = Some(check);

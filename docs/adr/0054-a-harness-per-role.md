@@ -339,11 +339,15 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    and every existing profile reads none. The adapter hands it the
    agent's own error, without the `{"spawned_at", "data"}` wrapping the
    ACP library adds, for an error that ends a prompt and for one that
-   refuses `session/new`. That refusal ends the connection, so its
-   session opens only to report the limit and ends when it is closed:
-   an open error of its own, which the runner would turn into the same
-   step, would give the port a variant and the runner a session result
-   built with no session, for the same outcome.
+   refuses `session/new`. That refusal fails the open with
+   `HarnessError::UsageLimit`, and the runner turns a role's into the
+   session result of a session that reached the limit, with no session
+   run; the preflight, which has no role, fails to open as before. Step
+   3 first rejected that design for "a session result built with no
+   session": the refused session opened only to report the limit and
+   ended when it was closed. It was changed after the push review: that
+   cost about 80 lines of session lifecycle in the ACP adapter, against
+   about 10 in the runner.
    A limit an agent reports in any other way, as a message or a stop
    reason, is not read: step 4 finds out how Codex reports it. Tested
    with fakes and the scripted harness only (amended in step 3).

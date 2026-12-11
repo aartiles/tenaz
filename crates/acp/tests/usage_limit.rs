@@ -167,25 +167,18 @@ async fn another_error_that_ends_a_prompt_is_no_usage_limit() {
     assert_eq!(exit.code, Some(1));
 }
 
-/// The run's session loop prompts and aborts the session it opened: a
-/// session refused for the usage limit takes both, reports the limit, and
-/// ends cleanly when it is closed.
+/// A session refused for the usage limit does not open: the open fails
+/// with the limit, which the run waits out (ADR 0054).
 #[tokio::test]
-async fn a_usage_limit_that_refuses_the_session_opens_one_that_reports_it() {
+async fn a_usage_limit_that_refuses_the_session_fails_the_open_with_it() {
     let dir = tempfile::tempdir().unwrap();
-    let mut session = harness(Fails::NewSession(USAGE_LIMIT))
+    let opened = harness(Fails::NewSession(USAGE_LIMIT))
         .open(spec(dir.path()))
-        .await
-        .unwrap();
-    session.prompt("review").await.unwrap();
-    session.abort().await.unwrap();
-    let events = events_until(&mut session, |e| matches!(e, SessionEvent::Settled { .. })).await;
-    assert_eq!(
-        events,
-        [quota_exhausted(), SessionEvent::Settled { aborted: true }]
-    );
-    let exit = session.close(Duration::from_secs(5)).await;
-    assert_eq!(exit.code, Some(0));
+        .await;
+    let Err(HarnessError::UsageLimit(limit)) = opened else {
+        panic!("not refused for the usage limit");
+    };
+    assert_eq!(limit.resets_at, Some(RESETS_AT));
 }
 
 #[tokio::test]

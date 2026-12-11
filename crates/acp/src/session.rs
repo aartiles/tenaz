@@ -95,7 +95,7 @@ impl AcpSession {
     ) -> Result<Self, HarnessError> {
         let (commands, command_rx) = mpsc::unbounded_channel();
         let (event_tx, events) = mpsc::unbounded_channel();
-        let (ready_tx, ready_rx) = oneshot::channel::<Result<(), String>>();
+        let (ready_tx, ready_rx) = oneshot::channel::<Result<(), HarnessError>>();
         let cwd = spec.cwd.clone();
         let thinking = ThinkingLog::open(spec.thinking_log.as_deref());
         let usage_limit = figures.usage_limit;
@@ -104,7 +104,6 @@ impl AcpSession {
         let quota_events = event_tx.clone();
         let task = tokio::spawn(async move {
             let mut ready = Some(ready_tx);
-            let mut command_rx = Some(command_rx);
             let ended = Client
                 .builder()
                 .name("tenaz")
@@ -113,7 +112,7 @@ impl AcpSession {
                         Ok(response) => advertises_steering(&response),
                         Err(error) => {
                             if let Some(ready) = ready.take() {
-                                let _ = ready.send(Err(format!("initialize: {error}")));
+                                let _ = ready.send(Err(HarnessError::Spawn(format!("initialize: {error}"))));
                             }
                             return Err(error);
                         }
@@ -130,9 +129,7 @@ impl AcpSession {
                         let _ = ready.send(Ok(()));
                     }
                     let mut state = Running { translator: figures.translator, pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking };
-                    let Some(mut commands) = command_rx.take() else {
-                        return Ok(());
-                    };
+                    let mut commands = command_rx;
                     let mut observations = figures.feed;
                     loop {
                         // Biased, in causal order: a prompt is sent before the
@@ -202,11 +199,8 @@ impl AcpSession {
                     }
                 })
                 .await;
-            let opening = Opening {
-                ready: ready.take(),
-                commands: command_rx.take(),
-            };
-            report_usage_limit(ended, usage_limit.as_ref(), &quota_events, opening).await
+            report_usage_limit(&ended, usage_limit.as_ref(), ready.take(), &quota_events);
+            ended
         });
         match ready_rx.await {
             Ok(Ok(())) => Ok(Self {
@@ -216,7 +210,7 @@ impl AcpSession {
                 stderr_log: spec.stderr_log,
                 task: Some(task),
             }),
-            Ok(Err(message)) => Err(HarnessError::Spawn(message)),
+            Ok(Err(error)) => Err(error),
             Err(_) => Err(HarnessError::Spawn(never_started(task).await)),
         }
     }
@@ -247,53 +241,47 @@ fn initialize_request() -> InitializeRequest {
 }
 
 /// `error`, which refused `session/new`, after the opening is told,
-/// unless `check` finds a usage limit in it: that is reported once the
+/// unless `check` finds a usage limit in it: that is told once the
 /// connection has ended ([`report_usage_limit`]).
 fn refused(
-    ready: &mut Option<oneshot::Sender<Result<(), String>>>,
+    ready: &mut Option<oneshot::Sender<Result<(), HarnessError>>>,
     check: Option<&crate::UsageLimitCheck>,
     error: agent_client_protocol::Error,
 ) -> agent_client_protocol::Error {
     if limit_in(check, &error).is_none()
         && let Some(ready) = ready.take()
     {
-        let _ = ready.send(Err(format!("session/new: {error}")));
+        let _ = ready.send(Err(HarnessError::Spawn(format!("session/new: {error}"))));
     }
     error
 }
 
-/// What is left of a session's opening once its connection has ended:
-/// both are still there when it never started.
-struct Opening {
-    ready: Option<oneshot::Sender<Result<(), String>>>,
-    commands: Option<mpsc::UnboundedReceiver<Command>>,
-}
-
-/// After the connection ended with `ended`: when `check` finds a usage
-/// limit in its error, reports it on `events`, so it comes before their
-/// end. A session refused before it started then opens only to report it,
-/// and ends cleanly when it is closed (ADR 0054).
-async fn report_usage_limit(
-    ended: Result<(), agent_client_protocol::Error>,
+/// After the connection ended with `ended`, when `check` finds a usage
+/// limit in its error (ADR 0054): a refused `session/new` ends it before
+/// the opening, still `ready`, is told, so the open fails with the limit.
+/// Else the limit ended a prompt, and is reported on `events`, before
+/// their end.
+fn report_usage_limit(
+    ended: &Result<(), agent_client_protocol::Error>,
     check: Option<&crate::UsageLimitCheck>,
+    ready: Option<oneshot::Sender<Result<(), HarnessError>>>,
     events: &mpsc::UnboundedSender<SessionEvent>,
-    opening: Opening,
-) -> Result<(), agent_client_protocol::Error> {
+) {
     let Some(limit) = ended
         .as_ref()
         .err()
         .and_then(|error| limit_in(check, error))
     else {
-        return ended;
+        return;
     };
-    let _ = events.send(SessionEvent::QuotaExhausted { limit });
-    let (Some(ready), Some(commands)) = (opening.ready, opening.commands) else {
-        return ended;
-    };
-    let _ = events.send(SessionEvent::Settled { aborted: true });
-    let _ = ready.send(Ok(()));
-    closed(commands).await;
-    Ok(())
+    match ready {
+        Some(ready) => {
+            let _ = ready.send(Err(HarnessError::UsageLimit(limit)));
+        }
+        None => {
+            let _ = events.send(SessionEvent::QuotaExhausted { limit });
+        }
+    }
 }
 
 /// The usage limit `check` finds in `error`, as the agent sent it.
@@ -328,17 +316,6 @@ fn spawned_data(value: &serde_json::Value) -> Option<&serde_json::Value> {
         return None;
     }
     wrapper.get("data")
-}
-
-/// Waits until the session is closed, or dropped, answering nothing:
-/// for a session that only reports why it could not start.
-async fn closed(mut commands: mpsc::UnboundedReceiver<Command>) {
-    while let Some(command) = commands.recv().await {
-        if let Command::Close(done) = command {
-            let _ = done.send(());
-            return;
-        }
-    }
 }
 
 /// Whether the agent advertised fx's steering extension
