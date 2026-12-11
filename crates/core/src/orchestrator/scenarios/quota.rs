@@ -539,3 +539,61 @@ async fn a_stop_during_the_wait_pauses_the_run() {
     let stop_ms = u64::try_from(STOP_AFTER.as_millis()).unwrap();
     assert!((stop_ms..3_600_000).contains(&slept), "{slept}");
 }
+
+/// A run stopped while it waits for a reset resumes as a review that
+/// was waited out: it asks the sign-in again, waits no more, reruns the
+/// review as the same attempt, and continues nothing.
+#[tokio::test(start_paused = true)]
+async fn a_run_paused_during_the_wait_resumes_and_completes() {
+    let limit = Limit::review(Some(RESETS_IN));
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = on_codex(work.path(), &[], limit.role);
+    let clock = Arc::new(VirtualClock::new());
+    let stop = CancellationToken::new();
+    let stopping = Arc::new(StopDuringWait {
+        clock: clock.clone(),
+        stop: stop.clone(),
+        armed: std::sync::atomic::AtomicBool::new(false),
+    });
+    let limited = Arc::new(reporting(ScriptedHarness::default(), limit, clock.now()));
+    run(
+        &project,
+        deps(&project, vcs.clone(), limited, stopping),
+        stop.clone(),
+    )
+    .await;
+    assert!(project.load_ledger().unwrap().paused_at.is_some());
+    // By the resume the agent's window has reset: no session reports it.
+    let signed_in = Arc::new(SignedIn::default());
+    let again = Deps {
+        sign_in: Some(signed_in.clone()),
+        ..deps(&project, vcs, Arc::new(ScriptedHarness::default()), clock)
+    };
+    resume(&project, again).await;
+    assert_eq!(signed_in.asked(), [HarnessKind::Codex]);
+    assert_eq!(project.load_ledger().unwrap().phase, Phase::Complete);
+    assert_eq!(quota_waits(&project).len(), 1);
+    let reviews = limited_sessions(&project, limit);
+    // The one that reached the limit, and its rerun after the resume.
+    assert_eq!(reviews.len(), 2, "{reviews:?}");
+    assert!(
+        reviews
+            .iter()
+            .all(|(_, s)| s.attempt == reviews[0].1.attempt),
+        "{reviews:?}"
+    );
+    assert!(
+        project
+            .journal()
+            .iter()
+            .all(|e| !matches!(e.record, JournalRecord::ContextContinuation { .. })),
+        "the resume continued the review"
+    );
+    // Nor is the rerun told to continue the paused review: the run owes
+    // no continuation once the review is rerun from the start.
+    let rerun = project
+        .read_private(&format!("{}.prompt.md", reviews[1].1.label))
+        .unwrap();
+    assert!(!rerun.contains("## Continuation"), "{rerun}");
+    assert!(!project.load_ledger().unwrap().pending_continuation);
+}
