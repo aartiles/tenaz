@@ -28,6 +28,9 @@ use tenaz_core::ports::{
 };
 use tenaz_core::session::{SessionEvent, StopReason as CoreStop, Usage};
 
+/// The context the fake agent reports in its `usage_update`.
+const CONTEXT_USED: u64 = 8060;
+
 /// A steer prompt as the fake agent received it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct SteerSeen {
@@ -153,7 +156,7 @@ fn fake_agent(
                         let allowed = matches!(answer.outcome, RequestPermissionOutcome::Selected(ref s) if s.option_id.to_string() == "allow_once");
                         notify(&cx, SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("c1"), ToolCallUpdateFields::new().status(if allowed { ToolCallStatus::Completed } else { ToolCallStatus::Failed }).content(vec![ContentBlock::Text(TextContent::new("/out/cat.png")).into()]))))?;
                         notify(&cx, SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new("done")))))?;
-                        notify(&cx, SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)))?;
+                        notify(&cx, SessionUpdate::UsageUpdate(UsageUpdate::new(CONTEXT_USED, 131072)))?;
                         finish(responder, StopReason::EndTurn)
                     }
                 })?;
@@ -273,7 +276,7 @@ async fn a_prompt_with_a_tool_call_and_permission_round_trips() {
         matches!(&events[4], SessionEvent::ToolCallEnd { result_text, is_error: false, .. } if result_text == "/out/cat.png")
     );
     assert!(
-        matches!(&events[5], SessionEvent::MessageEnd { usage, stop_reason: CoreStop::Stop, thinking_chars: 8, text, .. } if text == "done" && usage.input == 8060)
+        matches!(&events[5], SessionEvent::MessageEnd { usage, stop_reason: CoreStop::Stop, thinking_chars: 8, text, .. } if text == "done" && usage.input == CONTEXT_USED)
     );
     assert_eq!(events[7], SessionEvent::Settled { aborted: false });
     let exit = session.close(Duration::from_secs(5)).await;
@@ -452,7 +455,9 @@ async fn a_subscription_agent_reports_its_context_and_spends_nothing() {
     assert!(
         matches!(ends[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
     );
-    assert!(events.contains(&SessionEvent::ContextUsed { tokens: 8060 }));
+    assert!(events.contains(&SessionEvent::ContextUsed {
+        tokens: CONTEXT_USED
+    }));
     session.close(Duration::from_secs(5)).await;
 }
 

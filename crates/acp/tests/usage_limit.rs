@@ -162,8 +162,9 @@ async fn a_usage_limit_that_ends_a_prompt_is_reported_before_the_end() {
 
 #[tokio::test]
 async fn another_error_that_ends_a_prompt_is_no_usage_limit() {
-    let (events, _) = events_after_failed_prompt(-32_603).await;
+    let (events, exit) = events_after_failed_prompt(-32_603).await;
     assert_eq!(events, [SessionEvent::TurnStart], "{events:?}");
+    assert_eq!(exit.code, Some(1));
 }
 
 /// The run's session loop prompts and aborts the session it opened: a

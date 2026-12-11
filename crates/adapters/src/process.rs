@@ -13,16 +13,18 @@ use tenaz_core::ports::ProcessTable;
 
 use crate::engine::spans::{EngineSpans, ago};
 
-/// Sleeps `limit` in twenty sleeps of a twentieth of it, one after the
-/// other, so that a stall of Tenaz's process (swapped out, stopped,
-/// starved for a moment) uses up at most one of them: a deadline built on
-/// it still leaves a twentieth of `limit` after the stall for what
+/// How many slices [`stall_tolerant_sleep`] cuts its limit into.
+pub(crate) const STALL_SLICES: u32 = 20;
+
+/// Sleeps `limit` in [`STALL_SLICES`] equal sleeps, one after the other,
+/// so that a stall of Tenaz's process (swapped out, stopped, starved for a
+/// moment) uses up at most one of them: a deadline built on it still
+/// leaves one slice of `limit` after the stall for what
 /// happened during it to be seen. Time that passes while the process runs
 /// counts as usual.
 pub(crate) async fn stall_tolerant_sleep(limit: Duration) {
-    const SLICES: u32 = 20;
-    for _ in 0..SLICES {
-        tokio::time::sleep(limit / SLICES).await;
+    for _ in 0..STALL_SLICES {
+        tokio::time::sleep(limit / STALL_SLICES).await;
     }
 }
 

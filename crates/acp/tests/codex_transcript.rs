@@ -37,10 +37,11 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | grep -o '"id":[^,}}]*' | head -1 | cut -d: -f2)
   method=$(printf '%s' "$line" | grep -o '"method":"[^"]*"' | head -1 | cut -d'"' -f4)
   [ "$method" = session/new ] && printf 'SESSION_NEW=%s\n' "$line" >> "$SEEN"
-  grep "^$method	" '{}' | cut -f2- | sed "s/\"id\":ID/\"id\":$id/"
+  grep "^$method{tab}" '{transcript}' | cut -f2- | sed "s/\"id\":ID/\"id\":$id/"
 done
 "#,
-        transcript.display()
+        tab = '\t',
+        transcript = transcript.display()
     )
 }
 

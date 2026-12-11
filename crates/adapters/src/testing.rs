@@ -268,10 +268,11 @@ mod tests {
             waiting.as_mut().poll(&mut cx).is_pending(),
             "within gave up during the stall"
         );
-        // The stall used up one of the twenty steps. 18 more pass, and the
-        // exit comes in the last one.
-        for _ in 0..18 {
-            tokio::time::advance(limit / 20).await;
+        // The stall used up one of the steps. All but the last of the
+        // rest pass, and the exit comes in the last one.
+        let slices = crate::process::STALL_SLICES;
+        for _ in 0..slices - 2 {
+            tokio::time::advance(limit / slices).await;
             assert!(
                 waiting.as_mut().poll(&mut cx).is_pending(),
                 "the stall used up more than a step"
@@ -284,8 +285,8 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_future_that_never_ends_is_given_up_on_at_the_limit() {
         let limit = std::time::Duration::from_millis(200);
-        // 200 ms splits into whole-millisecond steps, so the paused clock
-        // stops exactly at the limit.
+        // 200 ms splits into whole-millisecond slices (`STALL_SLICES` of
+        // them), so the paused clock stops exactly at the limit.
         let start = tokio::time::Instant::now();
         let given_up = tokio::time::timeout(limit * 2, within(limit, std::future::pending::<()>()))
             .await

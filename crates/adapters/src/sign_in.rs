@@ -44,7 +44,7 @@ impl VendorCli {
     }
 
     /// When a CLI's time to answer is up: `timeout` after it starts, but a
-    /// stall of Tenaz's process uses up only a twentieth of it, so an
+    /// stall of Tenaz's process uses up only one slice of it, so an
     /// answer given during the stall is still read.
     fn deadline(&self) -> impl Future<Output = ()> + use<> {
         stall_tolerant_sleep(self.timeout)
@@ -317,9 +317,17 @@ mod tests {
         let after_exit = async {
             written(&exited).await;
             let cli = pid_in(&exited);
-            let reaped =
-                tokio::task::spawn_blocking(move || reaped_within(cli, Duration::from_secs(10)));
-            assert!(reaped.await.unwrap(), "the CLI is reaped");
+            let reaped = async {
+                while !tokio::task::spawn_blocking(move || reaped_within(cli, Duration::ZERO))
+                    .await
+                    .unwrap()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            within(Duration::from_secs(10), reaped)
+                .await
+                .expect("the CLI is reaped");
         };
         let read = within(Duration::from_secs(20), cli.codex(after_exit)).await;
         let _sleep = KillOnDrop::read(&pid);
@@ -359,9 +367,9 @@ mod tests {
         let started = tokio::time::timeout(Duration::ZERO, deadline.as_mut()).await;
         assert!(started.is_err());
         tokio::time::advance(2 * TIMEOUT).await;
-        // What the readers need to see the end of the output: less than a
-        // twentieth of the time, all a stall may use up.
-        let read_time = TIMEOUT / 40;
+        // What the readers need to see the end of the output: less than
+        // one slice of the time, all a stall may use up.
+        let read_time = TIMEOUT / (2 * crate::process::STALL_SLICES);
         let not_yet = tokio::time::timeout(read_time, deadline.as_mut()).await;
         assert!(not_yet.is_err(), "the time was up in the stall");
         let rest = tokio::time::timeout(TIMEOUT, deadline.as_mut()).await;
