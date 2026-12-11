@@ -1,7 +1,7 @@
 # ADR 0054: A harness per role
 
 Status: accepted, 2026-12-11: steps 1 to 4 are built, and step 4 had
-its first real run; step 5 is not built.
+two real runs; step 5 is not built.
 Option B below says what was built; what B first planned and was
 dropped is listed after the steps. Builds on ADRs 0011 (a model per role),
 0027 (ACP agents behind one trait) and 0049 (an endpoint per role).
@@ -371,24 +371,27 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    Codex's own), and the mode `workspace-write`, where Codex writes and
    runs commands in the project as any agent does and is meant to ask
    over ACP before it writes outside it or uses the network (not yet
-   seen in a real run). The adapter's `session/new` lists four modes:
-   `read-only`, `workspace-write`, `agent` and `agent-full-access`. The
+   seen: the one run in this mode made no such request). The
+   adapter's `session/new` lists four modes: `read-only`,
+   `workspace-write`, `agent` and `agent-full-access`. The
    first real run (2026-12-11) started it in `read-only`, meant to make
    every write ask: Codex instead took the project as one it may not
    write, ended its turn without asking for the review file in 4 of 9
    sessions, and could not run `verify` in its sandbox; replayed alone,
    the same review gave a verdict 0 times in 3 in `read-only` and 3 in 3
-   in `workspace-write`. Tenaz allows every request, as it does for any
-   agent, so `workspace-write` is no tighter than `agent` or
-   `agent-full-access`; it is kept because each write outside the
-   project and each use of the network should still show up as a request
-   in the session's log, which a mode with more access is not expected
-   to give (not checked). There is no `--codex-args`. Roles on Codex on
-   different models share one harness this way. `HarnessKind::Codex` is
-   a role's kind only: `--harness` does not take it, and `init` refuses
-   a Codex role without `--model-for` and `--context-window-for`, with
-   `--endpoint-for`, and a run with every role on it, and warns for the
-   builder (`role_harnesses::check_subscriptions`). Its model is named
+   in `workspace-write`. In a second run, in `workspace-write`, all 7
+   Codex sessions wrote their verdict. Tenaz allows every request, as
+   it does for any agent, so `workspace-write` is no tighter than
+   `agent` or `agent-full-access`; it is kept because each write
+   outside the project and each use of the network should still show up
+   as a request in the session's log, which a mode with more access is
+   not expected to give (not checked). There is no `--codex-args`. Roles
+   on Codex on different models share one harness this way.
+   `HarnessKind::Codex` is a role's kind only: `--harness` does not take
+   it, and `init` refuses a Codex role without `--model-for` and
+   `--context-window-for`, with `--endpoint-for`, and a run with every
+   role on it, and warns for the builder
+   (`role_harnesses::check_subscriptions`). Its model is named
    `codex/<id>`. What it needs of the machine is `~/.codex`, or an
    absolute `CODEX_HOME` (`agent_host::UserHome`), as its state folder,
    its `config.toml` and `AGENTS.md` protected, never `auth.json`, and
@@ -413,7 +416,7 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    (`Runner::agents_signed_in`), and stops the run unless the answer is
    a ChatGPT sign-in: an API key would bill per token, against this
    ADR's premise. `codex-acp` was not installed where this step was
-   built, so its real check was a known gap; the run of 2026-12-11 used
+   built, so its real check was a known gap; the runs of 2026-12-11 used
    the user's `codex login`, and the words for an API key are still
    unchecked (`docs/COMPATIBILITY.md`).
 5. The Claude Code and Gemini CLI profiles, each with its terms read and

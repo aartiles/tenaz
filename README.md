@@ -507,13 +507,14 @@ Codex's model id and its window; it cannot also have an `--endpoint-for`,
 and at least one role must stay on the local model. Its sessions are not
 metered: their tokens count against your subscription, not the run. Each
 session works in the project as any agent does, and should ask Tenaz
-before it writes outside the project or uses the network (not yet seen
-in a real run), which Tenaz allows as it allows any agent's request (see
+before it writes outside the project or uses the network (not yet
+seen: the one run in this mode made no such request), which Tenaz
+allows as it allows any agent's request (see
 [Before a real run](#before-a-real-run)). Its thinking level
-(`--thinking-for`, else `--thinking`) is Codex's reasoning effort (`max`
-is its `xhigh`); `off` leaves Codex's own effort. The project's code and
-prompts go to OpenAI for that role. Codex may also read your own
-`~/.codex/AGENTS.md`, skills and MCP servers. Every session of a
+(`--thinking-for`, else `--thinking`) is Codex's reasoning effort
+(`max` is its `xhigh`); `off` leaves Codex's own effort. The project's
+code and prompts go to OpenAI for that role. Codex may also read your
+own `~/.codex/AGENTS.md`, skills and MCP servers. Every session of a
 sandboxed run can write `~/.codex` and read your sign-in there. Codex
 starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
 per token, and without a relative `CODEX_HOME`, which it would read from

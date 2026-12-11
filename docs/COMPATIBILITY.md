@@ -14,7 +14,7 @@ below; this page is about the real ones.
 | Harness | [fx](https://github.com/vercel-labs/fx) 0.0.14 and 0.0.15 over ACP | Tested end to end: preflight, bootstrap, build, review, steering, pause and resume. |
 | | [Pi](https://github.com/earendil-works/pi) 1.1.0 and 1.4.0 in RPC mode | Tested end to end to a COMPLETE run: 1.1.0 with the user's own `models.json`, 1.4.0 with the generated configuration through the proxy and two models (see Known gaps). No media tools (see below). |
 | | [OpenCode](https://github.com/sst/opencode) 1.19.5 (`--harness opencode`) and [Qwen Code](https://github.com/QwenLM/qwen-code) 0.26.6 (`--harness qwen`), both over ACP | One real run each with Qwen3.8-27B on mlx-serve: OpenCode to COMPLETE, Qwen Code to BLOCKED by a replan the run rejected, not by the agent; Tenaz now accepts that replan (ADR 0018). Less tried than fx and Pi (see Known gaps). |
-| | [Codex CLI](https://github.com/openai/codex) through [codex-acp](https://github.com/agentclientprotocol/codex-acp) 2.13.0 (`--harness-for ROLE=codex`), on the user's ChatGPT subscription | A role's harness only, unmetered. Built from the adapter's documentation and tested against a fake adapter; one real run, in a mode since changed (see Known gaps). |
+| | [Codex CLI](https://github.com/openai/codex) through [codex-acp](https://github.com/agentclientprotocol/codex-acp) 2.13.0 (`--harness-for ROLE=codex`), on the user's ChatGPT subscription | A role's harness only, unmetered. Built from the adapter's documentation and tested against a fake adapter; two real runs, the second in the mode it starts now (see Known gaps). |
 | | Other ACP agents (`--harness acp`) | The command `--acp-bin` names, with `--acp-args`, told about each session in the file `TENAZ_AGENT_SESSION` names. Tested with unit tests only; no real agent run through it yet. |
 | | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) 0.2.2-rc.1 (`--harness dsh`) over ACP | Its patch checked with `dsh --profile acp --dump-config` in a fresh `DSH_HOME`, and its ACP behaviour by a probe through the fx path on 2026-11-07 (preflight with Qwen3.8-Flash-Next on Sushi 1.5.1). Two runs to COMPLETE with Qwen3.8-Flash-Next on Sushi 1.5.1: a small goal on 2026-11-07 (17 sessions) and the raycaster game brief on 2026-11-08 (19 h 20 min, 60 sessions, 19 tasks), preflight `tools=true` in both (see Known gaps). |
 | Engine | Sushi 1.2.4 and 1.3.0, and mlx-serve 26.10.3 (`--engine load-api`) | Tested for inference. Sushi 1.3.0 unloaded and reloaded the LLM through its API for each of 10 images in one run (about 8 s per reload). mlx-serve 26.10.3 loaded and unloaded two models through its API in two runs that swapped them (see Known gaps). |
@@ -195,22 +195,43 @@ above), so a 32k context is the practical floor (`contextFloor`).
   it may not write and did not ask, and `verify` failed in its sandbox.
   Replayed alone, that review gave a verdict 0 times in 3 in
   `read-only` and 3 in 3 in `workspace-write`, the mode Tenaz now
-  starts; no run has used that mode yet. A replay's raw ACP showed how
-  it sends a command: a `terminal` content block even to a client
-  without terminals, the output in `_meta.terminal_output_delta`, and
-  `_meta.terminal_exit` with the `completed` or `failed` status; Tenaz
-  takes that output as the call's result (its last 16 KiB). Not checked
-  against the real adapter:
-  - whether the output holds ANSI codes or `\r`, kept as they come, and
-    whether an end ever brings `rawOutput` too; and how much of the
+  starts.
+
+  A second run the same day, the same setup with Tenaz at 892d6b8,
+  which starts Codex in `workspace-write` (the mode itself is not
+  recorded), ended `COMPLETE` (exit 0) in 17 sessions: all 7 Codex
+  sessions (6 reviews and the final review) ran unmetered and wrote
+  their verdict, and `./verify --all` passed inside Codex's sandbox. No
+  Codex session asked over ACP (the OpenCode sessions did): their
+  commands (`sed`, `rg`, `python3`, `./verify`, writing
+  `.tenaz/reviews/`) stayed in the project and used no network. A
+  command's output became the call's result in the session's log, but
+  3 of the 5 `./verify --all` results (a line per check, a few hundred
+  bytes) kept only their last lines, with no cut note; in one, chained
+  after other commands, their output was lost too. The 16 KiB cap was
+  not the cause.
+
+  A replay's raw ACP showed how it sends a command: a `terminal`
+  content block even to a client without terminals, the output in
+  `_meta.terminal_output_delta`, and `_meta.terminal_exit` with the
+  `completed` or `failed` status; Tenaz takes that output as the call's
+  result (its last 16 KiB). Not checked against the real adapter:
+  - why some outputs lost their start in the second run (not their
+    length: a 5-line output came whole, a 6-line one did not). Tenaz
+    now keeps output sent before its call runs (for at most 64 calls),
+    in case it came first, but no capture shows that order, and Codex's
+    app-server not streaming a command's first output is not ruled
+    out;
+  - whether the output holds ANSI codes or `\r`, kept as they come
+    (none was seen in the second run), and whether an end ever brings
+    `rawOutput` too; and how much of the
     output Codex shows its model: the result keeps the last 16 KiB
     whatever Codex shows;
   - that `CODEX_CONFIG` sets `model_reasoning_effort`, and that
     `INITIAL_AGENT_MODE=workspace-write` asks over ACP before a write
     outside the project or network access;
   - that Codex's own sandbox works inside Tenaz's (nested Seatbelt on
-    macOS may fail); `verify` failed in it in `read-only`, and it is
-    not yet seen in `workspace-write`;
+    macOS may fail): both runs had Tenaz's sandbox off;
   - that its usage-limit error is -32003 with `data.resetsAt` in
     RFC 3339 under ACP v1, as its `docs/account-quota.md` says, for
     `session/new` as for a prompt, and
