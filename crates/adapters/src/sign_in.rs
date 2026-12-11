@@ -233,8 +233,12 @@ mod tests {
     async fn a_cli_that_does_not_answer_in_time_says_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let (cli, pid) = leaving_a_sleep(dir.path(), "wait");
-        // The deadline passes once the sleep has started.
-        assert_eq!(cli.codex(written(&pid)).await, Err(SignInError::NoAnswer));
+        // The deadline passes once the sleep has started. After it, Tenaz
+        // still waits for `kill`: a stall of the test process does not
+        // fail the test, and a check that never returns fails it.
+        let read = within(Duration::from_secs(20), cli.codex(written(&pid))).await;
+        let _sleep = KillOnDrop::read(&pid);
+        assert_eq!(read.expect("no wait for ever"), Err(SignInError::NoAnswer));
         assert!(
             gone_within(pid_in(&pid), Duration::from_secs(5)),
             "the sleep it started"
