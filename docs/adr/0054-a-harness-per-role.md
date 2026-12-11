@@ -1,6 +1,9 @@
 # ADR 0054: A harness per role
 
-Status: proposed, 2026-12-10. Builds on ADRs 0011 (a model per role),
+Status: accepted, 2026-12-11: steps 1 to 4 are built; step 4's real
+run and step 5 are not.
+Option B below says what was built; what B first planned and was
+dropped is listed after the steps. Builds on ADRs 0011 (a model per role),
 0027 (ACP agents behind one trait) and 0049 (an endpoint per role).
 Departs from ADR 0019 for the agents it adds (see B).
 
@@ -66,7 +69,8 @@ Some of this is already in place:
 
 - `tenaz init --harness-for ROLE=KIND` gives a role a harness other than
   the run's. The kinds are the existing ones but `fake`, plus one
-  profile per subscription agent: `codex`, `claude`, `gemini`.
+  profile per subscription agent: `codex` is built; `claude` and
+  `gemini` are step 5.
 - `init` refuses:
   - a subscription kind in `--harness`;
   - a run where every role is on a subscription: the run's harness
@@ -80,12 +84,15 @@ Some of this is already in place:
     endpoint, as the run's harness does.
 - `init` warns when the builder is on a subscription: it has the most
   sessions and the longest, and spends the quota first.
-- Each role harness has `--<kind>-bin` and `--<kind>-args`, as
-  `--acp-bin` and `--acp-args` are now. For a subscription kind the bin
-  is the ACP program (`codex-acp`, or `gemini` with its ACP flag in the
-  args), and `--<kind>-cli` names the vendor's CLI when it is another
-  program not on `PATH`. A bin or args flag given to `tenaz run`
-  replaces the pinned one and is saved, as the run's harness's is now.
+- Each role harness's executable comes from its kind's `--<kind>-bin`
+  flag, as the run's harness's does; for Codex that is the ACP program,
+  `--codex-bin`, `codex-acp` on `PATH` by default. A bin flag given to
+  `tenaz run` replaces the pinned one and is saved, as the run's
+  harness's is now. A role's harness takes the run's args flags for
+  its kind (`--fx-args`, `--acp-args`); Codex takes none, since its
+  adapter reads each session's settings from its environment (step 4).
+  The vendor's CLI, which the sign-in check runs, is found on `PATH`:
+  no flag names it.
 - `--model-for` names the vendor's model. The profile passes `id` to the
   agent, not `<provider>/<id>`; status and the journal show
   `<kind>/<id>`. `--context-window-for` is required, as for an endpoint,
@@ -115,9 +122,9 @@ Some of this is already in place:
   - the MCP check (`check_servers`);
   - the harness named in the preflight's details and in the bootstrap's
     block reason;
-  - `harnessReserveTokens` stays the run's harness's; a subscription
-    profile has a reserve of its own, larger, since its agent's prompt
-    and tools are larger;
+  - `harnessReserveTokens` stays the run's harness's, for a
+    subscription agent too, until a real session measures its prompt
+    and tools (see the dropped list);
   - the Pi defaults of `init` (`--provider`, the window from
     `models.json`) apply to Pi as a role harness too, for the role
     models only: the run's own model keeps what its harness says
@@ -145,9 +152,9 @@ Some of this is already in place:
   `toolMinutes`, the loop and repeat rules, and the agent's own
   compaction. These agents do not advertise steering, so the loop and
   repeat rules bound it only by aborting it.
-- `init` refuses an explicit `--thinking-for` for an agent with no
-  setting of its own. The run's `--thinking` (`medium` by default) is
-  not passed to such an agent.
+- Codex takes the role's thinking level, else the run's, as its own
+  reasoning effort (step 4), so `init` refuses no `--thinking-for` on
+  it.
 
 **The agent's environment, sign-in and sandbox**
 
@@ -158,20 +165,21 @@ Some of this is already in place:
   and hooks. Where the agent has flags that turn these off, the profile
   passes them (to be checked per agent). `agentSkills` does not apply to
   these roles.
-- Each profile lists its vendor's API key variables (`OPENAI_API_KEY`
+- Each kind lists its vendor's API key variables (`OPENAI_API_KEY`
   and the like, to be checked per agent), and the agent starts without
   them through `child_env` (ADR 0049), as it starts without an
   endpoint's key. An agent that found such a key might use it in place
   of the subscription and bill per token.
 - Tenaz writes no configuration into that `HOME`, and never reads,
-  copies or logs the credentials. The model and its settings go on the
-  command line or in ACP's `session/new`.
+  copies or logs the credentials. The model and its settings go in the
+  agent's own settings for the session: for Codex, `CODEX_CONFIG` in
+  each session's environment (step 4).
 - The sandbox policy is one per run. Under it, the agent must write its
-  own state (token refresh, its session logs), so the profile names
+  own state (token refresh, its session logs), so the kind names
   those folders, `init` prints them, and they are writable by every
   session of the run, the builder's included. `init` refuses a
   `sandboxDenyRead` that covers them.
-- The profile names the agent's configuration files, and they are
+- The kind names the agent's configuration files, and they are
   protected as the git hooks are (`deny_write`). On Linux, Landlock
   cannot deny a file inside a writable folder, and the guard that puts
   it back keeps a copy of it. The guard copies only the named
@@ -179,20 +187,24 @@ Some of this is already in place:
 - The agent is started in the mode where every permission is asked over
   ACP, never at its own prompt, so Tenaz answers it as it answers any
   ACP agent. A profile that cannot start that way is refused.
-- Every subscription profile has a sign-in check, run with the vendor's
-  CLI before the first session, through a new port with a fake. A
+- Every subscription kind has a sign-in check, run with the vendor's
+  CLI before the first session, through the port `SignInCheck` with the
+  fake `testing::SignedIn` and the adapter `sign_in::VendorCli`. A
   vendor CLI without one cannot have a profile. A session that fails
   anyway blocks as `harness failed:`, as above.
 
 **`AgentProfile`**
 
 - The trait gains what a profile needs beyond writing a configuration:
-  whether it keeps the user's `HOME`, the state folders it writes, its
-  configuration files, the key variables it drops, its sign-in check,
-  its reserve, and how it tells a usage limit from its other errors. The
-  existing profiles keep their behaviour. The folders, files and key
-  variables are the kind's instead, in `tenaz_core::agent_host`
-  (amended in step 2).
+  how it tells a usage limit from its other errors (`usage_limit`),
+  each session's environment (`session_env`) and the MCP servers it
+  offers in `session/new` (`session_mcp`). Whether it keeps the user's
+  `HOME` stays with its `env()`. The existing profiles keep their
+  behaviour.
+- The state folders, configuration files and key variables are the
+  kind's, in `tenaz_core::agent_host`, since `init` and the sandbox
+  need them before any profile is built. The sign-in check is its own
+  port (above), and the reserve is the run's `harnessReserveTokens`.
 
 **Quota**
 
@@ -210,13 +222,14 @@ Some of this is already in place:
 **What scripts read**
 
 - `run.json` gains `roleHarnesses`, beside `roleModels`: each role on
-  another harness, with its `kind`, `version` and, for a subscription
-  kind, `cli` and `cliVersion`. The executables go in the launch's
+  another harness, with its `kind` and `version`. Whether it is
+  unmetered follows from its kind, so it is not written. The
+  executables go in the launch's
   `harnessBins`, by kind, since roles on one kind share one harness; a
   kind's args stay in the launch as `--acp-args` are now (amended in
   step 1). A `run.json` without them loads as before.
 - `tenaz status --json` gains `role_harnesses`, beside `role_models`:
-  per role, `kind`, `version`, `cli_version` and `metered`.
+  per role, `kind`, `version` and `metered`.
 - `journal.jsonl`:
   - a session record gains `harness` (`<kind>`) when it is not the
     run's, as `endpoint` is written when not the run's engine, and
@@ -284,13 +297,13 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    starts the vendor's own CLI with the user's own sign-in; the user
    answers for that use. Sign in with ChatGPT for apps (an
    `ACCESS_TOKEN` passed to `codex app-server`) is the sanctioned route,
-   in preview. In code, `RoleHarness.metered` (written only when
-   `false`) makes a role `ServedBy::Agent`, and the translator reports
-   the agent's figure as a `context_used` event after the prompt's one
-   turn, so no context rule acts on it. Until step 4 no kind is
-   unmetered: only a hand-edited `run.json`, for an ACP agent, which
-   keeps the proxy URL its profile writes, so its requests reach an
-   engine that leases and swaps nothing for it (amended in step 2).
+   in preview. In code, a role whose kind is a subscription's
+   (`HarnessKind::is_subscription`, Codex alone) is `ServedBy::Agent`,
+   and the translator reports the agent's figure as a `context_used`
+   event after the prompt's one turn, so no context rule acts on it.
+   `run.json` keeps no `metered` of its own: one an older `run.json`
+   has is read and ignored, and `tenaz run` refuses a subscription kind
+   as the run's harness (amended in step 4).
    What an agent needs of the machine is its kind's, in
    `tenaz_core::agent_host`, not a method of `AgentProfile`: `init` and
    the sandbox need it before any profile is built. It has the state
@@ -382,6 +395,20 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
 5. The Claude Code and Gemini CLI profiles, each with its terms read and
    a real run written up.
 
+Dropped from B while building it:
+
+- `--<kind>-cli` and `--<kind>-args` for a role's harness: Codex's
+  adapter takes its settings from each session's environment, and the
+  sign-in check finds the vendor's CLI on `PATH`.
+- `cli` and `cliVersion` in `roleHarnesses`, and `cli_version` in
+  `tenaz status --json`: only the ACP program's version is pinned.
+- `init` refusing `--thinking-for` on a subscription agent: Codex maps
+  the level to its own reasoning effort.
+- The sign-in check and the reserve as parts of `AgentProfile`: the
+  check is the port `SignInCheck`, and the reserve is the run's.
+- `RoleHarness.metered` in `run.json`: whether a role is unmetered
+  follows from its kind.
+
 ## Out of scope
 
 - A run where every role is on a subscription. Option E; `init` refuses
@@ -415,12 +442,12 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
   after the session.
 - The run's MCP servers (media tools, `--mcp`) are offered to a
   subscription agent in ACP's `session/new`, as to any ACP agent.
-  Untested until step 4; until then a known gap.
+  Tested against a fake adapter only, a known gap until a real run.
 - The project's code and prompts leave the machine for those roles, as
   with a cloud endpoint. The README says so where it shows the flag.
 - Each vendor's agent is a compatibility surface that changes with its
-  releases. `run.json` pins the ACP program's and the vendor CLI's
-  versions, and `docs/COMPATIBILITY.md` records the versions tested.
+  releases. `run.json` pins the ACP program's version, not the vendor
+  CLI's, and `docs/COMPATIBILITY.md` records the versions tested.
 - A run can stop on quota. It blocks with a reason that names the role
   and the agent, not the engine, and resumes like any blocked run.
 - The vendor's terms bind how its subscription is used. Tenaz runs the

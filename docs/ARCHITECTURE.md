@@ -9,6 +9,8 @@ crates/
   adapters/  tenaz-adapters  git, verify and heavy-job runners, macOS memory probe, notifier, engine adapters
                            (generic commands, a load API as Sushi's), media adapters (ComfyUI, OpenAI Images, a 3D API),
                            Prometheus metrics, the check of another endpoint's models (ADR 0049),
+                           the sign-in check that asks a subscription agent's own CLI
+                           (`sign_in::VendorCli`, ADR 0054),
                            the HTTP clients (`http`: the system's certificates, a direct one for a
                            key sent in the clear).
   proxy/     tenaz-proxy     OpenAI-compatible reverse proxy: per-request usage, hold while swapping,
@@ -58,6 +60,7 @@ Pure modules, each unit-tested without I/O:
 | `role_models` | The `--model-for ROLE=ID` and `--thinking-for ROLE=LEVEL` maps: their checks at `init` and the models and levels pinned in `run.json` (ADRs 0011, 0042). |
 | `role_harnesses` | The `--harness-for ROLE=HARNESS` map: its checks at `init` (a subscription agent's model, window and no endpoint, `check_subscriptions`), and at `tenaz run`, before anything starts, that the run's own harness is not a subscription kind (`check_run_harness`) and the harness kind and version of each role pinned in `run.json` (ADR 0054). A role on a subscription kind (`HarnessKind::is_subscription`) is `ServedBy::Agent` and unmetered: its failures are its own, as an endpoint's are. |
 | `agent_host` | What each harness kind's agent needs of the machine when it keeps the user's `HOME`: its state folders, which the sandbox lets every session write, its configuration files, which it protects, and its vendor's key variables, which the agent starts without; and whether a `sandboxDenyRead` folder hides a state folder (ADR 0054). Only Codex needs any: `~/.codex` or an absolute `CODEX_HOME` (`UserHome`); a relative one is dropped. |
+| `sign_in` | How the user is signed in to a subscription agent, read from what its CLI says (`read_codex_status`), and why the roles on it cannot start unless it is to their subscription (`refusal`; ADR 0054). |
 | `quota` | Whether the run waits for a subscription agent's usage limit to reset and how long, or blocks: the reset plus a margin, within `quotaWaitMaxSec` for a session's waits in all (ADR 0054). |
 | `rfc3339` | Times as RFC 3339 text in UTC, written and read. |
 | `endpoints` | The `--endpoint NAME=URL`, `--endpoint-key NAME=ENV` and `--endpoint-for ROLE=NAME` flags: their checks at `init` and the endpoints, key variables and roles pinned in `run.json`, and the dial that names the endpoint of the session whose harness runs (ADR 0049). |
@@ -87,7 +90,8 @@ which answers for the memory probe and the engine counters with readings
 a test gives it, `ScriptedVerify`, which judges the scripted harness's
 checks without a shell, `ScriptedJobs`, which runs heavy jobs without a
 shell (ADR 0010), `ScriptedProcesses`, a process table read from
-listings a test gives it (ADR 0031), and `SnapshotVcs`, a repository kept as snapshots
+listings a test gives it (ADR 0031), `SignedIn`, a `SignInCheck` that
+answers as a test says and notes what it was asked (ADR 0054), and `SnapshotVcs`, a repository kept as snapshots
 in memory; `vcs_contract_tests!` holds it and
 `GitRepo` to the same checks (ADR 0005). They serve the core's own tests
 and the crates above it. `tenaz-adapters` has a `testing` feature too:
@@ -148,7 +152,7 @@ module with unit tests turns the harness's own records into those events.
 | | `tenaz-acp` (fx, OpenCode, Qwen Code, dsh, Codex's adapter, any ACP agent) | `tenaz-pi` (Pi) |
 |---|---|---|
 | Transport | ACP over the agent's stdio, via `agent-client-protocol` | Pi's RPC: one JSON object per LF-terminated line on stdin and stdout |
-| Per session | the agent's configuration written for the session's model in its own `HOME` (ADR 0019; Qwen Code also gets the model on its command line; Codex's adapter keeps the user's `HOME` and gets its model in `CODEX_CONFIG`, a variable set for that session's process only, ADR 0054), then `initialize`, `session/new`. Each agent is one `AgentProfile` (`crates/acp/src/agent.rs`, ADR 0027): its configuration, command line and environment; the launch, the wrapper and the configuration step are shared | `pi --mode rpc --session-dir DIR|--no-session --model P/ID (the session role's model) --thinking L (the session role's level) --tools read,bash,write,edit,grep,find,ls --no-mcp --no-extensions --no-skills [--skill DIR...] --approve --offline` |
+| Per session | the agent's configuration written for the session's model in its own `HOME` (ADR 0019; Qwen Code also gets the model on its command line; Codex's adapter keeps the user's `HOME` and gets its model in `CODEX_CONFIG`, a variable set for that session's process only, ADR 0054), then `initialize`, `session/new`. Each agent is one `AgentProfile` (`crates/acp/src/agent.rs`, ADR 0027), in its own file (`fx.rs`, `opencode.rs`, `qwen.rs`, `dsh.rs`, `codex.rs`, `generic.rs`): its configuration, command line and environment; the launch, the wrapper and the configuration step are shared | `pi --mode rpc --session-dir DIR|--no-session --model P/ID (the session role's model) --thinking L (the session role's level) --tools read,bash,write,edit,grep,find,ls --no-mcp --no-extensions --no-skills [--skill DIR...] --approve --offline` |
 | Prompt | `session/prompt` | `{"id":"prompt-N","type":"prompt","message":...}`; a `response` that is not `success` or whose disposition is `handled` becomes `PromptRejected` |
 | Steer | fx's extension: a `session/prompt` with `_meta.fx.steer: true` while a prompt runs; otherwise dropped | `{"type":"steer"}`: Pi delivers it after the current turn's tool calls |
 | Abort | `session/cancel` | `clear_queue` then `abort`; `agent_settled {aborted:true}` follows |

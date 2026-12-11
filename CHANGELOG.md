@@ -19,53 +19,46 @@ uses [Semantic Versioning](https://semver.org/).
   gains `harness` when it ran in another agent than the run's. Such an
   agent that cannot open a session blocks the run. Tested with the
   scripted harness only.
-- A role on a subscription agent runs unmetered (ADR 0054, step 2): its
-  sessions' tokens are not counted, since the agent talks to its
-  vendor's own backend. Whether a role is unmetered follows from its
-  harness kind; Codex is the only such kind (see below). Its session
-  record in `journal.jsonl` says `metered: false`, with a zero `usage`
-  and the agent's own context as `context_peak`; its failures are rerun
-  as an `engine-retry` with the cause `agent`, and lower no context cap.
-  `tenaz status` marks it `(unmetered)`, and every entry of
-  `role_harnesses` in `--json` gains `metered`. Tested with fakes only.
-- What an agent that keeps the user's `HOME` needs of the machine is
-  set per harness kind (ADR 0054, step 2): its state folders, which a
-  sandboxed run lets every session write, its configuration files,
-  which the sandbox protects, and its vendor's API key variables, which
-  that agent alone starts without. `init` names the folders, and `init`
-  and `tenaz run` refuse a `sandboxDenyRead` that would hide one. Only
-  Codex needs any (see below). Tested with fakes only.
-- A run waits out a subscription agent's usage limit (ADR 0054, step 3).
-  When an agent says its limit is reached and when it resets, the run
-  waits until then plus a minute and reruns the session, counting no
-  failure or attempt, and `journal.jsonl` gains a `quota-wait` record
-  (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset
-  given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
-  default, for one session's waits in all), the run blocks as
-  `quota exhausted: <role> on <kind>`; `tenaz run --resume` starts it
-  again. `tenaz watch` shows the limit. Codex's profile is the first to
-  read one (see below). Tested with fakes only.
 - `tenaz init --harness-for ROLE=codex` runs a role in `OpenAI`'s Codex
-  CLI on the user's own ChatGPT subscription (ADR 0054, step 4),
-  through its ACP adapter `codex-acp` (`@agentclientprotocol/codex-acp`;
-  `--codex-bin` when it is not on PATH). The role needs `--model-for`
-  with Codex's model id and `--context-window-for`; `init` refuses an
+  CLI on the user's own ChatGPT subscription (ADR 0054), through its ACP
+  adapter `codex-acp` (`@agentclientprotocol/codex-acp`; `--codex-bin`
+  when it is not on PATH). The role needs `--model-for` with Codex's
+  model id and `--context-window-for`; `init` refuses an
   `--endpoint-for` on it, `--harness codex` (and `tenaz run` a
-  `run.json` whose `harness` is `codex`), and a run with every role
-  on Codex, and warns when the builder is on it. Its sessions are
-  unmetered: Codex keeps the user's `HOME` and sign-in in `~/.codex`
-  (or `CODEX_HOME`), which a sandboxed run lets every session write,
-  with `config.toml` and `AGENTS.md` there protected, and starts
-  without `CODEX_API_KEY` and `OPENAI_API_KEY` (and a relative
-  `CODEX_HOME`, which Codex would read from the project). Each session
-  starts the adapter in its `read-only` mode, so every write and command
-  is asked over ACP, with its model in `CODEX_CONFIG`; the run's MCP
-  servers are offered in `session/new`. The adapter's usage-limit error (-32003,
-  with `resetsAt`) makes the run wait or block as step 3 does. Tested
-  with a fake adapter only: `codex-acp` was not installed here (see
-  Known gaps in `docs/COMPATIBILITY.md`).
+  `run.json` whose `harness` is `codex`), and a run with every role on
+  Codex, and warns when the builder is on it. Each session starts the
+  adapter in its `read-only` mode, so every write and command is asked
+  over ACP, with its model and the role's thinking level as Codex's
+  reasoning effort in `CODEX_CONFIG`; the run's MCP servers are offered
+  in `session/new`.
+  - Its sessions run unmetered: they talk to `OpenAI`, not through the
+    proxy, so their tokens are not counted. A session record in
+    `journal.jsonl` says `metered: false`, with a zero `usage` and the
+    agent's own context as `context_peak`; its failures are rerun as an
+    `engine-retry` with the cause `agent`, and lower no context cap.
+    `tenaz status` marks the role `(unmetered)`, and every entry of
+    `role_harnesses` in `--json` gains `metered`.
+  - Codex keeps the user's `HOME` and sign-in in `~/.codex` (or an
+    absolute `CODEX_HOME`), which a sandboxed run lets every session
+    write, with `config.toml` and `AGENTS.md` there protected. `init`
+    names the folder, and `init` and `tenaz run` refuse a
+    `sandboxDenyRead` that would hide it. Codex starts without
+    `CODEX_API_KEY` and `OPENAI_API_KEY` (and a relative `CODEX_HOME`,
+    which Codex would read from the project).
+  - A run waits out Codex's usage limit. When the adapter answers that
+    the limit is reached (-32003, with `resetsAt`), the run waits until
+    the reset plus a minute and reruns the session, counting no failure
+    or attempt, and `journal.jsonl` gains a `quota-wait` record
+    (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset
+    given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
+    default, for one session's waits in all), the run blocks as
+    `quota exhausted: <role> on codex`; `tenaz run --resume` starts it
+    again. `tenaz watch` shows the limit.
+
+  Tested with fakes and a fake adapter only: `codex-acp` was not
+  installed here (see Known gaps in `docs/COMPATIBILITY.md`).
 - `tenaz run` asks `codex login status` how you are signed in before
-  the first session of a run with a role on Codex (ADR 0054, step 4),
+  the first session of a run with a role on Codex (ADR 0054),
   with Codex's API key variables dropped as its agent drops them. A
   ChatGPT sign-in lets the run go on; no sign-in, an API key (billed per
   token), or no answer (`codex` not on PATH, say) stops it before any

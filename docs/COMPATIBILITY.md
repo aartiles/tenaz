@@ -155,32 +155,26 @@ above), so a 32k context is the practical floor (`contextFloor`).
   its first session, and blocks the run if it cannot open one. Its
   version is pinned at `init` and not checked again at `tenaz run`, as
   the run's harness's is not.
-- **Unmetered sessions** (ADR 0054, step 2). A role on a subscription
-  kind runs unmetered; Codex is the only one. Tested with fakes only (a
-  fake ACP agent and the scripted harness). Its requests go to its
-  vendor, not through the proxy: the effort dial is cleared for its
-  sessions, no request of theirs is recorded, and its model is left out
-  of the lease and of `--swap-models`.
-  What a vendor agent needs of the machine (its state folders, writable
-  in the sandbox, its configuration files, protected, and its key
-  variables, left out of its environment) is tested with fakes only:
-  no kind needs any of it yet, so a real run neither writes, protects
-  nor drops anything new. Whether a vendor agent signs in and works
-  under the sandbox with its folders writable is untried until step 4.
-  The sandbox's guard keeps an agent's configuration files as they were
-  when the run started: an edit the user makes to one during the run is
-  put back after the next session, and logged as that session's.
-- **Waiting out a usage limit** (ADR 0054, step 3). Tested with fakes
+- **Codex's unmetered sessions** (ADR 0054). Tested with fakes only (a
+  fake ACP agent and the scripted harness). Its requests go to `OpenAI`,
+  not through the proxy: the effort dial is cleared for its sessions,
+  no request of theirs is recorded, and its model is left out of the
+  lease and of `--swap-models`. Whether Codex signs in and works under
+  the sandbox with `~/.codex` writable is untried. The sandbox's guard
+  keeps Codex's `config.toml` and `AGENTS.md` as they were when the run
+  started: an edit the user makes to one during the run is put back
+  after the next session, and logged as that session's.
+- **Waiting out Codex's usage limit** (ADR 0054). Tested with fakes
   only: an in-process fake ACP agent that answers a prompt or
-  `session/new` with an error, and the scripted harness on the virtual
-  clock. No profile tells a usage limit from other errors yet, so no
-  real run waits or blocks on one; Codex's profile comes in step 4.
-  Only an error the agent answers a prompt or `session/new` with is
-  read: a limit reported as a message, a stop reason or an error to
-  `initialize` is not, and the last blocks the run as a failed
-  harness. The reset is taken as the agent gives it, and the user's
-  own use of the same account shares the window with the run.
-- **Codex CLI as a role's harness** (ADR 0054, step 4). Built from the
+  `session/new` with an error, the fake adapter below, and the
+  scripted harness on the virtual clock, for every role. No real run
+  has waited or blocked on one. Only an error the adapter answers a
+  prompt or `session/new` with is read: a limit reported as a message,
+  a stop reason or an error to `initialize` is not, and the last blocks
+  the run as a failed harness. The reset is taken as the adapter gives
+  it, and the user's own use of the same account shares the window
+  with the run.
+- **Codex CLI as a role's harness** (ADR 0054). Built from the
   documentation of `@agentclientprotocol/codex-acp` 2.13.0 (2026-12-02,
   which bundles Codex ^0.172.0) and Codex's source at rust-v0.176.0,
   read on 2026-12-10, and tested with a fake adapter only: a shell
