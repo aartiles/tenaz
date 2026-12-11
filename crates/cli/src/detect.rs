@@ -35,7 +35,8 @@ pub fn agents() -> Vec<Agent> {
     HarnessKind::AGENTS
         .into_iter()
         .filter_map(|harness| {
-            let version = agent_version(harness, Path::new(harness.as_str())).ok()?;
+            let program = crate::commands::harness_bins::default_program(harness);
+            let version = agent_version(harness, Path::new(program)).ok()?;
             Some(Agent { harness, version })
         })
         .collect()
@@ -51,7 +52,8 @@ pub fn agent_version(harness: HarnessKind, bin: &Path) -> std::io::Result<String
         | HarnessKind::OpenCode
         | HarnessKind::Qwen
         | HarnessKind::Dsh
-        | HarnessKind::Acp => tenaz_acp::agent_version(bin),
+        | HarnessKind::Acp
+        | HarnessKind::Codex => tenaz_acp::agent_version(bin),
     }
 }
 

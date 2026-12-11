@@ -14,10 +14,13 @@ mod paused_continuation;
 mod preflight;
 mod private_removed;
 mod prompt_fit;
+mod quota;
 mod reopen;
 mod review_retry;
+mod role_harnesses;
 mod role_models;
 mod scripted_run;
+mod sign_in;
 mod stop_grace;
 mod swap;
 
@@ -77,6 +80,7 @@ fn try_fake_project(
         role_models: BTreeMap::new(),
         role_thinking: BTreeMap::new(),
         endpoints: crate::endpoints::Endpoints::default(),
+        role_harnesses: std::collections::BTreeMap::new(),
     };
     let templates = shipped_templates();
     let options = InitOptions {
@@ -114,6 +118,7 @@ fn deps(
         cache_report: None,
         endpoint: None,
         endpoint_check: None,
+        sign_in: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
 }
@@ -160,12 +165,12 @@ async fn try_run(
     options: RunOptions,
 ) -> Result<(), super::RunError> {
     let mut runner = Runner::open(project.clone(), deps, stop).unwrap();
-    runner
-        .run(RunOptions {
-            runner_version: "test".into(),
-            ..options
-        })
-        .await
+    // Boxed, so that a scenario's own future stays small.
+    Box::pin(runner.run(RunOptions {
+        runner_version: "test".into(),
+        ..options
+    }))
+    .await
 }
 
 /// The virtual clock, except that a wait as long as [`ENGINE_WAIT`] stops
@@ -179,8 +184,8 @@ struct StopOnEngineWait {
 
 #[async_trait]
 impl Clock for StopOnEngineWait {
-    fn now_rfc3339(&self) -> String {
-        self.clock.now_rfc3339()
+    fn now(&self) -> time::OffsetDateTime {
+        self.clock.now()
     }
 
     fn monotonic_ms(&self) -> u64 {
@@ -267,8 +272,8 @@ struct StopOnWait {
 
 #[async_trait]
 impl Clock for StopOnWait {
-    fn now_rfc3339(&self) -> String {
-        self.clock.now_rfc3339()
+    fn now(&self) -> time::OffsetDateTime {
+        self.clock.now()
     }
 
     fn monotonic_ms(&self) -> u64 {

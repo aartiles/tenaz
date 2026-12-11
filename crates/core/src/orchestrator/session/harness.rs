@@ -5,14 +5,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::ledger::ServedBy;
 use crate::metrics::RequestRecord;
 use crate::novelty::command_words;
 use crate::orchestrator::phases::{AttemptFailure, PlannerSession, error_list};
 use crate::orchestrator::{RunError, Runner};
-use crate::ports::{Clock, PermissionDecision, Session, SessionModel, SessionSpec};
+use crate::ports::{Clock, HarnessError, PermissionDecision, Session, SessionModel, SessionSpec};
 use crate::project::conflict_path;
 use crate::role::Role;
-use crate::session::{SessionEvent, SessionMetrics};
+use crate::session::{SessionEvent, SessionMetrics, UsageLimit};
 use crate::task::TaskId;
 use crate::util::clip;
 use crate::verify::retarget;
@@ -38,6 +39,8 @@ pub(crate) const OUTPUT_LIMIT: &str = "the reply reached the output limit while 
 /// One run of the harness.
 pub(crate) struct HarnessRun<'a> {
     pub label: &'a str,
+    /// The role the session plays; `None` for the preflight.
+    pub role: Option<Role>,
     /// Sent one after another (the preflight sends several).
     pub prompts: &'a [String],
     pub cwd: PathBuf,
@@ -130,12 +133,48 @@ impl Runner {
         };
         SessionSpec {
             label: label.to_owned(),
+            role: run.role,
             cwd: run.cwd.clone(),
             persist_dir: run.persist.then(|| private.join("sessions")),
             raw_log: log("rpc.jsonl"),
             thinking_log: log("thinking.md"),
             stderr_log: log("stderr.log"),
             model: run.model.clone(),
+        }
+    }
+
+    /// What a harness that could not open the session of `run` does to
+    /// the run: a role's own harness blocks it, so it can be fixed and
+    /// resumed (ADR 0054); the run's harness ends it, as it did before.
+    fn open_failed(&self, run: &HarnessRun<'_>, error: HarnessError) -> RunError {
+        let own = run
+            .role
+            .and_then(|role| self.ledger.config.own_harness(role));
+        match own {
+            Some(kind) => {
+                RunError::HarnessFailed(format!("{kind} could not open {}: {error}", run.label))
+            }
+            None => error.into(),
+        }
+    }
+
+    /// The metrics of `run`, refused at `limit` before it started: those of
+    /// a session that reached it at once, with the same stop and event.
+    fn refused_for(&self, limit: UsageLimit, run: &HarnessRun<'_>) -> SessionMetrics {
+        let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
+        watchdog.handle(&SessionEvent::QuotaExhausted { limit }, 0, String::new);
+        watchdog.finish(None, 0);
+        watchdog.into_metrics()
+    }
+
+    /// What serves `run`'s requests, for its records: an unmetered agent's
+    /// are none of the engine's (ADR 0054).
+    fn served(&self, run: &HarnessRun<'_>) -> Served {
+        let served_by = run.role.map(|role| self.ledger.config.served_by(role));
+        match (served_by, &run.endpoint) {
+            (Some(ServedBy::Agent(_)), _) => Served::Agent,
+            (_, Some(name)) => Served::Endpoint(name.clone()),
+            (_, None) => Served::Engine(self.deps.engine_metrics.clone()),
         }
     }
 
@@ -154,7 +193,15 @@ impl Runner {
             .endpoint
             .as_ref()
             .map(|dial| dial.name(run.endpoint.clone()));
-        let session = self.deps.harness.open(spec).await?;
+        let session = match self.deps.harness.open(spec).await {
+            Ok(session) => session,
+            // No session to run: a role's limit is recorded as if it
+            // ended one, so the run waits it out (ADR 0054).
+            Err(HarnessError::UsageLimit(limit)) if run.role.is_some() => {
+                return Ok((self.refused_for(limit, &run), Vec::new()));
+            }
+            Err(error) => return Err(self.open_failed(&run, error)),
+        };
         let mut watchdog = Watchdog::new(self.params.clone(), run.watch);
         if run.watch.is_some_and(|w| w.idle) {
             watchdog.set_fingerprint(self.deps.vcs.worktree_fingerprint().ok());
@@ -167,10 +214,7 @@ impl Runner {
         let recorder = RequestRecorder::start(
             run.label,
             run.persist.then(|| self.project.clone()),
-            match run.endpoint.clone() {
-                Some(name) => Served::Endpoint(name),
-                None => Served::Engine(self.deps.engine_metrics.clone()),
-            },
+            self.served(&run),
             clock.clone(),
         );
         let mut session = SessionLoop {
@@ -727,12 +771,14 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::MessageEnd { .. } => "message_end",
         SessionEvent::TurnEnd => "turn_end",
         SessionEvent::LateText { .. } => "late_text",
+        SessionEvent::ContextUsed { .. } => "context_used",
         SessionEvent::CompactionStart { .. } => "compaction_start",
         SessionEvent::CompactionRefused => "compaction_refused",
         SessionEvent::OutputLimitLowered { .. } => "output_limit_lowered",
         SessionEvent::PermissionRequest { .. } => "permission_request",
         SessionEvent::Settled { .. } => "settled",
         SessionEvent::Exited { .. } => "exited",
+        SessionEvent::QuotaExhausted { .. } => "quota_exhausted",
     }
 }
 

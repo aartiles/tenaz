@@ -37,6 +37,7 @@ fn harness(agent: &std::path::Path, env: Vec<(String, String)>) -> AcpHarness {
 fn spec(cwd: &std::path::Path) -> SessionSpec {
     SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: cwd.to_path_buf(),
         persist_dir: None,
         raw_log: None,

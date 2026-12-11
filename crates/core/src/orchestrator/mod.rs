@@ -12,6 +12,7 @@ mod sampler;
 #[cfg(test)]
 mod scenarios;
 mod session;
+mod sign_in_check;
 mod status;
 
 use std::io;
@@ -74,6 +75,9 @@ pub struct Deps {
     /// Asks the run's other endpoints for their models with their keys
     /// (ADR 0049); `None` checks none.
     pub endpoint_check: Option<Arc<dyn crate::ports::EndpointCheck>>,
+    /// Asks each subscription agent's CLI how the user is signed in
+    /// (ADR 0054); `None` asks none.
+    pub sign_in: Option<Arc<dyn crate::ports::SignInCheck>>,
     /// Where sessions may write, checked in a run without the sandbox
     /// (ADR 0008); `None` checks nothing.
     pub write_scope: Option<crate::write_scope::WriteScope>,
@@ -104,6 +108,10 @@ pub enum RunError {
     /// the run blocks.
     #[error("harness failed: {0}")]
     HarnessFailed(String),
+    /// A subscription agent reached its usage limit and the run does not
+    /// wait for it to reset (ADR 0054): the run blocks.
+    #[error("quota exhausted: {0}")]
+    QuotaExhausted(String),
     /// A session's prompt cannot fit its model's window: the run blocks.
     #[error("prompt too large: {0}")]
     PromptTooLarge(String),
@@ -331,9 +339,11 @@ impl Runner {
         self.serving_after(load_error).await
     }
 
-    /// Before the first session of a `tenaz run`: the engine serves the
-    /// run's models, and each other endpoint those of its roles (ADR 0049).
+    /// Before the first session of a `tenaz run`: each subscription agent
+    /// is signed in (ADR 0054), the engine serves the run's models, and
+    /// each other endpoint those of its roles (ADR 0049).
     async fn servers_ready(&self) -> Result<(), RunError> {
+        self.agents_signed_in().await?;
         self.engine_ready().await?;
         self.endpoints_ready().await
     }
@@ -673,6 +683,9 @@ impl Runner {
             )),
             Err(RunError::HarnessFailed(reason)) => self.block(&format!(
                 "harness failed: {reason}. Fix the harness, then run with --resume"
+            )),
+            Err(RunError::QuotaExhausted(reason)) => self.block(&format!(
+                "quota exhausted: {reason}. Once the agent's usage limit resets, run with --resume"
             )),
             Err(error @ RunError::PromptTooLarge(_)) => self.block(&error.to_string()),
             // The ledger is the other run's now: say why, but do not save.

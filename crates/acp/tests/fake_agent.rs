@@ -21,10 +21,15 @@ use tenaz_acp::fx::{FxAgent, FxLaunch, FxSettings};
 use tenaz_acp::opencode::{OpenCodeAgent, OpenCodeConfig, OpenCodeLaunch};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
 use tenaz_acp::{AcpHarness, EngineObservation, McpEndpoint};
+use tenaz_adapters::testing::within;
+use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::{
     Harness, HarnessError, HarnessInfo, PermissionDecision, SessionModel, SessionSpec,
 };
 use tenaz_core::session::{SessionEvent, StopReason as CoreStop, Usage};
+
+/// The context the fake agent reports in its `usage_update`.
+const CONTEXT_USED: u64 = 8060;
 
 /// A steer prompt as the fake agent received it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -151,7 +156,7 @@ fn fake_agent(
                         let allowed = matches!(answer.outcome, RequestPermissionOutcome::Selected(ref s) if s.option_id.to_string() == "allow_once");
                         notify(&cx, SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(ToolCallId::new("c1"), ToolCallUpdateFields::new().status(if allowed { ToolCallStatus::Completed } else { ToolCallStatus::Failed }).content(vec![ContentBlock::Text(TextContent::new("/out/cat.png")).into()]))))?;
                         notify(&cx, SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new("done")))))?;
-                        notify(&cx, SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)))?;
+                        notify(&cx, SessionUpdate::UsageUpdate(UsageUpdate::new(CONTEXT_USED, 131072)))?;
                         finish(responder, StopReason::EndTurn)
                     }
                 })?;
@@ -177,6 +182,7 @@ fn harness_with(seen: Arc<Mutex<Seen>>, steering: bool) -> AcpHarness {
 fn spec(dir: &Path) -> SessionSpec {
     SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.to_path_buf(),
         persist_dir: None,
         raw_log: Some(dir.join("raw.jsonl")),
@@ -200,7 +206,7 @@ async fn drain(
 ) -> Vec<SessionEvent> {
     let mut events = Vec::new();
     loop {
-        let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+        let Some(event) = within(Duration::from_secs(10), session.next_event())
             .await
             .expect("event within 10 s")
         else {
@@ -270,7 +276,7 @@ async fn a_prompt_with_a_tool_call_and_permission_round_trips() {
         matches!(&events[4], SessionEvent::ToolCallEnd { result_text, is_error: false, .. } if result_text == "/out/cat.png")
     );
     assert!(
-        matches!(&events[5], SessionEvent::MessageEnd { usage, stop_reason: CoreStop::Stop, thinking_chars: 8, text, .. } if text == "done" && usage.input == 8060)
+        matches!(&events[5], SessionEvent::MessageEnd { usage, stop_reason: CoreStop::Stop, thinking_chars: 8, text, .. } if text == "done" && usage.input == CONTEXT_USED)
     );
     assert_eq!(events[7], SessionEvent::Settled { aborted: false });
     let exit = session.close(Duration::from_secs(5)).await;
@@ -311,7 +317,7 @@ async fn abort_cancels_the_running_prompt() {
     session.prompt("loop").await.unwrap();
     let mut calls = 0;
     let mut settled = None;
-    while let Some(event) = tokio::time::timeout(Duration::from_secs(10), session.next_event())
+    while let Some(event) = within(Duration::from_secs(10), session.next_event())
         .await
         .unwrap()
     {
@@ -414,6 +420,47 @@ async fn proxy_observations_become_per_request_turns() {
     session.close(Duration::from_secs(5)).await;
 }
 
+/// A subscription agent talks to its vendor's backend, past the proxy
+/// (ADR 0054): what the proxy sees is not its, and its own figure is its
+/// context, with a zero `usage`.
+#[tokio::test]
+async fn a_subscription_agent_reports_its_context_and_spends_nothing() {
+    let seen = Arc::new(Mutex::new(Seen::default()));
+    let dir = tempfile::tempdir().unwrap();
+    let (feed, _keep) = tokio::sync::broadcast::channel(16);
+    let harness = harness(seen)
+        .with_observations(feed.clone())
+        .metered_as(HarnessKind::Codex);
+    let mut session = harness.open(spec(dir.path())).await.unwrap();
+    assert_eq!(feed.receiver_count(), 1, "only the test's own receiver");
+    session.prompt("render a cat").await.unwrap();
+    // Another session's request: the subscription agent's session has no
+    // feed to take it.
+    feed.send(EngineObservation::Completed {
+        usage: Usage {
+            input: 100,
+            ..Default::default()
+        },
+        stop_reason: CoreStop::Stop,
+        server: None,
+        sent: None,
+    })
+    .unwrap();
+    let events = drain(&mut session, PermissionDecision::Allow).await;
+    let ends: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, SessionEvent::MessageEnd { .. }))
+        .collect();
+    assert_eq!(ends.len(), 1, "{events:?}");
+    assert!(
+        matches!(ends[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
+    );
+    assert!(events.contains(&SessionEvent::ContextUsed {
+        tokens: CONTEXT_USED
+    }));
+    session.close(Duration::from_secs(5)).await;
+}
+
 /// The proxy's refusal of the agent's compaction request reaches the
 /// watchdog as its own event, not as a reply.
 #[tokio::test]
@@ -453,9 +500,7 @@ async fn loop_with_steer(
     let mut calls = 0;
     let mut settled = Vec::new();
     loop {
-        let Ok(Some(event)) =
-            tokio::time::timeout(Duration::from_secs(10), session.next_event()).await
-        else {
+        let Some(Some(event)) = within(Duration::from_secs(10), session.next_event()).await else {
             break;
         };
         match event {

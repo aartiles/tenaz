@@ -1,0 +1,4 @@
+initialize	{"jsonrpc":"2.0","id":ID,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}},"authMethods":[{"id":"chat-gpt","name":"Log in with ChatGPT"},{"id":"api-key","name":"Use OpenAI API key"}],"agentInfo":{"name":"codex-acp","version":"2.13.0"}}}
+session/new	{"jsonrpc":"2.0","id":ID,"result":{"sessionId":"019b0f7e-codex"}}
+session/prompt	{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"019b0f7e-codex","update":{"sessionUpdate":"usage_update","used":31200,"size":400000}}}
+session/prompt	{"jsonrpc":"2.0","id":ID,"error":{"code":-32003,"message":"You’ve hit your usage limit. Try again at 6:30 PM.","data":{"poolId":"chatgpt-plus","meterId":"codex-5h","resetsAt":"2026-12-10T18:30:00Z"}}}

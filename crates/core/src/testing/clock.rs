@@ -38,10 +38,8 @@ impl VirtualClock {
 
 #[async_trait]
 impl Clock for VirtualClock {
-    fn now_rfc3339(&self) -> String {
-        (self.wall + self.started.elapsed())
-            .format(&time::format_description::well_known::Rfc3339)
-            .unwrap_or_default()
+    fn now(&self) -> OffsetDateTime {
+        self.wall + self.started.elapsed()
     }
 
     fn monotonic_ms(&self) -> u64 {
@@ -57,17 +55,13 @@ impl Clock for VirtualClock {
 mod tests {
     use super::*;
 
-    fn parse(rfc3339: &str) -> OffsetDateTime {
-        OffsetDateTime::parse(rfc3339, &time::format_description::well_known::Rfc3339).unwrap()
-    }
-
     #[tokio::test(start_paused = true)]
     async fn wall_time_moves_with_the_waits() {
         let clock = VirtualClock::new();
-        let before = parse(&clock.now_rfc3339());
+        let before = clock.now();
         clock.sleep(Duration::from_secs(3600)).await;
         assert_eq!(clock.monotonic_ms(), 3_600_000);
-        let after = parse(&clock.now_rfc3339());
+        let after = clock.now();
         assert_eq!(after - before, time::Duration::hours(1));
     }
 

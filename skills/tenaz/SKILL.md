@@ -96,6 +96,29 @@ API, and it charges for every session: ask the user before using it. One
 run has reviewed with Haiku 5.5 on Anthropic's API; no other cloud API
 has been tried (ADR 0049).
 
+`--harness-for ROLE=HARNESS` (repeatable, one role each) runs one role
+in another agent than `--harness`, for example `--harness pi
+--harness-for reviewer=opencode`; give its executable with its own
+`--*-bin` flag when it is not on PATH. Not `fake`, not the run's own
+agent. When that agent cannot open a session the run blocks: fix it and
+`tenaz run --resume`. Tried in real runs with Codex only; another kind
+only with the scripted harness (ADR 0054).
+`--harness-for ROLE=codex` runs that role in OpenAI's Codex CLI on the
+user's own ChatGPT subscription: it needs `--model-for ROLE=<Codex model
+id>` and `--context-window-for ROLE=N`, no `--endpoint-for`, and at least
+one role left on the local model. Setup the user does themselves: `npm
+install -g @openai/codex @agentclientprotocol/codex-acp` (or
+`--codex-bin PATH` for the adapter; `codex` must be on PATH) and `codex
+login`; never sign in for them or read `~/.codex`. `tenaz run`
+stops before any session unless `codex login status` says ChatGPT:
+the fix is the user's `codex login`. Its sessions
+are unmetered and send the project's code to OpenAI: ask the user
+first. Three real runs so far (ADR 0054; see docs/COMPATIBILITY.md).
+A run blocked as `quota exhausted` hit an agent's usage limit that gave
+no reset, or whose waits for one session would pass `quotaWaitMaxSec`
+(default 21600 s, the reset plus a minute each):
+`tenaz run --resume` once it resets.
+
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role
 its own, for example `--thinking-for reviewer=high --thinking-for

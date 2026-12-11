@@ -580,7 +580,7 @@ fn chat(last: &serde_json::Value) -> serde_json::Value {
 
 /// A proxy in front of a fake engine that refuses requests opening with
 /// `opening`, and the events it reports.
-async fn refusing_proxy(opening: &str) -> (ProxyHandle, Arc<Mutex<Vec<ProxyEvent>>>) {
+async fn refusing_proxy(openings: &[&str]) -> (ProxyHandle, Arc<Mutex<Vec<ProxyEvent>>>) {
     let upstream = fake_engine().await;
     let events: Arc<Mutex<Vec<ProxyEvent>>> = Arc::new(Mutex::new(Vec::new()));
     let sink = events.clone();
@@ -590,7 +590,7 @@ async fn refusing_proxy(opening: &str) -> (ProxyHandle, Arc<Mutex<Vec<ProxyEvent
         Gate::new(),
         Arc::new(move |e| sink.lock().unwrap().push(e)),
     );
-    proxy.compaction_prompt_opening = Some(opening.to_owned());
+    proxy.compaction_prompt_openings = openings.iter().map(|o| (*o).to_owned()).collect();
     let handle = Arc::new(proxy)
         .start("127.0.0.1:0".parse().unwrap())
         .await
@@ -603,7 +603,8 @@ async fn refusing_proxy(opening: &str) -> (ProxyHandle, Arc<Mutex<Vec<ProxyEvent
 /// passes.
 #[tokio::test]
 async fn refuses_the_harness_compaction_request() {
-    let (handle, events) = refusing_proxy(COMPACTION_OPENING).await;
+    // A run with dsh for a role refuses both agents' requests (ADR 0054).
+    let (handle, events) = refusing_proxy(&[DSH_COMPACTION_OPENING, COMPACTION_OPENING]).await;
     let client = reqwest::Client::new();
     let url = format!("{}/chat/completions", handle.base_url());
     let summarize = chat(&serde_json::json!([
@@ -666,7 +667,7 @@ fn dsh_turn(text: &str) -> serde_json::Value {
 /// the prompt passes.
 #[tokio::test]
 async fn refuses_dsh_s_compaction_request() {
-    let (handle, events) = refusing_proxy(DSH_COMPACTION_OPENING).await;
+    let (handle, events) = refusing_proxy(&[COMPACTION_OPENING, DSH_COMPACTION_OPENING]).await;
     let client = reqwest::Client::new();
     let url = format!("{}/chat/completions", handle.base_url());
     let summarize = dsh_turn(&format!(

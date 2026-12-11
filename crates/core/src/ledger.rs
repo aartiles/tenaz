@@ -107,7 +107,7 @@ impl std::fmt::Display for Phase {
 }
 
 /// The agent harness a run is pinned to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessKind {
     /// fx over ACP.
@@ -124,6 +124,9 @@ pub enum HarnessKind {
     Acp,
     /// The scripted harness, which needs no agent and no engine.
     Fake,
+    /// `OpenAI`'s Codex CLI over its ACP adapter, signed in by the user to
+    /// their subscription: a role's harness only (ADR 0054).
+    Codex,
 }
 
 impl HarnessKind {
@@ -132,12 +135,43 @@ impl HarnessKind {
     /// so a `dsh` on PATH is not taken for it.
     pub const AGENTS: [Self; 4] = [Self::Fx, Self::Pi, Self::OpenCode, Self::Qwen];
 
+    /// Every kind: the names an unknown `--harness-for` value is told of,
+    /// in this order. Parsing does not use it.
+    pub const ALL: [Self; 8] = [
+        Self::Fx,
+        Self::Pi,
+        Self::OpenCode,
+        Self::Qwen,
+        Self::Dsh,
+        Self::Acp,
+        Self::Fake,
+        Self::Codex,
+    ];
+
+    /// Whether the agent talks to its vendor's own backend with the
+    /// user's sign-in to a subscription (ADR 0054): it runs one role, never
+    /// a whole run, and the proxy sees none of its requests, so its
+    /// sessions are unmetered. Such a kind must be an ACP agent built by
+    /// `tenaz_acp::agent::harness`, which runs it unmetered too.
+    pub fn is_subscription(self) -> bool {
+        match self {
+            Self::Codex => true,
+            Self::Fx
+            | Self::Pi
+            | Self::OpenCode
+            | Self::Qwen
+            | Self::Dsh
+            | Self::Acp
+            | Self::Fake => false,
+        }
+    }
+
     /// Whether the agent is given the user's own MCP servers (ADR 0032):
     /// Pi runs with `--no-mcp` and dsh is given no MCP server.
     pub fn takes_mcp_servers(self) -> bool {
         match self {
             Self::Pi | Self::Dsh => false,
-            Self::Fx | Self::OpenCode | Self::Qwen | Self::Acp | Self::Fake => true,
+            Self::Fx | Self::OpenCode | Self::Qwen | Self::Acp | Self::Fake | Self::Codex => true,
         }
     }
 
@@ -150,7 +184,22 @@ impl HarnessKind {
             Self::Dsh => "dsh",
             Self::Acp => "acp",
             Self::Fake => "fake",
+            Self::Codex => "codex",
         }
+    }
+}
+
+/// The kind `as_str` names.
+impl std::str::FromStr for HarnessKind {
+    type Err = ();
+
+    /// The kind `name` names in `run.json`, read as serde reads it, so
+    /// every kind is known without a list to keep.
+    fn from_str(name: &str) -> Result<Self, ()> {
+        use serde::de::IntoDeserializer as _;
+        let name: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+            name.into_deserializer();
+        Self::deserialize(name).map_err(|_| ())
     }
 }
 
@@ -201,6 +250,11 @@ pub struct Launch {
     /// Arguments that put the generic agent (`--harness acp`) in ACP mode.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp_args: Option<Vec<String>>,
+    /// The executables of the harnesses that run a role instead of the
+    /// run's (ADR 0054), by kind; a kind missing here is its default
+    /// program on `PATH` (for Codex, `codex-acp`).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness_bins: BTreeMap<HarnessKind, String>,
     /// `ComfyUI` base URL; enables the image tool.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comfyui: Option<String>,
@@ -600,6 +654,20 @@ impl Ledger {
     }
 }
 
+/// What a session record without `metered` means: the session is metered.
+fn metered() -> bool {
+    true
+}
+
+/// Whether `metered` is the default, which is not written.
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes the field by reference"
+)]
+fn is_metered(metered: &bool) -> bool {
+    *metered
+}
+
 /// The session's journal record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -613,6 +681,15 @@ pub struct SessionRecord {
     /// engine (ADR 0049): the proxy sent the session's requests there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// The harness the session ran in, when not the run's (ADR 0054).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<HarnessKind>,
+    /// `false` when its harness is an agent that talks to its vendor's
+    /// own backend: its `usage` is zero, not the tokens it spent, and
+    /// `context_peak` is the agent's own report (ADR 0054). Written only
+    /// when `false`.
+    #[serde(default = "metered", skip_serializing_if = "is_metered")]
+    pub metered: bool,
     pub task: Option<TaskId>,
     pub attempt: Option<u32>,
     pub ok: bool,
@@ -772,6 +849,16 @@ pub enum JournalRecord {
         /// it).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         cause: Option<String>,
+    },
+    /// A session's agent reached its usage limit, and the run waits
+    /// `wait_s` seconds, past the reset at `resets_at` (RFC 3339, UTC),
+    /// before it reruns the session (ADR 0054). `harness` is the kind.
+    QuotaWait {
+        label: String,
+        role: Role,
+        harness: HarnessKind,
+        resets_at: String,
+        wait_s: u64,
     },
     SkillChanged {
         skill: String,
@@ -980,6 +1067,35 @@ mod tests {
     use super::*;
     use crate::role_models::RoleModel;
 
+    /// A kind's name, as `run.json` and `--harness-for` write it, reads
+    /// back as that kind; another name is none.
+    #[test]
+    fn every_harness_kind_reads_back_from_its_name() {
+        for kind in HarnessKind::ALL {
+            assert_eq!(kind.as_str().parse(), Ok(kind));
+        }
+        assert_eq!("claude".parse::<HarnessKind>(), Err(()));
+    }
+
+    /// `ALL` lists every kind once, in order: a new kind fails to compile
+    /// here until it is given the next place, which `LAST` then names.
+    #[test]
+    fn all_lists_every_harness_kind_once() {
+        const LAST: usize = 7;
+        let place = |kind: HarnessKind| match kind {
+            HarnessKind::Fx => 0,
+            HarnessKind::Pi => 1,
+            HarnessKind::OpenCode => 2,
+            HarnessKind::Qwen => 3,
+            HarnessKind::Dsh => 4,
+            HarnessKind::Acp => 5,
+            HarnessKind::Fake => 6,
+            HarnessKind::Codex => LAST,
+        };
+        let places: Vec<usize> = HarnessKind::ALL.into_iter().map(place).collect();
+        assert_eq!(places, (0..=LAST).collect::<Vec<_>>());
+    }
+
     #[test]
     fn swapping_needs_a_model_map_and_the_load_api() {
         let refused = |engine, role_models| swap_refusal(engine, true, role_models);
@@ -1032,6 +1148,7 @@ mod tests {
             (HarnessKind::Dsh, "dsh"),
             (HarnessKind::Acp, "acp"),
             (HarnessKind::Fake, "fake"),
+            (HarnessKind::Codex, "codex"),
         ] {
             assert_eq!(serde_json::json!(kind), name);
             assert_eq!(
@@ -1039,7 +1156,7 @@ mod tests {
                 kind
             );
         }
-        assert!(serde_json::from_str::<HarnessKind>("\"codex\"").is_err());
+        assert!(serde_json::from_str::<HarnessKind>("\"claude\"").is_err());
     }
 
     #[test]
@@ -1095,6 +1212,7 @@ mod tests {
             role_models: BTreeMap::new(),
             role_thinking: BTreeMap::new(),
             endpoints: crate::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         }
     }
 

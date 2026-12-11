@@ -445,6 +445,7 @@ mod tests {
             .harness("1.4.0".into());
         let spec = SessionSpec {
             label: "001-builder-T001".into(),
+            role: None,
             cwd: cwd.to_path_buf(),
             persist_dir: None,
             raw_log: None,

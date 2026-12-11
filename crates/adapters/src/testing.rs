@@ -33,6 +33,20 @@ pub fn write_executable(path: &Path, text: &str) {
 /// only waiting to be reaped (`kill -0` still succeeds on one of those).
 /// A number, so that a pid a test failed to read cannot count as gone.
 pub fn gone_within(pid: u32, limit: std::time::Duration) -> bool {
+    state_within(pid, limit, |state| {
+        state.is_empty() || state.starts_with('Z')
+    })
+}
+
+/// Whether process `pid` has been reaped within `limit`: gone, not even a
+/// zombie.
+pub fn reaped_within(pid: u32, limit: std::time::Duration) -> bool {
+    state_within(pid, limit, str::is_empty)
+}
+
+/// Whether `ps`'s state of process `pid` (empty once it is reaped) is
+/// `done` within `limit`.
+fn state_within(pid: u32, limit: std::time::Duration, done: impl Fn(&str) -> bool) -> bool {
     let pid = pid.to_string();
     let started = std::time::Instant::now();
     loop {
@@ -41,13 +55,47 @@ pub fn gone_within(pid: u32, limit: std::time::Duration) -> bool {
             .output()
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
             .expect("ps runs");
-        if state.is_empty() || state.starts_with('Z') {
+        if done(&state) {
             return true;
         }
         if started.elapsed() >= limit {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Shell lines that start `sleep 30` in a session of its own that keeps
+/// the caller's output open, as a daemon a CLI starts may, and wait until
+/// its pid is a line in `pidfile`, written once it has left the caller's
+/// process group. They exit 1 after about 5 s if it never does.
+pub fn detached_sleep_keeping_output(pidfile: &Path) -> String {
+    let pidfile = pidfile.display();
+    format!(
+        "perl -MPOSIX -e 'POSIX::setsid() or die; open my $f, \">\", shift or die; print $f \"$$\\n\"; close $f; exec @ARGV' '{pidfile}' sleep 30 &\n\
+         tries=0; while [ ! -s '{pidfile}' ]; do tries=$((tries+1)); [ $tries -gt 500 ] && {{ echo 'the sleep did not detach' >&2; exit 1; }}; sleep 0.01; done\n"
+    )
+}
+
+/// Waits up to `limit` for `future`; a stall of the test process uses up
+/// at most a twentieth of it. `None` if it did not end.
+///
+/// `tokio::time::timeout` counts all the time that passes. When the whole
+/// test process stalls for longer than its limit (swapped out, or
+/// stopped), the deadline has passed when it runs again, before another
+/// thread has told the future what happened during the stall: a child's
+/// exit or the end of its output, which `async-process` learns on threads
+/// of its own. The test then fails though nothing hung. Here the limit is
+/// a [`stall_tolerant_sleep`](crate::process::stall_tolerant_sleep), and
+/// the future wins when both are ready. The sleep is out of tokio's coop
+/// budget, as `timeout`'s is, so a future that spends the budget on every
+/// poll is still given up on.
+pub async fn within<F: Future>(limit: std::time::Duration, future: F) -> Option<F::Output> {
+    let limit = tokio::task::unconstrained(crate::process::stall_tolerant_sleep(limit));
+    tokio::select! {
+        biased;
+        output = future => Some(output),
+        () = limit => None,
     }
 }
 
@@ -200,5 +248,50 @@ mod tests {
         assert!(ps("pid", &group).is_empty(), "the group's leader runs");
         let parent = ps("comm", &ps("ppid", &pid));
         assert!(!parent.ends_with("perl"), "the sleep was not adopted");
+    }
+
+    /// A stall: the clock passes the limit three times over while the
+    /// future is not polled, and it is woken only after that, as a child's
+    /// exit is once `async-process`'s thread runs again. Polled by hand, so
+    /// that each step happens in this order. `tokio::time::timeout` gives
+    /// up at the second poll.
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_longer_than_the_limit_does_not_use_it_up() {
+        use std::task::{Context, Poll, Waker};
+        let limit = std::time::Duration::from_millis(200);
+        let (exit, exited) = tokio::sync::oneshot::channel::<()>();
+        let mut waiting = std::pin::pin!(within(limit, exited));
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(waiting.as_mut().poll(&mut cx).is_pending());
+        tokio::time::advance(limit * 3).await;
+        assert!(
+            waiting.as_mut().poll(&mut cx).is_pending(),
+            "within gave up during the stall"
+        );
+        // The stall used up one of the steps. All but the last of the
+        // rest pass, and the exit comes in the last one.
+        let slices = crate::process::STALL_SLICES;
+        for _ in 0..slices - 2 {
+            tokio::time::advance(limit / slices).await;
+            assert!(
+                waiting.as_mut().poll(&mut cx).is_pending(),
+                "the stall used up more than a step"
+            );
+        }
+        exit.send(()).unwrap();
+        assert_eq!(waiting.as_mut().poll(&mut cx), Poll::Ready(Some(Ok(()))));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_future_that_never_ends_is_given_up_on_at_the_limit() {
+        let limit = std::time::Duration::from_millis(200);
+        // 200 ms splits into whole-millisecond slices (`STALL_SLICES` of
+        // them), so the paused clock stops exactly at the limit.
+        let start = tokio::time::Instant::now();
+        let given_up = tokio::time::timeout(limit * 2, within(limit, std::future::pending::<()>()))
+            .await
+            .expect("within gave up by twice its limit");
+        assert_eq!(given_up, None);
+        assert_eq!(start.elapsed(), limit);
     }
 }

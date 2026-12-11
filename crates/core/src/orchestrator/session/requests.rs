@@ -36,6 +36,9 @@ pub(super) enum Served {
     /// Another endpoint (ADR 0049), by name: the engine never sees its
     /// requests, so its counters say nothing of them.
     Endpoint(String),
+    /// An unmetered agent (ADR 0054): its requests go to its vendor, and
+    /// the one figure it gives is no request, so none is recorded.
+    Agent,
 }
 
 /// Records requests off the session loop: reading the engine's counters may
@@ -54,12 +57,16 @@ impl RequestRecorder {
         served: Served,
         clock: Arc<dyn Clock>,
     ) -> Self {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RequestInput>();
-        let label = label.to_owned();
         let (source, endpoint) = match served {
             Served::Engine(source) => (source, None),
             Served::Endpoint(name) => (None, Some(name)),
+            Served::Agent => {
+                let task = tokio::spawn(async { Vec::new() });
+                return Self { tx: None, task };
+            }
         };
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<RequestInput>();
+        let label = label.to_owned();
         let task = tokio::spawn(async move {
             let mut engine = match source {
                 Some(source) => Some(EngineWatch::start(source, clock).await),
@@ -285,6 +292,30 @@ mod tests {
         engine.before = None;
         assert_eq!(engine.delta().await, None);
         assert_eq!(engine.before, None);
+    }
+
+    /// An unmetered agent's turn is no request: none is recorded, nor
+    /// written to `requests.jsonl` (ADR 0054).
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_s_turn_is_no_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let project = Project::new(dir.path());
+        let clock: Arc<dyn Clock> = Arc::new(VirtualClock::new());
+        let recorder =
+            RequestRecorder::start("002-reviewer", Some(project.clone()), Served::Agent, clock);
+        recorder.record(RequestInput {
+            usage: Usage::default(),
+            stop_reason: StopReason::Stop,
+            server: None,
+            sent: None,
+            timing: ClientTiming {
+                turn_started: None,
+                first_token: None,
+                now: 0,
+            },
+        });
+        assert!(recorder.finish().await.is_empty());
+        assert_eq!(project.read_private_if(REQUESTS), None);
     }
 
     /// Pi reports reasoning per message; the request row keeps it, and rows

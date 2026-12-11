@@ -66,7 +66,7 @@ pub enum ProxyEvent {
     EngineError { request: u64, message: String },
     /// The harness asked the engine to summarize its conversation, and the
     /// proxy refused instead of forwarding it (see
-    /// [`crate::Proxy::compaction_prompt_opening`]).
+    /// [`crate::Proxy::compaction_prompt_openings`]).
     CompactionRefused { request: u64 },
     /// The engine refused the request for its output limit and named the
     /// one it had room for ([`tenaz_core::session::fitting_output_limit`]):

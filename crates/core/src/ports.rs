@@ -11,7 +11,8 @@ use thiserror::Error;
 use crate::leftover::ProcessRow;
 use crate::memory::MemoryReading;
 use crate::metrics::EngineCounters;
-use crate::session::SessionEvent;
+use crate::role::Role;
+use crate::session::{SessionEvent, UsageLimit};
 use crate::verify::RawVerifyOutput;
 
 // ---------- harness ----------
@@ -42,6 +43,10 @@ pub struct SessionModel {
 pub struct SessionSpec {
     /// `003-builder-T007`; names the raw logs.
     pub label: String,
+    /// The role the session plays; `None` for the preflight, which runs
+    /// in the run's harness. A role may run in a harness of its own
+    /// (ADR 0054).
+    pub role: Option<Role>,
     pub cwd: PathBuf,
     /// Where the harness may keep its own session state (`sessions` in the private folder).
     /// `None` asks for no persistence.
@@ -82,6 +87,10 @@ pub enum HarnessError {
     Protocol(String),
     #[error("the session is closed")]
     Closed,
+    /// The agent refused to open the session at its usage limit
+    /// (ADR 0054). The run waits it out as it does one that ends a prompt.
+    #[error("the agent is at its usage limit: {0}")]
+    UsageLimit(UsageLimit),
 }
 
 /// Opens sessions.
@@ -216,8 +225,12 @@ pub trait JobRunner: Send + Sync {
 /// Wall-clock and monotonic time, and sleeping.
 #[async_trait]
 pub trait Clock: Send + Sync {
-    /// RFC 3339 UTC, millisecond precision.
-    fn now_rfc3339(&self) -> String;
+    /// The wall-clock time.
+    fn now(&self) -> time::OffsetDateTime;
+    /// The wall-clock time as RFC 3339 UTC, millisecond precision.
+    fn now_rfc3339(&self) -> String {
+        crate::rfc3339::millis(self.now())
+    }
     fn monotonic_ms(&self) -> u64;
     async fn sleep(&self, duration: Duration);
 }
@@ -264,6 +277,20 @@ pub enum EndpointCheckError {
     /// It answered with no list of models.
     #[error("answered with no list of models ({0})")]
     NoList(String),
+}
+
+// ---------- subscription agents ----------
+
+/// Asks a subscription agent's own CLI how the user is signed in to it
+/// (ADR 0054), never signing in and never reading the credentials.
+#[async_trait]
+pub trait SignInCheck: Send + Sync {
+    /// How the user is signed in to the agent of `kind`; `Err` with why
+    /// its CLI could not say.
+    async fn sign_in(
+        &self,
+        kind: crate::ledger::HarnessKind,
+    ) -> Result<crate::sign_in::SignIn, crate::sign_in::SignInError>;
 }
 
 // ---------- engines under the lease ----------

@@ -16,6 +16,7 @@ mod paced;
 mod player;
 mod processes;
 mod replay;
+mod sign_in;
 mod vcs;
 pub mod vcs_contract;
 mod verify;
@@ -29,13 +30,14 @@ pub use clock::VirtualClock;
 pub use endpoints::ListedEndpoints;
 pub use harness::{
     Removed, Routing, ScriptedConflict, ScriptedFinal, ScriptedHarness, ScriptedJob,
-    ScriptedPassingConflict, ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
+    ScriptedPassingConflict, ScriptedQuota, ScriptedRemoval, ScriptedUnstartable, UNDECLARED,
 };
 pub use jobs::ScriptedJobs;
 pub use notifier::SilentNotifier;
 pub use player::{OUTSIDE, PI_MODEL_NOT_FOUND, VERIFY, fx_context_exceeded_exit};
 pub use processes::ScriptedProcesses;
 pub use replay::Replay;
+pub use sign_in::SignedIn;
 pub use vcs::SnapshotVcs;
 pub use vcs_contract::MakeVcs;
 pub use verify::ScriptedVerify;

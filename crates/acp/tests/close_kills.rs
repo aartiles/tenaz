@@ -44,6 +44,7 @@ async fn an_agent_that_outlives_its_close_is_killed() {
     );
     let spec = SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.path().to_path_buf(),
         persist_dir: None,
         raw_log: None,

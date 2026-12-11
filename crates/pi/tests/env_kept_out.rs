@@ -24,6 +24,7 @@ async fn a_session_s_agent_inherits_no_endpoint_key() {
         .harness("fake-pi 0.0.1".to_owned());
     let spec = SessionSpec {
         label: "001-builder-T001".into(),
+        role: None,
         cwd: dir.path().to_path_buf(),
         persist_dir: None,
         raw_log: None,

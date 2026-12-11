@@ -116,6 +116,7 @@ mod tests {
             role_models: BTreeMap::from([(Role::Reviewer, reviewer)]),
             role_thinking: BTreeMap::new(),
             endpoints: crate::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         }
     }
 

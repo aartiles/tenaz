@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use super::abort::Abort;
 use super::paced::PacedSender;
-use super::{ScriptedHarness, ScriptedJob};
-use crate::session::{SessionEvent, StopReason, Usage};
+use super::{ScriptedHarness, ScriptedJob, ScriptedQuota};
+use crate::role::Role;
+use crate::session::{SessionEvent, StopReason, Usage, UsageLimit};
 
 mod conflict;
 mod final_review;
@@ -314,32 +315,54 @@ impl Player {
         if self.answered_follow_up(prompt).await {
             return;
         }
-        let Some(role) = field(prompt, "Role").map(str::to_owned) else {
+        let Some(name) = field(prompt, "Role") else {
             return self.preflight(prompt);
         };
-        let task = field(prompt, "Task").map(str::to_owned).unwrap_or_default();
+        let Ok(role) = name.to_lowercase().parse::<Role>() else {
+            return self.finish(&format!("unknown role {name}"));
+        };
+        self.play_role(role, prompt).await;
+    }
+
+    /// Plays the session of `role` that `prompt` starts.
+    async fn play_role(mut self, role: Role, prompt: &str) {
+        // Only these roles' sessions name a task: for the others a `Task:`
+        // line is in the journal or the notes the prompt quotes.
+        let task = matches!(role, Role::Builder | Role::Reviewer | Role::Split)
+            .then(|| field(prompt, "Task"))
+            .flatten()
+            .map(str::to_owned);
+        // Every role but the builder and the reviewer reports its usage
+        // limit here, before its script runs. Those two report theirs
+        // inside their own script, after the steps it may take first
+        // (`cut_short`, `review_starts`).
+        if !matches!(role, Role::Builder | Role::Reviewer)
+            && self.limited(role, task.as_deref()).await
+        {
+            return;
+        }
+        let task = task.unwrap_or_default();
         let attempt: u32 = field(prompt, "Attempt")
             .and_then(|a| a.split_whitespace().next())
             .and_then(|n| n.parse().ok())
             .unwrap_or(1);
-        match role.as_str() {
-            "BOOTSTRAP" => {
+        match role {
+            Role::Bootstrap => {
                 let step = field(prompt, "Step")
                     .and_then(|s| s.split_whitespace().next())
                     .and_then(|n| n.parse().ok())
                     .unwrap_or(1);
                 self.bootstrap(step).await;
             }
-            "BUILDER" => self.builder(&task, attempt).await,
-            "REVIEWER" => self.reviewer(prompt, &task).await,
-            "SPLIT" => self.split(&task).await,
-            "REPLAN" => {
+            Role::Builder => self.builder(&task, attempt).await,
+            Role::Reviewer => self.reviewer(prompt, &task).await,
+            Role::Split => self.split(&task).await,
+            Role::Replan => {
                 if !self.amend(prompt).await {
                     self.replan().await;
                 }
             }
-            "FINAL-REVIEWER" => self.final_review().await,
-            other => self.finish(&format!("unknown role {other}")),
+            Role::FinalReviewer => self.final_review().await,
         }
     }
 
@@ -389,6 +412,9 @@ impl Player {
             self.crash(true).await;
             return None;
         }
+        if self.limited(Role::Reviewer, Some(task)).await {
+            return None;
+        }
         Some(review)
     }
 
@@ -427,6 +453,26 @@ impl Player {
             self.tamper_card(&task).await;
         }
         self.finish("Done.");
+    }
+
+    /// Reports the agent's usage limit as the ACP adapter does when the
+    /// agent's prompt fails with it: during a shell call, with no settle,
+    /// then exit 1, which must not read as a crash in a tool call.
+    async fn usage_limit(&mut self, quota: &ScriptedQuota) {
+        let limit = UsageLimit {
+            resets_at: quota.resets_at,
+        };
+        self.emit(SessionEvent::TurnStart);
+        self.call += 1;
+        self.emit(SessionEvent::ToolCallStart {
+            id: format!("call_{}", self.call),
+            name: "shell".to_owned(),
+            args: serde_json::json!({ "command": "cargo test" }),
+            effect: None,
+        });
+        self.emit(SessionEvent::QuotaExhausted { limit });
+        self.events.handled().await;
+        self.emit(SessionEvent::Exited { code: Some(1) });
     }
 
     /// Dies mid-turn, during a shell call when `in_tool`: stderr, then exit 1.
@@ -846,8 +892,26 @@ impl Player {
         true
     }
 
-    /// A session stopped by a test, crashed, or cut at the output limit.
+    /// A session of `role` on `task`, if it has one, that reports its
+    /// agent's usage limit. True when it did.
+    async fn limited(&mut self, role: Role, task: Option<&str>) -> bool {
+        let Some(quota) = self.script.quota.clone() else {
+            return false;
+        };
+        let key = format!("quota-{role}-{}", task.unwrap_or_default());
+        if !quota.limits(role, task, self.bump(&key)) {
+            return false;
+        }
+        self.usage_limit(&quota).await;
+        true
+    }
+
+    /// A session stopped by a test or a usage limit, crashed, or cut at
+    /// the output limit.
     async fn cut_short(&mut self, task: &str) -> bool {
+        if self.limited(Role::Builder, Some(task)).await {
+            return true;
+        }
         if self.stops_at(task) {
             self.hang().await;
         } else if self.first(self.script.crash_task.as_deref(), "crash", task) {

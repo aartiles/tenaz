@@ -58,7 +58,7 @@ fn refusal(
         .endpoints
         .by_role()
         .iter()
-        .filter(|(_, served_by)| served_by.as_str() == name)
+        .filter(|(_, served)| served.as_str() == name)
         .map(|(role, _)| (role, config.model_for(*role).id))
         .filter(|(_, id)| !listed.contains(id))
         .map(|(role, id)| format!("{id}, the {role}'s model"))
@@ -94,6 +94,7 @@ mod tests {
             role_models: std::collections::BTreeMap::new(),
             role_thinking: std::collections::BTreeMap::new(),
             endpoints: Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let frontier = RoleModel {
             model: "cloud/frontier".into(),

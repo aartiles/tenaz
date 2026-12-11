@@ -1,0 +1,196 @@
+//! Codex's ACP adapter, `codex-acp`, as a shell script that plays back
+//! its side of a session that reaches the subscription's usage limit
+//! (ADR 0054). No real Codex runs. The transcripts follow the adapter's
+//! documentation at 2.13.0 (`docs/account-quota.md`): it answers the
+//! prompt, or `session/new`, with its `QuotaExceededError`, code -32003,
+//! naming the reset in `data.resetsAt`. They were not recorded from the
+//! real adapter; see Known gaps in `docs/COMPATIBILITY.md`.
+
+#![cfg(unix)]
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use tenaz_acp::McpEndpoint;
+use tenaz_acp::agent::{AgentProfile, harness};
+use tenaz_acp::codex::CodexAgent;
+use tenaz_adapters::testing::within;
+use tenaz_core::ports::{Harness, HarnessError, SessionModel, SessionSpec};
+use tenaz_core::session::{SessionEvent, UsageLimit};
+use time::macros::datetime;
+
+/// The adapter's side of a session, one line per answer: the method it
+/// answers, a tab, and its JSON-RPC lines (a notification may come first),
+/// with `ID` for the request's id. Here the limit ends the prompt.
+const AT_PROMPT: &str = include_str!("transcripts/codex-acp-usage-limit.tsv");
+
+/// The same, with the limit refusing `session/new`.
+const AT_OPEN: &str = include_str!("transcripts/codex-acp-usage-limit-at-open.tsv");
+
+/// When the transcripts say the subscription's window resets.
+const RESETS_AT: time::OffsetDateTime = datetime!(2026-12-10 18:30:00 UTC);
+
+/// A shell script that answers each request with the transcript's lines
+/// for its method, and adds to `$SEEN` a named record of what each
+/// process was started with and of its `session/new` request. It takes
+/// the first `"id"` in a line for the request's: the client writes it
+/// before `params`.
+fn adapter_script(transcript: &std::path::Path) -> String {
+    format!(
+        r#"#!/bin/sh
+{{ printf 'CODEX_CONFIG=%s\n' "$CODEX_CONFIG"; printf 'INITIAL_AGENT_MODE=%s\n' "$INITIAL_AGENT_MODE"; }} >> "$SEEN"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | grep -o '"id":[^,}}]*' | head -1 | cut -d: -f2)
+  method=$(printf '%s' "$line" | grep -o '"method":"[^"]*"' | head -1 | cut -d'"' -f4)
+  [ "$method" = session/new ] && printf 'SESSION_NEW=%s\n' "$line" >> "$SEEN"
+  grep "^$method{tab}" '{transcript}' | cut -f2- | sed "s/\"id\":ID/\"id\":$id/"
+done
+"#,
+        tab = '\t',
+        transcript = transcript.display()
+    )
+}
+
+/// Codex's adapter in `dir`, played back from `transcript`, with the
+/// run's MCP server `media`; and the file where it notes what it saw.
+fn codex_in(dir: &std::path::Path, transcript: &str) -> (impl Harness, std::path::PathBuf) {
+    let adapter = dir.join("codex-acp");
+    let played = dir.join("transcript.tsv");
+    std::fs::write(&played, transcript).unwrap();
+    tenaz_adapters::testing::write_executable(&adapter, &adapter_script(&played));
+    let seen = dir.join("seen");
+    // Where the script writes what it saw: set through the wrapper (as the
+    // sandbox launcher would start it), not in this process.
+    let wrapper = vec![
+        "/usr/bin/env".to_owned(),
+        format!("SEEN={}", seen.display()),
+    ];
+    let agent: Arc<dyn AgentProfile> = Arc::new(CodexAgent {
+        binary: adapter,
+        wrapper,
+    });
+    // As the run's wiring offers Codex the run's MCP servers.
+    let media = McpEndpoint {
+        name: "media".into(),
+        url: "http://127.0.0.1:4002/mcp".into(),
+    };
+    let codex = harness(agent, "2.13.0".into(), Vec::new()).with_mcp_servers(vec![media]);
+    (codex, seen)
+}
+
+/// The values of the records named `name` in `seen`, in order.
+fn records(seen: &std::path::Path, name: &str) -> Vec<String> {
+    let prefix = format!("{name}=");
+    std::fs::read_to_string(seen)
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.strip_prefix(&prefix).map(str::to_owned))
+        .collect()
+}
+
+/// A reviewer's session in `cwd` on Codex's model `id`, at `thinking`.
+fn spec(cwd: &std::path::Path, id: &str, thinking: Option<&str>) -> SessionSpec {
+    SessionSpec {
+        label: "003-reviewer-T001".into(),
+        role: None,
+        cwd: cwd.to_path_buf(),
+        persist_dir: None,
+        raw_log: None,
+        thinking_log: None,
+        stderr_log: None,
+        model: SessionModel {
+            name: format!("codex/{id}"),
+            id: id.into(),
+            context_window: 400_000,
+            supports_images: false,
+            thinking: thinking.map(str::to_owned),
+        },
+    }
+}
+
+/// The events of one prompt in a session `codex` opens for `spec`.
+async fn prompted(codex: &dyn Harness, spec: SessionSpec) -> Vec<SessionEvent> {
+    let mut session = within(Duration::from_secs(10), codex.open(spec))
+        .await
+        .expect("the handshake ends")
+        .expect("the session opens");
+    session.prompt("review T001").await.unwrap();
+    let mut events = Vec::new();
+    while let Some(event) = within(Duration::from_secs(10), session.next_event())
+        .await
+        .expect("an event within 10 s")
+    {
+        events.push(event);
+    }
+    events
+}
+
+/// A session ends at the usage limit with the reset the adapter names.
+#[tokio::test]
+async fn codex_s_usage_limit_ends_the_session_with_its_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let (codex, _seen) = codex_in(dir.path(), AT_PROMPT);
+    let events = prompted(&codex, spec(dir.path(), "gpt-5.5", Some("high"))).await;
+    let expected = SessionEvent::QuotaExhausted {
+        limit: UsageLimit {
+            resets_at: Some(RESETS_AT),
+        },
+    };
+    assert_eq!(events.last(), Some(&expected), "{events:?}");
+}
+
+/// A session Codex refuses to open at the usage limit fails to open with
+/// the limit and the reset the adapter names.
+#[tokio::test]
+async fn codex_s_usage_limit_at_open_fails_the_open_with_its_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let (codex, _seen) = codex_in(dir.path(), AT_OPEN);
+    let opened = within(
+        Duration::from_secs(10),
+        codex.open(spec(dir.path(), "gpt-5.5", None)),
+    )
+    .await
+    .expect("the handshake ends");
+    let Err(HarnessError::UsageLimit(limit)) = opened else {
+        panic!("not refused for the usage limit");
+    };
+    assert_eq!(limit.resets_at, Some(RESETS_AT));
+}
+
+/// Two roles on different models share one harness: each session's
+/// adapter is started in `workspace-write` with its own model and
+/// thinking, and the run's MCP servers go in `session/new`, so Tenaz
+/// writes no configuration of Codex's.
+#[tokio::test]
+async fn each_session_s_adapter_starts_with_its_own_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let (codex, seen) = codex_in(dir.path(), AT_PROMPT);
+    for (id, thinking) in [("gpt-5.5", Some("high")), ("o4-mini", None)] {
+        prompted(&codex, spec(dir.path(), id, thinking)).await;
+    }
+    assert_eq!(
+        records(&seen, "CODEX_CONFIG"),
+        [
+            r#"{"model":"gpt-5.5","model_reasoning_effort":"high"}"#,
+            r#"{"model":"o4-mini"}"#,
+        ]
+    );
+    assert_eq!(
+        records(&seen, "INITIAL_AGENT_MODE"),
+        ["workspace-write", "workspace-write"]
+    );
+    let new_sessions = records(&seen, "SESSION_NEW");
+    assert_eq!(new_sessions.len(), 2, "{new_sessions:?}");
+    for new_session in new_sessions {
+        let new_session: serde_json::Value = serde_json::from_str(&new_session).unwrap();
+        let server = &new_session["params"]["mcpServers"][0];
+        assert_eq!(
+            (&server["name"], &server["url"]),
+            (
+                &serde_json::json!("media"),
+                &serde_json::json!("http://127.0.0.1:4002/mcp")
+            ),
+            "{new_session}"
+        );
+    }
+}

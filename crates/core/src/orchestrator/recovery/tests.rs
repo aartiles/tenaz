@@ -1,4 +1,5 @@
 use super::*;
+use crate::ledger::HarnessKind;
 use crate::session::StopReason;
 
 /// Each budget differs, so a test fails if one is read for another.
@@ -730,4 +731,97 @@ fn mixed_failures_on_an_endpoint_share_their_retries() {
             give_up
         ]
     );
+}
+
+/// An unmetered agent is its own harness and what serves its role
+/// (ADR 0054): whatever ended its session, an error, an overflow or an
+/// exit, is the agent's, lowers no cap and asks for no job.
+#[test]
+fn an_agent_s_failures_are_the_agent_s() {
+    let agent = |sessions: &[SessionMetrics]| {
+        played(
+            Recovery::resuming(false, ServedBy::Agent(HarnessKind::Codex)),
+            &params(),
+            Role::Reviewer,
+            sessions,
+        )
+        .1
+    };
+    let cause = FailureCause::Agent;
+    assert_eq!(agent(&[overflow(&[60_000])]), [retry(0, cause)]);
+    assert_eq!(agent(&[out_of_memory()]), [retry(0, cause)]);
+    assert_eq!(
+        agent(&[
+            engine_error(),
+            harness_ended(),
+            engine_error(),
+            harness_ended()
+        ]),
+        [
+            retry(0, cause),
+            retry(1, cause),
+            retry(2, cause),
+            Step::GiveUp(GiveUp::Failures { sessions: 4, cause })
+        ]
+    );
+    assert_eq!(cause.as_str(), "agent");
+}
+
+/// A session stopped at its agent's usage limit, after it had also run
+/// out of context and seen an engine error, as an agent may report both.
+fn quota_reached(limit: UsageLimit) -> SessionMetrics {
+    SessionMetrics {
+        usage_limit: Some(limit),
+        ..context_stop()
+    }
+}
+
+/// A usage limit is all that is judged of the session: no continuation,
+/// no retry, and no count of either is spent (ADR 0054).
+#[test]
+fn a_usage_limit_is_waited_for_and_counts_nothing() {
+    let limit = UsageLimit::default();
+    let (_, steps) = steps(
+        Role::Builder,
+        &[
+            quota_reached(limit),
+            quota_reached(limit),
+            context_stop(),
+            engine_error(),
+        ],
+    );
+    assert_eq!(
+        steps,
+        [
+            Step::Quota(limit),
+            Step::Quota(limit),
+            continued(Continuation::Context, 1),
+            engine_retry(0)
+        ]
+    );
+}
+
+/// A usage limit after a session that never reached its backend clears
+/// the count of such sessions: the agent reached it this time.
+#[test]
+fn a_usage_limit_clears_the_sessions_that_never_started() {
+    let ended = SessionMetrics {
+        harness_exit: Some("exit 1".to_owned()),
+        ..SessionMetrics::default()
+    };
+    let (recovery, _) = steps(
+        Role::Builder,
+        &[ended.clone(), quota_reached(UsageLimit::default()), ended],
+    );
+    assert!(!recovery.harness_suspect());
+}
+
+/// The session rerun after a usage limit is not told of a refusal the
+/// session before it met: it starts again from the same place.
+#[test]
+fn a_usage_limit_drops_the_refusal_note() {
+    let limit = UsageLimit::default();
+    let (recovery, steps) = steps(Role::Builder, &[image_refused(), quota_reached(limit)]);
+    assert_eq!(steps, [continued(image(), 1), Step::Quota(limit)]);
+    assert_eq!(recovery.note(), CONTINUATION);
 }

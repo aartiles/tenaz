@@ -8,9 +8,10 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use clap::ValueEnum as _;
+use tenaz_core::agent_host::AgentHost;
 use tenaz_core::endpoints::{EndpointFlags, Endpoints};
 use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, ModelConfig, swap_refusal};
-use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
+use tenaz_core::mcp_servers::{check_role_servers, check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{InitOptions, init};
 use tenaz_core::params::{MAX_FINAL_CYCLES, RunParams};
 use tenaz_core::project::Project;
@@ -25,6 +26,8 @@ use super::{
 use crate::detect::{self, Engine};
 use crate::wiring::endpoint_key;
 use crate::{wizard, worktree};
+
+mod role_harnesses;
 
 /// Which harness runs the sessions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
@@ -61,17 +64,21 @@ impl HarnessArg {
 }
 
 /// The flag that names `kind`: a detected agent as the wizard writes it
-/// back as flags.
-impl From<HarnessKind> for HarnessArg {
-    fn from(kind: HarnessKind) -> Self {
+/// back as flags. A subscription agent has none: it runs a role, never a
+/// whole run (ADR 0054).
+impl TryFrom<HarnessKind> for HarnessArg {
+    type Error = HarnessKind;
+
+    fn try_from(kind: HarnessKind) -> Result<Self, HarnessKind> {
         match kind {
-            HarnessKind::Fx => Self::Fx,
-            HarnessKind::Pi => Self::Pi,
-            HarnessKind::OpenCode => Self::OpenCode,
-            HarnessKind::Qwen => Self::Qwen,
-            HarnessKind::Dsh => Self::Dsh,
-            HarnessKind::Acp => Self::Acp,
-            HarnessKind::Fake => Self::Fake,
+            HarnessKind::Fx => Ok(Self::Fx),
+            HarnessKind::Pi => Ok(Self::Pi),
+            HarnessKind::OpenCode => Ok(Self::OpenCode),
+            HarnessKind::Qwen => Ok(Self::Qwen),
+            HarnessKind::Dsh => Ok(Self::Dsh),
+            HarnessKind::Acp => Ok(Self::Acp),
+            HarnessKind::Fake => Ok(Self::Fake),
+            HarnessKind::Codex => Err(kind),
         }
     }
 }
@@ -98,6 +105,12 @@ pub(crate) struct InitArgs {
     /// The coding agent (default: fx; the wizard offers what is installed).
     #[arg(long, value_enum)]
     pub(crate) harness: Option<HarnessArg>,
+    /// Another harness for one role, `ROLE=HARNESS` (repeatable; not the
+    /// run's --harness, not fake; codex runs Codex CLI on your own
+    /// subscription); give its executable with its --*-bin flag (ADR
+    /// 0054).
+    #[arg(long = "harness-for", value_name = "ROLE=HARNESS")]
+    pub(crate) harnesses_for: Vec<String>,
     #[command(flatten)]
     pub(crate) bins: HarnessBins,
     /// The model id as the engine lists it; without it, the setup wizard runs.
@@ -226,6 +239,11 @@ impl InitArgs {
             ("brief", path(&self.brief)),
             ("harness", self.harness.map(|h| h.kind().to_string())),
         ];
+        flags.extend(
+            self.harnesses_for
+                .iter()
+                .map(|p| ("harness-for", Some(p.clone()))),
+        );
         flags.extend(self.bins.flags());
         flags.extend([
             ("model", self.model.clone()),
@@ -327,6 +345,8 @@ pub(crate) struct InitPlan {
     pub(crate) project: PathBuf,
     pub(crate) harness: HarnessKind,
     pub(crate) harness_bin: Option<PathBuf>,
+    /// The roles `--harness-for` runs in another harness (ADR 0054).
+    pub(crate) role_harnesses: BTreeMap<Role, HarnessKind>,
     pub(crate) model: String,
     /// The roles `--model-for` gives another model.
     pub(crate) role_picks: BTreeMap<Role, RolePick>,
@@ -366,6 +386,7 @@ impl InitPlan {
             anyhow::bail!("--project is required");
         };
         let harness = args.harness.map_or(HarnessKind::Fx, HarnessArg::kind);
+        let role_harnesses = role_harnesses::picks(&args, harness)?;
         let flags = RoleFlags {
             models: &args.models_for,
             windows: &args.context_windows_for,
@@ -381,6 +402,7 @@ impl InitPlan {
         if let Some(why) = endpoints.proxy_refusal(args.no_proxy) {
             anyhow::bail!("{why}");
         }
+        role_harnesses::check_subscriptions(&role_harnesses, &role_picks, &endpoints)?;
         for (name, endpoint) in endpoints.declared() {
             tenaz_proxy::check_endpoint_url(name, &endpoint.url)?;
         }
@@ -398,10 +420,14 @@ impl InitPlan {
             anyhow::bail!("{why}");
         }
         let mcp_servers = mcp_servers_for(&args.mcp_servers, harness)?;
+        check_role_servers(&mcp_servers, role_harnesses.iter().map(|(r, k)| (*r, *k))).map_err(
+            |(role, why)| anyhow::anyhow!("{why}; drop --mcp or run {role} in another harness"),
+        )?;
         Ok(Self {
             project,
             harness,
             harness_bin: args.bins.get(harness).map(Path::to_path_buf),
+            role_harnesses,
             model,
             role_picks,
             role_thinking,
@@ -558,6 +584,8 @@ fn init_at(
     let project = Project::new(placement.project_dir(given));
     let params = run_params(&plan.args)?;
     let config = model_config(&plan)?;
+    let agents = AgentHost::for_run(&config, &crate::wiring::user_home());
+    check_agent_state(&params, &agents)?;
     let launch = launch(&plan)?;
     let brief = match placement {
         worktree::Placement::Worktree(wt) => brief.or_else(|| wt.untracked_brief.clone()),
@@ -598,6 +626,9 @@ fn init_at(
         "Next: tenaz run --project {}",
         shell_quote(&project.root().display().to_string())
     );
+    if let Some(note) = agent_state_note(&agents) {
+        println!("{note}");
+    }
     let keys = ledger.config.endpoints.key_envs();
     if !keys.is_empty() {
         let keys: Vec<String> = keys.iter().map(|k| format!("${k}")).collect();
@@ -609,11 +640,38 @@ fn init_at(
     Ok(())
 }
 
+/// Refuses a `sandboxDenyRead` that would hide the state folders of the
+/// run's `agents` from them (ADR 0054); whether or not the run is
+/// sandboxed, since `sandbox` can be turned on later.
+fn check_agent_state(params: &RunParams, agents: &AgentHost) -> anyhow::Result<()> {
+    tenaz_adapters::sandbox::check_agent_state(&params.sandbox_deny_read, agents)
+        .context("give --set sandboxDenyRead=... without that folder")
+}
+
+/// Where the run's `agents` keep their own state, which every session of
+/// the run may write (ADR 0054); `None` when they keep none of their own.
+fn agent_state_note(agents: &AgentHost) -> Option<String> {
+    if agents.state_dirs.is_empty() {
+        return None;
+    }
+    let dirs: Vec<String> = agents
+        .state_dirs
+        .iter()
+        .map(|dir| dir.display().to_string())
+        .collect();
+    Some(format!(
+        "The run's agents keep their own state in {}. Every session may write there; in a \
+         sandboxed run, only in the folders that exist when tenaz run starts (ADR 0054).",
+        dirs.join(", ")
+    ))
+}
+
 /// The model and harness to pin: the harness's version, and what the
 /// command line or Pi's models.json says of the model.
 fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
     let (harness_version, listed) =
         pin_harness(plan.harness, plan.harness_bin.as_deref(), &plan.provider)?;
+    let (role_harnesses, pi_listed) = role_harnesses::pin(plan)?;
     let (input, base_url, context_window) = resolve_model(
         listed.entry(&plan.model),
         plan.args.vision,
@@ -624,8 +682,10 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         provider: &plan.provider,
         context_window,
         input: &input,
+        harnesses: &plan.role_harnesses,
     };
-    let known = |id: &str| listed.known(id, plan.args.vision);
+    let role_listed = pi_listed.as_ref().unwrap_or(&listed);
+    let known = |id: &str| role_listed.known(id, plan.args.vision);
     let role_models = role_models::pin(&plan.role_picks, run, known);
     Ok(ModelConfig {
         harness: plan.harness,
@@ -640,6 +700,7 @@ fn model_config(plan: &InitPlan) -> anyhow::Result<ModelConfig> {
         role_models,
         role_thinking: plan.role_thinking.clone(),
         endpoints: plan.endpoints.clone(),
+        role_harnesses,
     })
 }
 
@@ -654,6 +715,11 @@ fn launch(plan: &InitPlan) -> anyhow::Result<Launch> {
         harness_bin: plan.harness_bin.as_deref().map(pinned_path),
         fx_args: None,
         acp_args: None,
+        harness_bins: plan
+            .role_harnesses
+            .values()
+            .filter_map(|kind| Some((*kind, pinned_path(plan.args.bins.get(*kind)?))))
+            .collect(),
         comfyui: plan.args.comfyui.clone(),
         workflows: pinned_workflows(&plan.args.workflows)?,
         images_url: plan.args.images.clone(),
@@ -704,10 +770,8 @@ fn pin_harness(
     bin: Option<&Path>,
     provider: &str,
 ) -> anyhow::Result<(String, Listed)> {
-    if harness == HarnessKind::Acp && bin.is_none() {
-        anyhow::bail!("--harness acp needs --acp-bin <command>");
-    }
-    let bin = bin.unwrap_or_else(|| Path::new(harness.as_str()));
+    needs_acp_bin(harness, bin, "--harness acp")?;
+    let bin = bin.unwrap_or_else(|| Path::new(super::harness_bins::default_program(harness)));
     let version = detect::agent_version(harness, bin)
         .with_context(|| format!("cannot run {} --version", bin.display()))?;
     let listed = match harness {
@@ -719,9 +783,19 @@ fn pin_harness(
         | HarnessKind::Qwen
         | HarnessKind::Dsh
         | HarnessKind::Acp
-        | HarnessKind::Fake => Listed::default(),
+        | HarnessKind::Fake
+        | HarnessKind::Codex => Listed::default(),
     };
     Ok((version, listed))
+}
+
+/// Refuses the generic agent without `--acp-bin`, which `flag` asked for:
+/// it has no name to find on PATH.
+fn needs_acp_bin(harness: HarnessKind, bin: Option<&Path>, flag: &str) -> anyhow::Result<()> {
+    if harness == HarnessKind::Acp && bin.is_none() {
+        anyhow::bail!("{flag} needs --acp-bin <command>");
+    }
+    Ok(())
 }
 
 /// The models the user's Pi `models` file lists under the run's provider:

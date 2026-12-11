@@ -411,7 +411,7 @@ fn pick_agent<R: BufRead, W: Write>(
         ),
         [only] => {
             p.say(&format!("Agent: {} ({})", only.harness, only.version))?;
-            Ok(HarnessArg::from(only.harness))
+            run_harness(only.harness)
         }
         several => {
             let options: Vec<String> = several
@@ -419,9 +419,14 @@ fn pick_agent<R: BufRead, W: Write>(
                 .map(|a| format!("{} ({})", a.harness, a.version))
                 .collect();
             let i = p.choose("Which coding agent should run the sessions?", &options, 0)?;
-            Ok(HarnessArg::from(several[i].harness))
+            run_harness(several[i].harness)
         }
     }
+}
+
+/// The `--harness` that names the detected agent `kind`.
+fn run_harness(kind: HarnessKind) -> anyhow::Result<HarnessArg> {
+    HarnessArg::try_from(kind).map_err(|kind| anyhow::anyhow!("{kind} cannot run a whole run"))
 }
 
 /// With Pi, a model its own `models.json` lists (at `--base-url`, when

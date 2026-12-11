@@ -21,6 +21,7 @@ pub(super) struct Failure<'a> {
 /// is rerun, for the log.
 pub(super) fn retry_reason(Failure { cause, served_by }: Failure<'_>) -> String {
     match (served_by, cause) {
+        (ServedBy::Agent(kind), _) => format!("{kind} failed the session"),
         (_, FailureCause::Harness) => "the harness ended before the turn settled".to_owned(),
         (ServedBy::Endpoint(name), _) => format!("error from the endpoint {name}"),
         (ServedBy::Engine, FailureCause::OutOfMemory) => {
@@ -34,6 +35,9 @@ pub(super) fn retry_reason(Failure { cause, served_by }: Failure<'_>) -> String 
 /// endpoint, failed; none for a harness that ended on its own.
 pub(super) fn retry_notice(Failure { cause, served_by }: Failure<'_>) -> Option<String> {
     match (served_by, cause) {
+        (ServedBy::Agent(kind), _) => Some(format!(
+            "{kind} is failing its sessions; the run retries the same session."
+        )),
         (_, FailureCause::Harness) => None,
         (ServedBy::Endpoint(name), _) => Some(format!(
             "The endpoint {name} is failing; the run retries the same session."
@@ -63,6 +67,9 @@ pub(super) fn give_up_reason(
         ),
         (GiveUp::Failures { sessions, .. }, ServedBy::Endpoint(_)) => {
             format!("{sessions} sessions in a row on their endpoint failed (last: {label})")
+        }
+        (GiveUp::Failures { sessions, .. }, ServedBy::Agent(kind)) => {
+            format!("{sessions} sessions in a row in {kind} failed (last: {label})")
         }
         (
             GiveUp::Failures {
@@ -219,6 +226,11 @@ mod tests {
                 CLOUD,
                 FailureCause::Endpoint,
                 "7 sessions in a row on their endpoint failed (last: 020-reviewer-T003)",
+            ),
+            (
+                ServedBy::Agent(crate::ledger::HarnessKind::OpenCode),
+                FailureCause::Agent,
+                "7 sessions in a row in opencode failed (last: 020-reviewer-T003)",
             ),
             (
                 CLOUD,
@@ -459,5 +471,20 @@ mod tests {
                 "{served_by:?} {cause:?}"
             );
         }
+    }
+
+    /// An unmetered agent's rerun names the agent, whatever ended its
+    /// session (ADR 0054).
+    #[test]
+    fn an_agent_s_rerun_names_the_agent() {
+        let failure = Failure {
+            cause: FailureCause::Agent,
+            served_by: ServedBy::Agent(crate::ledger::HarnessKind::OpenCode),
+        };
+        assert_eq!(retry_reason(failure), "opencode failed the session");
+        assert_eq!(
+            retry_notice(failure).as_deref(),
+            Some("opencode is failing its sessions; the run retries the same session.")
+        );
     }
 }

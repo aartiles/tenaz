@@ -8,15 +8,18 @@ use super::HarnessKind;
 use crate::endpoints::Endpoints;
 use crate::ports::SessionModel;
 use crate::role::Role;
+use crate::role_harnesses::RoleHarness;
 use crate::role_models::{IMAGE_INPUT, RoleModel};
 
-/// What serves a role's sessions: the run's engine, or the endpoint of
-/// that name (ADR 0049). A session's errors, and its out of memory, are
-/// its server's.
+/// What serves a role's sessions: the run's engine, the endpoint of that
+/// name (ADR 0049), or an agent of that kind that talks to its vendor's
+/// own backend, past the proxy (ADR 0054). A session's errors, and its
+/// out of memory, are its server's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ServedBy<'a> {
     Engine,
     Endpoint(&'a str),
+    Agent(HarnessKind),
 }
 
 /// The model and harness a run is pinned to.
@@ -46,6 +49,9 @@ pub struct ModelConfig {
     /// Roles served by an endpoint other than the run's engine (ADR 0049).
     #[serde(flatten)]
     pub endpoints: Endpoints,
+    /// Roles run in another harness than `harness` (ADR 0054).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub role_harnesses: BTreeMap<Role, RoleHarness>,
 }
 
 impl ModelConfig {
@@ -75,6 +81,36 @@ impl ModelConfig {
             .map(String::as_str)
     }
 
+    /// The harness that runs `role`: its own in `role_harnesses`, else the
+    /// run's (ADR 0054).
+    pub fn harness_for(&self, role: Role) -> HarnessKind {
+        self.own_harness(role).unwrap_or(self.harness)
+    }
+
+    /// The harness `role` runs in when it is not the run's (ADR 0054).
+    pub fn own_harness(&self, role: Role) -> Option<HarnessKind> {
+        self.role_harnesses.get(&role).map(|h| h.kind)
+    }
+
+    /// The harnesses the roles run in besides the run's, each once, in
+    /// kind order.
+    pub fn role_kinds(&self) -> Vec<HarnessKind> {
+        let mut kinds: Vec<HarnessKind> = Role::ALL
+            .into_iter()
+            .filter_map(|role| self.own_harness(role))
+            .collect();
+        kinds.sort();
+        kinds.dedup();
+        kinds
+    }
+
+    /// Every harness the run uses, the run's first, each once.
+    pub fn harness_kinds(&self) -> Vec<HarnessKind> {
+        let mut kinds = vec![self.harness];
+        kinds.extend(self.role_kinds());
+        kinds
+    }
+
     /// The run's own model, the one `--model` named.
     pub fn run_model(&self) -> SessionModel {
         SessionModel {
@@ -100,12 +136,24 @@ impl ModelConfig {
         ids
     }
 
-    /// What serves `role`: the run's engine, or another endpoint
-    /// (ADR 0049).
+    /// What serves `role`: a subscription agent of its own, which talks
+    /// to its vendor and runs unmetered (ADR 0054), else another endpoint
+    /// (ADR 0049), else the run's engine.
     pub fn served_by(&self, role: Role) -> ServedBy<'_> {
+        if let Some(kind) = self.own_harness(role)
+            && kind.is_subscription()
+        {
+            return ServedBy::Agent(kind);
+        }
         self.endpoints
             .for_role(role)
             .map_or(ServedBy::Engine, |(name, _)| ServedBy::Endpoint(name))
+    }
+
+    /// Whether the run counts the tokens of `role`'s sessions: not for a
+    /// role on a subscription agent, which `served_by` names (ADR 0054).
+    pub fn metered(&self, role: Role) -> bool {
+        !matches!(self.served_by(role), ServedBy::Agent(_))
     }
 
     /// Whether the run's engine serves `role`, not another endpoint
@@ -169,6 +217,110 @@ mod tests {
                 thinking: Some("medium".into()),
             }
         );
+    }
+
+    #[test]
+    fn a_role_runs_in_its_own_harness_and_the_others_in_the_run_s() {
+        let mut config = config();
+        let opencode = RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1.2".into(),
+        };
+        config
+            .role_harnesses
+            .insert(Role::Reviewer, opencode.clone());
+        config.role_harnesses.insert(Role::Replan, opencode);
+        assert_eq!(config.harness_for(Role::Reviewer), HarnessKind::OpenCode);
+        assert_eq!(config.harness_for(Role::Builder), config.harness);
+        assert_eq!(
+            config.harness_kinds(),
+            [config.harness, HarnessKind::OpenCode]
+        );
+        assert_eq!(config.role_kinds(), [HarnessKind::OpenCode]);
+    }
+
+    /// A subscription agent serves its role: neither the engine nor an
+    /// endpoint the role names, so the engine holds none of its model, and
+    /// its tokens are not counted (ADR 0054).
+    #[test]
+    fn a_subscription_agent_serves_its_role() {
+        let mut config = config();
+        config.role_models.insert(
+            Role::Reviewer,
+            RoleModel {
+                model: "openai/frontier".into(),
+                id: "frontier".into(),
+                context_window: 200_000,
+                input: vec!["text".into()],
+            },
+        );
+        let agent = RoleHarness {
+            kind: HarnessKind::Codex,
+            version: "1".into(),
+        };
+        config.role_harnesses.insert(Role::Reviewer, agent);
+        config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "KEY",
+            &[Role::Reviewer],
+        );
+        assert_eq!(
+            config.served_by(Role::Reviewer),
+            ServedBy::Agent(HarnessKind::Codex)
+        );
+        assert!(!config.metered(Role::Reviewer));
+        assert!(config.metered(Role::Builder));
+        assert!(!config.engine_serves(Role::Reviewer));
+        assert_eq!(config.engine_model_ids(), [config.id.clone()]);
+        assert_eq!(config.served_by(Role::Replan), ServedBy::Engine);
+    }
+
+    /// A role on an agent that is not a subscription's is metered, served
+    /// by the engine or its endpoint as the run's harness would be.
+    #[test]
+    fn a_role_on_another_agent_is_served_as_in_the_run_s_harness() {
+        let mut config = config();
+        let opencode = RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1".into(),
+        };
+        config.role_harnesses.insert(Role::Reviewer, opencode);
+        assert_eq!(config.served_by(Role::Reviewer), ServedBy::Engine);
+        assert!(config.metered(Role::Reviewer));
+        config.endpoints = Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "KEY",
+            &[Role::Reviewer],
+        );
+        assert_eq!(
+            config.served_by(Role::Reviewer),
+            ServedBy::Endpoint("cloud")
+        );
+        assert!(config.metered(Role::Reviewer));
+    }
+
+    /// `roleHarnesses` is left out of `run.json` when no role has a
+    /// harness of its own, so a run without one reads as before.
+    #[test]
+    fn role_harnesses_are_written_only_when_a_role_has_one() {
+        let mut config = config();
+        let json = serde_json::to_value(&config).unwrap();
+        assert!(json.get("roleHarnesses").is_none(), "{json}");
+        config.role_harnesses.insert(
+            Role::Reviewer,
+            RoleHarness {
+                kind: HarnessKind::OpenCode,
+                version: "1.2".into(),
+            },
+        );
+        let json = serde_json::to_value(&config).unwrap();
+        assert_eq!(
+            json["roleHarnesses"],
+            serde_json::json!({"reviewer": {"kind": "opencode", "version": "1.2"}})
+        );
+        assert_eq!(serde_json::from_value::<ModelConfig>(json).unwrap(), config);
     }
 
     #[test]

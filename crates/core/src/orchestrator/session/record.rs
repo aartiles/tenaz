@@ -2,7 +2,7 @@
 //! the reverts of out-of-role changes, and the record.
 
 use crate::effort::SessionEffort;
-use crate::ledger::{Inflight, JournalRecord, ServedBy, SessionRecord};
+use crate::ledger::{HarnessKind, Inflight, JournalRecord, ServedBy, SessionRecord};
 use crate::memory::MemoryWindow;
 use crate::metrics::{RequestRecord, engine_summary};
 use crate::orchestrator::phases::PlannerSession;
@@ -26,6 +26,10 @@ struct Started<'a> {
     model: SessionModel,
     /// The endpoint the session is served by, when not the run's engine.
     endpoint: Option<String>,
+    /// The harness the session runs in, when not the run's (ADR 0054).
+    harness: Option<HarnessKind>,
+    /// Whether the run counts its tokens (ADR 0054).
+    metered: bool,
     watch: WatchConfig,
 }
 
@@ -48,6 +52,7 @@ impl Runner {
         let (metrics, requests) = self
             .run_harness(HarnessRun {
                 label: &started.label,
+                role: Some(started.role),
                 prompts: &[started.prompt.to_owned()],
                 cwd: self.project.root().to_path_buf(),
                 model: started.model.clone(),
@@ -99,19 +104,20 @@ impl Runner {
         self.project.write_private(&prompt_name(&label), prompt)?;
         self.log(&format!("Session {label} started"));
         let model = self.ledger.config.model_for(role);
-        let endpoint = self
-            .ledger
-            .config
-            .endpoints
-            .for_role(role)
-            .map(|(name, _)| name.to_owned());
+        let endpoint = self.endpoint_of(role);
+        let harness = self.ledger.config.own_harness(role);
+        let metered = self.ledger.config.metered(role);
         let watch = WatchConfig {
             turns: ctx.turns.unwrap_or(self.params.turn_budget),
             context_tokens: self.ledger.role_budget_tokens(role, ctx.context_tokens),
             idle: role.edits_code(),
             wrap_up: role.wrap_up(),
         };
-        if self.set_effort(&model, self.ledger.lowers_effort_for(role)) {
+        // An unmetered agent's requests are not the proxy's to set: the
+        // dial is cleared, not left at the last session's (ADR 0054).
+        if !metered {
+            self.clear_effort();
+        } else if self.set_effort(&model, self.ledger.lowers_effort_for(role)) {
             self.log(&format!("  {}", lowered_effort_note(&label)));
         }
         if let Some(sampler) = &self.sampler {
@@ -124,8 +130,18 @@ impl Runner {
             prompt,
             model,
             endpoint,
+            harness,
+            metered,
             watch,
         })
+    }
+
+    /// Clears the engine proxy's effort, for a session whose requests are
+    /// not the proxy's to set.
+    fn clear_effort(&self) {
+        if let Some(dial) = &self.deps.effort {
+            dial.set(None);
+        }
     }
 
     /// Sets the engine proxy's effort for a session of `model`, one step
@@ -294,6 +310,8 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
         role: started.role,
         model: Some(started.model.name.clone()),
         endpoint: started.endpoint.clone(),
+        harness: started.harness,
+        metered: started.metered,
         task: started.ctx.task.clone(),
         attempt: started.ctx.attempt,
         ok: metrics.ok(),
@@ -326,21 +344,20 @@ fn session_record(started: &Started<'_>, metrics: &SessionMetrics, left: Left) -
 
 /// How a session that was `ok` (or not) ended, for its log line. Out of
 /// memory is that of what `served_by` names: the engine or an endpoint
-/// (ADR 0049).
+/// (ADR 0049). A subscription agent's vendor serves no model Tenaz
+/// knows the memory of, so its session says why it stopped instead.
 fn outcome(ok: bool, metrics: &SessionMetrics, served_by: ServedBy<'_>) -> String {
     if ok {
         return "settled".to_owned();
     }
-    let why = if metrics.engine_out_of_memory && metrics.abort_reason.is_none() {
-        match served_by {
-            ServedBy::Engine => "engine out of memory".to_owned(),
-            ServedBy::Endpoint(name) => format!("endpoint {name} out of memory"),
-        }
-    } else {
-        metrics
+    let out_of_memory = metrics.engine_out_of_memory && metrics.abort_reason.is_none();
+    let why = match served_by {
+        ServedBy::Engine if out_of_memory => "engine out of memory".to_owned(),
+        ServedBy::Endpoint(name) if out_of_memory => format!("endpoint {name} out of memory"),
+        _ => metrics
             .stop_cause()
             .or_else(|| metrics.exit_code.map(|c| c.to_string()))
-            .unwrap_or_default()
+            .unwrap_or_default(),
     };
     format!("failed ({why})")
 }
@@ -439,6 +456,22 @@ mod tests {
         assert_eq!(outcome(false, &aborted, ServedBy::Engine), "failed (loop)");
     }
 
+    /// A subscription agent's vendor is no engine whose memory Tenaz knows:
+    /// its failed session says how it stopped, whatever its error said.
+    #[test]
+    fn an_agent_s_failed_session_gives_its_stop_even_when_out_of_memory() {
+        let metrics = SessionMetrics {
+            last_stop_reason: Some(crate::session::StopReason::ToolUse),
+            engine_out_of_memory: true,
+            exit_code: Some(1),
+            ..Default::default()
+        };
+        assert_eq!(
+            outcome(false, &metrics, ServedBy::Agent(HarnessKind::Codex)),
+            "failed (toolUse)"
+        );
+    }
+
     #[test]
     fn the_record_takes_its_context_from_the_start_and_what_was_left() {
         let ctx = SessionCtx {
@@ -459,6 +492,8 @@ mod tests {
                 thinking: None,
             },
             endpoint: Some("cloud".to_owned()),
+            harness: Some(HarnessKind::Codex),
+            metered: false,
             watch: WatchConfig {
                 turns: 40,
                 context_tokens: 32_000,
@@ -483,6 +518,8 @@ mod tests {
         );
         assert_eq!(record.model.as_deref(), Some("p/m"));
         assert_eq!(record.endpoint.as_deref(), Some("cloud"));
+        assert_eq!(record.harness, Some(HarnessKind::Codex));
+        assert!(!record.metered);
         assert_eq!(record.task, ctx.task);
         assert_eq!(record.reverted, ["README.md"]);
         assert!(record.ok);

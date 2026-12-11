@@ -5,9 +5,10 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tenaz_core::ledger::{EngineApi, HarnessKind, Launch, Phase, swap_refusal};
-use tenaz_core::mcp_servers::{check_servers, parse_mcp_servers};
+use tenaz_core::ledger::{EngineApi, Launch, ModelConfig, Phase, swap_refusal};
+use tenaz_core::mcp_servers::{check_role_servers, check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{Restart, RunOptions, Runner};
+use tenaz_core::role::Role;
 use tokio_util::sync::CancellationToken;
 
 use super::harness_bins::HarnessBins;
@@ -101,8 +102,9 @@ pub(crate) struct RunArgs {
 }
 
 impl RunArgs {
-    /// `launch` with this command line's flags applied.
-    fn apply(&self, launch: &Launch, harness: HarnessKind) -> anyhow::Result<Launch> {
+    /// `launch` with this command line's flags applied, for a run
+    /// configured as `config`.
+    fn apply(&self, launch: &Launch, config: &ModelConfig) -> anyhow::Result<Launch> {
         let mut next = launch.clone();
         if let Some(engine) = self.engine {
             next.engine = engine.api();
@@ -113,9 +115,7 @@ impl RunArgs {
         if self.swap_models || self.no_swap_models {
             next.swap_models = self.swap_models;
         }
-        if let Some(bin) = self.bins.get(harness) {
-            next.harness_bin = Some(pinned_path(bin));
-        }
+        self.pin_bins(&mut next, config);
         replace(&mut next.fx_args, self.fx_args.as_ref());
         replace(&mut next.acp_args, self.acp_args.as_ref());
         replace(&mut next.comfyui, self.comfyui.as_ref());
@@ -135,27 +135,46 @@ impl RunArgs {
         Ok(next)
     }
 
+    /// Pins in `launch` the executable given for the run's harness and for
+    /// each harness its roles run in (ADR 0054); a flag for a harness the
+    /// run does not use is ignored.
+    fn pin_bins(&self, launch: &mut Launch, config: &ModelConfig) {
+        if let Some(bin) = self.bins.get(config.harness) {
+            launch.harness_bin = Some(pinned_path(bin));
+        }
+        for kind in config.role_kinds() {
+            if let Some(bin) = self.bins.get(kind) {
+                launch.harness_bins.insert(kind, pinned_path(bin));
+            }
+        }
+    }
+
     /// The run's pinned launch with these flags applied, refused when it
     /// leaves out the proxy a role on another endpoint needs, swaps models
     /// the run cannot swap or names MCP servers its harness would not see.
     /// A refused launch is not saved.
     fn launch_for(&self, ledger: &tenaz_core::ledger::Ledger) -> anyhow::Result<Launch> {
-        let launch = self.apply(&ledger.launch, ledger.config.harness)?;
-        if let Some(why) = ledger.config.endpoints.proxy_refusal(launch.no_proxy) {
+        let config = &ledger.config;
+        let launch = self.apply(&ledger.launch, config)?;
+        if let Some(why) = config.endpoints.proxy_refusal(launch.no_proxy) {
             anyhow::bail!(why);
         }
-        let engine_role_models = ledger.config.engine_serves_several_models();
+        let engine_role_models = config.engine_serves_several_models();
         if let Some(why) = swap_refusal(launch.engine, launch.swap_models, engine_role_models) {
             anyhow::bail!("{why}; tenaz run --no-swap-models turns swapping off");
         }
-        check_servers(&launch.mcp_servers, ledger.config.harness).map_err(|why| {
-            let fix = if self.mcp_servers.is_empty() {
-                "tenaz run --no-mcp drops the pinned servers"
-            } else {
-                "drop --mcp: a run keeps the harness init gave it"
-            };
-            anyhow::anyhow!("{why}; {fix}")
-        })?;
+        let fix = if self.mcp_servers.is_empty() {
+            "tenaz run --no-mcp drops the pinned servers"
+        } else {
+            "drop --mcp: a run keeps the harness init gave it"
+        };
+        check_servers(&launch.mcp_servers, config.harness)
+            .map_err(|why| anyhow::anyhow!("{why}; {fix}"))?;
+        let roles = Role::ALL
+            .into_iter()
+            .filter_map(|role| Some((role, config.own_harness(role)?)));
+        check_role_servers(&launch.mcp_servers, roles)
+            .map_err(|(role, why)| anyhow::anyhow!("{why}, where {role} runs; {fix}"))?;
         Ok(launch)
     }
 }
@@ -171,6 +190,10 @@ fn replace<T: Clone>(slot: &mut Option<T>, flag: Option<&T>) {
 pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let project = move_private(initialized(args.project.clone())?)?;
     let mut ledger = project.load_ledger()?;
+    // Before anything is started or saved: a hand-edited run.json can pin
+    // what `init` refuses to.
+    tenaz_core::role_harnesses::check_pins(&ledger.config)
+        .map_err(|why| anyhow::anyhow!("run.json: {why}"))?;
     // No process the run starts from here inherits an endpoint's key.
     let _kept_out = crate::wiring::keep_keys_out(&ledger.config.endpoints);
     if let Some(origin) = &ledger.origin {
@@ -209,19 +232,7 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
         proxy: !launch.no_proxy,
         swap: launch.swap_models,
     };
-    let harness = wiring::HarnessOptions {
-        bin: PathBuf::from(
-            launch
-                .harness_bin
-                .clone()
-                .unwrap_or_else(|| ledger.config.harness.as_str().to_owned()),
-        ),
-        fx_args: launch
-            .fx_args
-            .clone()
-            .unwrap_or_else(|| vec!["acp".to_owned()]),
-        acp_args: launch.acp_args.clone().unwrap_or_default(),
-    };
+    let harness = harness_options(&ledger.config, &launch);
     let wired = wiring::wire(&project, &engine, &harness, &media).await?;
     let mut runner = Runner::open(project.clone(), wired.deps, stop)?;
     let options = RunOptions {
@@ -234,6 +245,31 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     wired.services.stop().await;
     outcome?;
     Ok(run_exit_code(&project.load_ledger()?))
+}
+
+/// The harnesses' executables and arguments `launch` pins for a run
+/// configured as `config`: the kind's default program when no executable
+/// is pinned for it; a role's harness falls back the same way when it is
+/// built.
+fn harness_options(config: &ModelConfig, launch: &Launch) -> wiring::HarnessOptions {
+    wiring::HarnessOptions {
+        bin: PathBuf::from(
+            launch
+                .harness_bin
+                .as_deref()
+                .unwrap_or_else(|| super::harness_bins::default_program(config.harness)),
+        ),
+        fx_args: launch
+            .fx_args
+            .clone()
+            .unwrap_or_else(|| vec!["acp".to_owned()]),
+        acp_args: launch.acp_args.clone().unwrap_or_default(),
+        role_bins: launch
+            .harness_bins
+            .iter()
+            .map(|(kind, bin)| (*kind, PathBuf::from(bin)))
+            .collect(),
+    }
 }
 
 impl RunArgs {
@@ -289,6 +325,7 @@ mod tests {
     use std::collections::BTreeMap;
 
     use clap::Parser as _;
+    use tenaz_core::ledger::HarnessKind;
     use tenaz_core::mcp_servers::McpServerError;
 
     use super::*;
@@ -309,7 +346,9 @@ mod tests {
                 swap_models: pinned,
                 ..Launch::default()
             };
-            let next = run_args(line).apply(&launch, HarnessKind::Fx).unwrap();
+            let next = run_args(line)
+                .apply(&launch, &config_for(HarnessKind::Fx))
+                .unwrap();
             next.swap_models
         };
         assert!(swap(&["tenaz", "run", "--swap-models"], false));
@@ -322,15 +361,37 @@ mod tests {
     fn run_pins_the_generic_agent_s_arguments() {
         let launch = Launch::default();
         let line = ["tenaz", "run", "--acp-args", "--profile acp"];
-        let next = run_args(&line).apply(&launch, HarnessKind::Acp).unwrap();
+        let next = run_args(&line)
+            .apply(&launch, &config_for(HarnessKind::Acp))
+            .unwrap();
         assert_eq!(
             next.acp_args,
             Some(vec!["--profile".to_owned(), "acp".to_owned()])
         );
         let kept = run_args(&["tenaz", "run"])
-            .apply(&next, HarnessKind::Acp)
+            .apply(&next, &config_for(HarnessKind::Acp))
             .unwrap();
         assert_eq!(kept.acp_args, next.acp_args);
+    }
+
+    /// A role's harness's flag replaces its pinned executable and leaves
+    /// the run's harness's alone (ADR 0054).
+    #[test]
+    fn run_replaces_a_role_s_harness_binary_with_its_flag() {
+        let launch = Launch {
+            harness_bin: Some("/pinned/pi".into()),
+            harness_bins: BTreeMap::from([(HarnessKind::OpenCode, "/pinned/opencode".into())]),
+            ..Launch::default()
+        };
+        let line = ["tenaz", "run", "--opencode-bin", "/opt/opencode"];
+        let next = run_args(&line)
+            .apply(&launch, &opencode_reviewer(HarnessKind::Pi).config)
+            .unwrap();
+        assert_eq!(next.harness_bin.as_deref(), Some("/pinned/pi"));
+        assert_eq!(
+            next.harness_bins,
+            BTreeMap::from([(HarnessKind::OpenCode, "/opt/opencode".into())])
+        );
     }
 
     #[test]
@@ -340,7 +401,9 @@ mod tests {
             ..Launch::default()
         };
         let bin = |line: &[&str]| {
-            let next = run_args(line).apply(&launch, HarnessKind::Qwen).unwrap();
+            let next = run_args(line)
+                .apply(&launch, &config_for(HarnessKind::Qwen))
+                .unwrap();
             next.harness_bin
         };
         let both = [
@@ -374,7 +437,9 @@ mod tests {
             mcp_servers: servers(pinned),
             ..Launch::default()
         };
-        Ok(run_args(line).apply(&launch, HarnessKind::Fx)?.mcp_servers)
+        Ok(run_args(line)
+            .apply(&launch, &config_for(HarnessKind::Fx))?
+            .mcp_servers)
     }
 
     const PINNED: [(&str, &str); 1] = [("old", "http://o/")];
@@ -454,6 +519,74 @@ mod tests {
     fn run_refuses_a_bad_mcp_server() {
         let error = mcp_after(&["tenaz", "run", "--mcp", "media=http://m/"], &[]).unwrap_err();
         assert_eq!(error.to_string(), McpServerError::Reserved.to_string());
+    }
+
+    /// The configuration of a run on `harness`.
+    fn config_for(harness: HarnessKind) -> ModelConfig {
+        crate::testing::ledger_for(harness).config
+    }
+
+    /// A ledger on `harness` whose reviewer runs in `OpenCode`, with the
+    /// MCP servers pinned.
+    fn opencode_reviewer(harness: HarnessKind) -> tenaz_core::ledger::Ledger {
+        let mut ledger = pinned_on(harness);
+        let pinned = tenaz_core::role_harnesses::RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1".into(),
+        };
+        ledger.config.role_harnesses.insert(Role::Reviewer, pinned);
+        ledger
+    }
+
+    /// A role's harness that would not see the pinned MCP servers stops
+    /// the run as the run's would, naming the role; `--no-mcp` lets it
+    /// start (ADR 0054).
+    #[test]
+    fn mcp_a_role_s_harness_would_not_see_is_refused() {
+        let mut ledger = opencode_reviewer(HarnessKind::Fx);
+        ledger
+            .config
+            .role_harnesses
+            .get_mut(&Role::Reviewer)
+            .unwrap()
+            .kind = HarnessKind::Pi;
+        let why = run_args(&["tenaz", "run"]).launch_for(&ledger).unwrap_err();
+        assert_eq!(
+            why.to_string(),
+            format!(
+                "{}, where reviewer runs; tenaz run --no-mcp drops the pinned servers",
+                McpServerError::NotPassed(HarnessKind::Pi)
+            )
+        );
+        let cleared = run_args(&["tenaz", "run", "--no-mcp"]);
+        assert!(cleared.launch_for(&ledger).is_ok());
+        assert!(
+            run_args(&["tenaz", "run"])
+                .launch_for(&opencode_reviewer(HarnessKind::Fx))
+                .is_ok()
+        );
+    }
+
+    /// The executables a run starts: the pinned ones, the kind's default
+    /// program when none is pinned, and a role's only when pinned, as its
+    /// harness falls back to its default program when built.
+    #[test]
+    fn a_run_starts_the_pinned_executables() {
+        let ledger = opencode_reviewer(HarnessKind::Pi);
+        let bare = harness_options(&ledger.config, &Launch::default());
+        assert_eq!(bare.bin, PathBuf::from("pi"));
+        assert!(bare.role_bins.is_empty());
+        let launch = Launch {
+            harness_bin: Some("/opt/pi".into()),
+            harness_bins: BTreeMap::from([(HarnessKind::OpenCode, "/opt/opencode".into())]),
+            ..Launch::default()
+        };
+        let pinned = harness_options(&ledger.config, &launch);
+        assert_eq!(pinned.bin, PathBuf::from("/opt/pi"));
+        assert_eq!(
+            pinned.role_bins,
+            BTreeMap::from([(HarnessKind::OpenCode, PathBuf::from("/opt/opencode"))])
+        );
     }
 
     /// A ledger for `harness` with two servers pinned.

@@ -6,6 +6,80 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `tenaz init --harness-for ROLE=HARNESS` runs one role in another agent
+  than `--harness`, for example a reviewer in OpenCode while Pi builds
+  (ADR 0054). Each agent's version is recorded in `run.json`, its
+  executable comes from its own `--*-bin` flag, and `tenaz run`
+  replaces it the same way. `tenaz run` refuses a `run.json` whose
+  pins `init` would refuse.
+  `run.json` gains `roleHarnesses` in its config and `harnessBins` in
+  its launch, `tenaz status` a `Role harnesses:` line and
+  `role_harnesses` in `--json` (each role's `kind`, `version` and
+  `metered`), and a session record in `journal.jsonl` gains `harness`
+  when it ran in another agent than the run's. Such an agent that
+  cannot open a session blocks the run; one at its usage limit is
+  handled as in a session. Tested with the scripted harness, and in
+  three real runs with Codex roles; other agents only with the
+  scripted harness.
+- `tenaz init --harness-for ROLE=codex` runs a role in OpenAI's Codex
+  CLI on the user's own ChatGPT subscription (ADR 0054), through its ACP
+  adapter `codex-acp` (`@agentclientprotocol/codex-acp`; `--codex-bin`
+  when it is not on PATH). The role needs `--model-for` with Codex's
+  model id and `--context-window-for`; `init` refuses an
+  `--endpoint-for` on it, `--harness codex`, and a run with every role
+  on Codex, and warns when the builder is on it. Each session starts the
+  adapter in its `workspace-write` mode: Codex writes and runs commands
+  in the project as any agent does; before it writes outside the
+  project or uses the network it should ask over ACP (not yet seen:
+  the two runs in this mode made no such request), and Tenaz allows it.
+  Its model and the role's thinking level, as Codex's reasoning effort,
+  go in `CODEX_CONFIG`; the run's MCP servers are offered in
+  `session/new`.
+  - Its sessions run unmetered: they talk to OpenAI, not through the
+    proxy, so their tokens are not counted. A session record in
+    `journal.jsonl` says `metered: false`, with a zero `usage` and the
+    agent's own context as `context_peak`; its failures are rerun as an
+    `engine-retry` with the cause `agent`, and lower no context cap.
+    `tenaz status` marks the role `(unmetered)`.
+  - Codex keeps the user's `HOME` and sign-in in `~/.codex` (or an
+    absolute `CODEX_HOME`), which a sandboxed run lets every session
+    write, with `config.toml` and `AGENTS.md` there protected. `init`
+    names the folder, and `init` and `tenaz run` refuse a
+    `sandboxDenyRead` that would hide it. Codex starts without
+    `CODEX_API_KEY` and `OPENAI_API_KEY` (and a relative `CODEX_HOME`,
+    which Codex would read from the project).
+  - A run waits out Codex's usage limit. When the adapter answers that
+    the limit is reached (-32003, with `resetsAt`), the run waits until
+    the reset plus a minute and reruns the session, counting no failure
+    or attempt, and `journal.jsonl` gains a `quota-wait` record
+    (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset
+    given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
+    default, for one session's waits in all), the run blocks as
+    `quota exhausted: <role> on codex`; `tenaz run --resume` starts it
+    again. `tenaz watch` shows the limit.
+  - A command's output, which `codex-acp` sends in `_meta` rather than
+    as the call's content, is its result (its last 16 KiB) in the
+    session's transcript, the loop checks and what the next session is
+    told of the last check. Codex may not stream a command's first
+    lines, and `codex-acp` does not resend them, so they are missing
+    (see Known gaps).
+
+  Tested with fakes and a fake adapter, and in three real runs with
+  `codex-acp` 2.13.0, the last two in `workspace-write` (see Known
+  gaps in `docs/COMPATIBILITY.md`).
+- `tenaz run` asks `codex login status` how you are signed in before
+  the first session of a run with a role on Codex (ADR 0054),
+  with Codex's API key variables dropped as its agent drops them. A
+  ChatGPT sign-in lets the run go on; no sign-in, an API key (billed per
+  token), or no answer (`codex` not on PATH, say) stops it before any
+  session, naming the roles and `codex login`. Tenaz never signs in and
+  keeps none of what the command prints. Tested with a fake `codex`;
+  the real Codex CLI 0.170.0 gave the ChatGPT and not-signed-in answers
+  by hand, and three real runs passed it with Codex CLI 0.177.1 signed
+  in with ChatGPT; the API key answer is from Codex's source only.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added

@@ -13,6 +13,21 @@ use tenaz_core::ports::ProcessTable;
 
 use crate::engine::spans::{EngineSpans, ago};
 
+/// How many slices [`stall_tolerant_sleep`] cuts its limit into.
+pub(crate) const STALL_SLICES: u32 = 20;
+
+/// Sleeps `limit` in [`STALL_SLICES`] equal sleeps, one after the other,
+/// so that a stall of Tenaz's process (swapped out, stopped, starved for a
+/// moment) uses up at most one of them: a deadline built on it still
+/// leaves one slice of `limit` after the stall for what
+/// happened during it to be seen. Time that passes while the process runs
+/// counts as usual.
+pub(crate) async fn stall_tolerant_sleep(limit: Duration) {
+    for _ in 0..STALL_SLICES {
+        tokio::time::sleep(limit / STALL_SLICES).await;
+    }
+}
+
 /// `program` for tokio, built without the variables Tenaz keeps out
 /// (ADR 0049).
 pub(crate) fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
@@ -254,7 +269,7 @@ fn output(program: &str, args: &[&str], until: Instant) -> Option<String> {
 
 /// Kills process group `group`. Through `kill(1)`, as the crate has no
 /// unsafe code; a group already empty is no error.
-async fn kill_group(group: u32) {
+pub(crate) async fn kill_group(group: u32) {
     let mut kill = tokio_command("kill");
     let _ = kill
         .args(["-KILL", "--", &format!("-{group}")])

@@ -563,3 +563,49 @@ fn final_cycles_refuses_zero() {
     let error = crate::Cli::try_parse_from(zero).err().unwrap();
     assert_eq!(error.kind(), clap::error::ErrorKind::ValueValidation);
 }
+
+mod role_harnesses;
+
+/// An agent's state folder in `home`.
+fn agent_with_state(home: &Path) -> AgentHost {
+    let state = home.join(".agent");
+    std::fs::create_dir(&state).unwrap();
+    AgentHost {
+        state_dirs: vec![state],
+        ..AgentHost::default()
+    }
+}
+
+/// `init` refuses a `sandboxDenyRead` that holds an agent's state folder,
+/// and keeps the default one (ADR 0054).
+#[test]
+fn init_refuses_a_deny_read_that_hides_an_agent_s_state() {
+    let home = tempfile::tempdir().unwrap();
+    let agents = agent_with_state(home.path());
+    let params = RunParams {
+        sandbox_deny_read: home.path().display().to_string(),
+        ..RunParams::default()
+    };
+    let error = format!("{:#}", check_agent_state(&params, &agents).unwrap_err());
+    assert!(
+        error.starts_with(
+            "give --set sandboxDenyRead=... without that folder: sandboxDenyRead covers "
+        ),
+        "{error}"
+    );
+    assert!(check_agent_state(&RunParams::default(), &agents).is_ok());
+}
+
+/// `init` names where the run's agents keep their own state, and says
+/// nothing when they keep none (ADR 0054).
+#[test]
+fn init_names_where_the_agents_keep_their_state() {
+    let home = tempfile::tempdir().unwrap();
+    let agents = agent_with_state(home.path());
+    let note = agent_state_note(&agents).unwrap();
+    assert!(
+        note.contains(&agents.state_dirs[0].display().to_string()),
+        "{note}"
+    );
+    assert!(agent_state_note(&AgentHost::default()).is_none());
+}

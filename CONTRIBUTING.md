@@ -44,7 +44,7 @@ macOS memory probe test is ignored on other platforms.
 | `tenaz-core` | `crates/core` | Domain, ports and orchestration. No process, network or git code. |
 | `tenaz-adapters` | `crates/adapters` | git, the verify runner, macOS memory probe, notifier, engine adapters (generic, load API), the check of another endpoint's models (ADR 0049), media adapters (ComfyUI, OpenAI Images), Prometheus metrics. |
 | `tenaz-proxy` | `crates/proxy` | OpenAI-compatible reverse proxy: per-request usage, hold while swapping, engine error messages, tool-argument repair, lowered effort, replies at the output limit reported as cut. |
-| `tenaz-acp` | `crates/acp` | Harness adapter over ACP (fx and any ACP agent). |
+| `tenaz-acp` | `crates/acp` | Harness adapter over ACP (fx, Codex's adapter and any ACP agent). |
 | `tenaz-pi` | `crates/pi` | Harness adapter over Pi's `--mode rpc`. |
 | `tenaz-mcp` | `crates/mcp` | MCP server exposing media tools that take the lease. |
 | `tenaz` | `crates/cli` | The `tenaz` binary: one module per command under `src/commands/` (`init`, `run`, `status`, `watch`, `finish`, `demo`, `doctor`; `info` for `params` and `guide`, `shims` for the hidden `fx-shim` and `sandbox-exec`); `main.rs` parses and dispatches. |
@@ -75,6 +75,14 @@ when another thread forks while the script is open for writing. A binary
 with a single test (`crates/acp/tests/subprocess_exit.rs`) does not need it.
 The scripted harness in `tenaz-core`, which may not start processes, still
 writes its `verify` in-process.
+
+A test that must fail rather than hang waits with
+`tenaz_adapters::testing::within`, not `tokio::time::timeout`, when what
+it waits for is learned on another thread, as an ACP agent's exit and
+output are (`async-process` learns of them on threads of its own). The
+timeout counts all the time that passes: a test process stalled past it,
+swapped out on a busy machine, fails though nothing hung. `within`
+counts a stall as at most a twentieth of its limit.
 
 ## License
 

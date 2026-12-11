@@ -21,8 +21,10 @@ use tenaz_adapters::metrics::PrometheusMetrics;
 use tenaz_adapters::notify::DesktopNotifier;
 use tenaz_adapters::probe_macos::MacMemoryProbe;
 use tenaz_adapters::sandbox::{Guard, GuardedHarness, GuardedJobs, GuardedVerify, Policy};
+use tenaz_adapters::sign_in::VendorCli;
 use tenaz_adapters::swept::SweptHarness;
 use tenaz_adapters::verify::VerifyProcess;
+use tenaz_core::agent_host::{AgentHost, UserHome};
 use tenaz_core::cache_report::CacheReport;
 use tenaz_core::lease::{Gate, LeaseManager, LeaseTransition};
 use tenaz_core::ledger::{HarnessKind, JournalRecord, ModelConfig};
@@ -39,11 +41,13 @@ use tenaz_proxy::{OutputLimit, Proxy, ProxyEvent};
 
 use endpoints::Dials;
 pub(crate) use endpoints::keep_keys_out;
-use harness::{HarnessInputs, build_harness, user_caches};
+use harness::{HarnessInputs, user_caches};
+use role_harnesses::build_harnesses;
 
 mod endpoints;
 pub(crate) use endpoints::endpoint_key;
 mod harness;
+mod role_harnesses;
 
 pub enum EngineChoice {
     LoadApi,
@@ -104,6 +108,9 @@ pub struct HarnessOptions {
     pub fx_args: Vec<String>,
     /// The arguments that put the generic agent in ACP mode.
     pub acp_args: Vec<String>,
+    /// The executable of each harness that runs a role instead of the
+    /// run's (ADR 0054).
+    pub role_bins: BTreeMap<HarnessKind, PathBuf>,
 }
 
 pub struct MediaOptions {
@@ -324,6 +331,9 @@ pub async fn wire(
         .load_ledger()
         .context("No .tenaz/run.json; run init first")?;
     let config = &ledger.config;
+    // Read once, so the sandbox, the agents and the sign-in check agree on
+    // where each agent keeps its state (ADR 0054).
+    let home = user_home();
     let base_url = config
         .base_url
         .clone()
@@ -371,11 +381,8 @@ pub async fn wire(
     } else {
         base_url.clone()
     };
-    let sandbox = sandbox(project, &ledger.params)?;
-    let wrapper = sandbox
-        .as_ref()
-        .map_or_else(Vec::new, |s| s.wrapper.clone());
-    let mut harness = build_harness(&HarnessInputs {
+    let sandbox = sandbox(project, &ledger.params, config, &home)?;
+    let mut harness = build_harnesses(&HarnessInputs {
         project,
         config,
         options: harness,
@@ -385,8 +392,9 @@ pub async fn wire(
         skills: &ledger.skills,
         params: &ledger.params,
         feed: &feed,
-        wrapper: &wrapper,
-        caches: &user_caches(),
+        wrapper: &Sandbox::wrapper_of(sandbox.as_ref()),
+        caches: &user_caches(&home),
+        agent_host: &|kind| AgentHost::of(kind, &home),
     })?;
     let (verify, jobs) = runners(project, &ledger.params, sandbox.as_ref());
     if let Some(sandbox) = sandbox {
@@ -408,16 +416,22 @@ pub async fn wire(
         notifier: Arc::new(notifier(project)),
         engine: real.then_some(engine_adapter),
         lease: real.then_some(lease),
-        engine_metrics: PrometheusMetrics::from_base_url(&base_url)
-            .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>),
+        engine_metrics: engine_metrics(&base_url),
         memory: memory_probe(&base_url)?,
         endpoint: dials.endpoint(),
         endpoint_check: dials.check.clone(),
+        sign_in: Some(Arc::new(VendorCli::new(&home))),
         effort: dials.effort,
         cache_report,
         write_scope: outside_write_scope(project, &ledger.params),
     };
     Ok(Wired { deps, services })
+}
+
+/// The engine's Prometheus counters at `base_url`, when it has them.
+fn engine_metrics(base_url: &str) -> Option<Arc<dyn tenaz_core::ports::EngineMetricsSource>> {
+    PrometheusMetrics::from_base_url(base_url)
+        .map(|m| Arc::new(m) as Arc<dyn tenaz_core::ports::EngineMetricsSource>)
 }
 
 /// What the engine at `base_url` holds in memory, read on macOS only.
@@ -460,7 +474,7 @@ fn runners(
     Arc<dyn tenaz_core::ports::VerifyRunner>,
     Arc<dyn tenaz_core::ports::JobRunner>,
 ) {
-    let wrapper = sandbox.map(|s| s.wrapper.clone()).unwrap_or_default();
+    let wrapper = Sandbox::wrapper_of(sandbox);
     let verify = Arc::new(
         VerifyProcess::new(project.root())
             .at(params.verify_path())
@@ -482,9 +496,23 @@ struct Sandbox {
     guard: Arc<Guard>,
 }
 
-/// The sandbox when the run asks for one (`sandbox` in run.json), checked
-/// by starting a program in it; an error when this machine cannot give one.
-fn sandbox(project: &Project, params: &RunParams) -> anyhow::Result<Option<Sandbox>> {
+impl Sandbox {
+    /// The launcher prefix a program starts through: none without a sandbox.
+    fn wrapper_of(sandbox: Option<&Self>) -> Vec<String> {
+        sandbox.map(|s| s.wrapper.clone()).unwrap_or_default()
+    }
+}
+
+/// The sandbox when the run asks for one (`sandbox` in run.json), with
+/// what the agents of the run `config` need in the user's `home` (ADR
+/// 0054), checked by starting a program in it; an error when this machine
+/// cannot give one.
+fn sandbox(
+    project: &Project,
+    params: &RunParams,
+    config: &ModelConfig,
+    home: &UserHome,
+) -> anyhow::Result<Option<Sandbox>> {
     if !params.sandbox {
         return Ok(None);
     }
@@ -494,7 +522,12 @@ fn sandbox(project: &Project, params: &RunParams) -> anyhow::Result<Option<Sandb
         &params.sandbox_allow_write,
         &params.sandbox_deny_read,
     )
-    .context("cannot build the sandbox policy")?;
+    .context("cannot build the sandbox policy")?
+    .with_agents(&AgentHost::for_run(config, home))
+    .context(
+        "cannot give the run's agents their own state in the sandbox; take it out of \
+         sandboxDenyRead in the params of .tenaz/run.json",
+    )?;
     policy.probe(&launcher).context(
         "the run asks for a sandbox (\"sandbox\": true in the params of .tenaz/run.json) and \
          this machine cannot give one; fix that, or set it to false to run without one",
@@ -660,8 +693,8 @@ async fn start_proxy(
 /// What the engine proxy does for the run in `ledger`: the output limit
 /// of a request that carries none (put into it when the run sets
 /// `maxOutputTokens`, ADR 0041), how much earlier reasoning it keeps, the
-/// summary request it refuses for the agent (ADRs 0022 and 0030), the
-/// request defaults, and the `dials` the orchestrator sets each
+/// summary requests it refuses for each of the run's agents (ADRs 0022,
+/// 0030 and 0054), the request defaults, and the `dials` the orchestrator sets each
 /// session's effort (ADR 0042) and endpoint (ADR 0049) on.
 fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials: &Dials) {
     proxy.output_limit = Some(ledger.params.max_output_tokens.map_or(
@@ -669,11 +702,22 @@ fn set_up_for_run(proxy: &mut Proxy, ledger: &tenaz_core::ledger::Ledger, dials:
         |limit| OutputLimit::Imposed(limit.get()),
     ));
     proxy.past_reasoning_budget = ledger.params.past_reasoning_budget();
-    proxy.compaction_prompt_opening =
-        tenaz_acp::compaction_prompt(ledger.config.harness).map(str::to_owned);
+    proxy.compaction_prompt_openings = ledger
+        .config
+        .harness_kinds()
+        .into_iter()
+        .filter_map(tenaz_acp::compaction_prompt)
+        .map(str::to_owned)
+        .collect();
     proxy.request_defaults = request_defaults(ledger.params.temperature);
     proxy.effort.clone_from(&dials.effort);
     proxy.endpoints.clone_from(&dials.routes);
+}
+
+/// The user's `HOME` and the variables that move an agent's folder out of
+/// it, as this process sees them (ADR 0054).
+pub(crate) fn user_home() -> UserHome {
+    UserHome::new(std::env::home_dir(), |name| std::env::var(name).ok())
 }
 
 #[cfg(test)]
@@ -722,6 +766,7 @@ mod tests {
             role_models: BTreeMap::from([(Role::Reviewer, critic.clone()), (Role::Split, critic)]),
             role_thinking: BTreeMap::new(),
             endpoints: tenaz_core::endpoints::Endpoints::default(),
+            role_harnesses: std::collections::BTreeMap::new(),
         };
         let agent = dir.path().join("pi-agent");
         let base_url = "http://127.0.0.1:4001/v1";
@@ -891,6 +936,43 @@ mod tests {
         assert!(media_adapter(&none, llm).unwrap().is_none());
     }
 
+    /// A run that `wire` builds asks each subscription agent's CLI whether
+    /// the user is signed in before the first session (ADR 0054), so a
+    /// signed-out Codex stops the run instead of failing its sessions.
+    #[tokio::test]
+    async fn a_wired_run_checks_its_agents_sign_in() {
+        use tenaz_core::ledger::HarnessKind;
+        let dir = tempfile::tempdir().unwrap();
+        let project = tenaz_core::project::Project::new(dir.path());
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Fake);
+        ledger.config.base_url = Some("http://127.0.0.1:1/v1".into());
+        project.save_ledger(&ledger).unwrap();
+        let engine = super::EngineOptions {
+            kind: super::EngineChoice::LoadApi,
+            proxy: false,
+            swap: false,
+        };
+        let harness = super::HarnessOptions {
+            bin: "fake".into(),
+            fx_args: vec![],
+            acp_args: vec![],
+            role_bins: BTreeMap::new(),
+        };
+        let media = MediaOptions {
+            comfyui: None,
+            workflows: BTreeMap::new(),
+            images_url: None,
+            image_model: None,
+            meshes_url: None,
+            mesh_model: None,
+            timeout: Duration::from_secs(1),
+        };
+        let wired = super::wire(&project, &engine, &harness, &media)
+            .await
+            .unwrap();
+        assert!(wired.deps.sign_in.is_some());
+    }
+
     /// The proxy of a dsh or Qwen Code run refuses that agent's summary
     /// request before it reaches the engine (there is none here).
     #[tokio::test]
@@ -1013,8 +1095,37 @@ mod tests {
                 &crate::testing::ledger_for(harness),
                 &Dials::default(),
             );
-            assert_eq!(proxy.compaction_prompt_opening, None, "{harness}");
+            assert!(proxy.compaction_prompt_openings.is_empty(), "{harness}");
         }
+    }
+
+    /// A role in Qwen Code has its summary requests refused in a run on
+    /// another harness, so the proxy refuses them whichever session sends
+    /// them (ADR 0054).
+    #[test]
+    fn a_role_s_harness_has_its_summary_requests_refused_too() {
+        use tenaz_core::ledger::HarnessKind;
+        use tenaz_core::role::Role;
+        use tenaz_core::role_harnesses::RoleHarness;
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Pi);
+        ledger.config.role_harnesses.insert(
+            Role::Reviewer,
+            RoleHarness {
+                kind: HarnessKind::Qwen,
+                version: "1".into(),
+            },
+        );
+        let mut proxy = tenaz_proxy::Proxy::new(
+            "http://127.0.0.1:1",
+            tenaz_adapters::http::client(),
+            Gate::new(),
+            Arc::new(|_| {}),
+        );
+        super::set_up_for_run(&mut proxy, &ledger, &Dials::default());
+        assert_eq!(
+            proxy.compaction_prompt_openings,
+            [tenaz_acp::compaction_prompt(HarnessKind::Qwen).unwrap()]
+        );
     }
 
     /// A run's proxy takes 16,384 as the limit of a request that names

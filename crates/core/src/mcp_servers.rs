@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::ledger::HarnessKind;
+use crate::role::Role;
 
 /// The name of Tenaz's own media server, which a user's server cannot take.
 pub const MEDIA_SERVER: &str = "media";
@@ -106,9 +107,36 @@ pub fn check_servers(
     }
 }
 
+/// `servers` refused for the first of `roles` whose own harness would
+/// not see them, with that role (ADR 0054). The servers themselves are
+/// checked with the run's harness by [`check_servers`].
+pub fn check_role_servers(
+    servers: &BTreeMap<String, String>,
+    roles: impl IntoIterator<Item = (Role, HarnessKind)>,
+) -> Result<(), (Role, McpServerError)> {
+    for (role, kind) in roles {
+        check_servers(servers, kind).map_err(|why| (role, why))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_role_s_harness_that_would_not_see_the_servers_refuses_them() {
+        let servers = BTreeMap::from([("b".to_owned(), "http://h/".to_owned())]);
+        let roles = [
+            (Role::Builder, HarnessKind::OpenCode),
+            (Role::Reviewer, HarnessKind::Pi),
+        ];
+        assert_eq!(
+            check_role_servers(&servers, roles),
+            Err((Role::Reviewer, McpServerError::NotPassed(HarnessKind::Pi)))
+        );
+        assert_eq!(check_role_servers(&BTreeMap::new(), roles), Ok(()));
+    }
 
     fn parse(specs: &[&str]) -> Result<BTreeMap<String, String>, McpServerError> {
         let specs: Vec<String> = specs.iter().map(|s| (*s).to_owned()).collect();
