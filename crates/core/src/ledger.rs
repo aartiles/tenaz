@@ -1077,6 +1077,25 @@ mod tests {
         assert_eq!("claude".parse::<HarnessKind>(), Err(()));
     }
 
+    /// `ALL` lists every kind once, in order: a new kind fails to compile
+    /// here until it is given the next place, which `LAST` then names.
+    #[test]
+    fn all_lists_every_harness_kind_once() {
+        const LAST: usize = 7;
+        let place = |kind: HarnessKind| match kind {
+            HarnessKind::Fx => 0,
+            HarnessKind::Pi => 1,
+            HarnessKind::OpenCode => 2,
+            HarnessKind::Qwen => 3,
+            HarnessKind::Dsh => 4,
+            HarnessKind::Acp => 5,
+            HarnessKind::Fake => 6,
+            HarnessKind::Codex => LAST,
+        };
+        let places: Vec<usize> = HarnessKind::ALL.into_iter().map(place).collect();
+        assert_eq!(places, (0..=LAST).collect::<Vec<_>>());
+    }
+
     #[test]
     fn swapping_needs_a_model_map_and_the_load_api() {
         let refused = |engine, role_models| swap_refusal(engine, true, role_models);
