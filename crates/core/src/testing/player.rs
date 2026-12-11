@@ -332,9 +332,11 @@ impl Player {
             .then(|| field(prompt, "Task"))
             .flatten()
             .map(str::to_owned);
-        // A build and a review report their usage limit where their own
-        // script is played.
-        if matches!(role, Role::Split | Role::Replan | Role::FinalReviewer)
+        // Every role but the builder and the reviewer reports its usage
+        // limit here, before its script runs. Those two report theirs
+        // inside their own script, after the steps it may take first
+        // (`cut_short`, `review_starts`).
+        if !matches!(role, Role::Builder | Role::Reviewer)
             && self.limited(role, task.as_deref()).await
         {
             return;

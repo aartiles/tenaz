@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use super::{Blocked, deps, fake_project, resume, run, sessions};
-use crate::ledger::{HarnessKind, JournalRecord, Phase, SessionRecord};
+use crate::ledger::{BootstrapStep, HarnessKind, JournalRecord, Phase, SessionRecord};
 use crate::orchestrator::Deps;
 use crate::ports::Clock;
 use crate::project::Project;
@@ -338,6 +338,33 @@ async fn a_replan_s_usage_limit_is_waited_out_and_the_replan_rerun() {
 async fn a_final_review_s_usage_limit_is_waited_out_and_the_review_rerun() {
     let base = ScriptedHarness::default();
     assert_planner_waited_out(Role::FinalReviewer, None, base, &[]).await;
+}
+
+/// A bootstrap step's usage limit is waited out like a review's: the same
+/// step reruns, as the same attempt, and is validated once, after it.
+#[tokio::test(start_paused = true)]
+async fn a_bootstrap_s_usage_limit_is_waited_out_and_the_step_rerun() {
+    let stepwise = ScriptedHarness {
+        stepwise_bootstrap: true,
+        ..ScriptedHarness::default()
+    };
+    let limit = Limit::of(Role::Bootstrap, None, Some(RESETS_IN));
+    let (_work, project, _) = run_with_quota_on(stepwise, &[], limit, None).await;
+    assert_waited_out(&project, limit, "bootstrap");
+    let validations: Vec<(BootstrapStep, u32)> = project
+        .journal()
+        .into_iter()
+        .filter_map(|e| match e.record {
+            JournalRecord::BootstrapValidation { step, attempt, .. } => Some((step, attempt)),
+            _ => None,
+        })
+        .collect();
+    let once = [
+        (BootstrapStep::Spec, 1),
+        (BootstrapStep::Verify, 1),
+        (BootstrapStep::Tasks, 1),
+    ];
+    assert_eq!(validations, once);
 }
 
 #[tokio::test(start_paused = true)]
