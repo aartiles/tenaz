@@ -15,7 +15,8 @@ uses [Semantic Versioning](https://semver.org/).
   replaces it the same way.
   `run.json` gains `roleHarnesses` in its config and `harnessBins` in
   its launch, `tenaz status` a `Role harnesses:` line and
-  `role_harnesses` in `--json`, and a session record in `journal.jsonl`
+  `role_harnesses` in `--json` (each role's `kind`, `version` and
+  `metered`), and a session record in `journal.jsonl`
   gains `harness` when it ran in another agent than the run's. Such an
   agent that cannot open a session blocks the run. Tested with the
   scripted harness only.
@@ -36,8 +37,7 @@ uses [Semantic Versioning](https://semver.org/).
     `journal.jsonl` says `metered: false`, with a zero `usage` and the
     agent's own context as `context_peak`; its failures are rerun as an
     `engine-retry` with the cause `agent`, and lower no context cap.
-    `tenaz status` marks the role `(unmetered)`, and every entry of
-    `role_harnesses` in `--json` gains `metered`.
+    `tenaz status` marks the role `(unmetered)`.
   - Codex keeps the user's `HOME` and sign-in in `~/.codex` (or an
     absolute `CODEX_HOME`), which a sandboxed run lets every session
     write, with `config.toml` and `AGENTS.md` there protected. `init`

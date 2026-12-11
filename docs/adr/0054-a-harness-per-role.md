@@ -110,9 +110,9 @@ Some of this is already in place:
     already reports the pin, so a role's version is pinned by `init` and
     `tenaz run` reads it from `run.json`. The router reports the run
     harness's `info()`.
-  - `SessionEvent` gains `QuotaExhausted { resets_at }`, an optional UTC
-    instant. The scripted harness can emit it. `tenaz watch` and the
-    session's event handling handle it.
+  - `SessionEvent` gains `QuotaExhausted { limit: UsageLimit }`, whose
+    `resets_at` is an optional UTC instant. The scripted harness can
+    emit it. `tenaz watch` and the session's event handling handle it.
   Tests use the scripted harness for every role unless they name
   another.
 - What is now set from the run's one harness is set from the session's:
@@ -191,7 +191,9 @@ Some of this is already in place:
   CLI before the first session, through the port `SignInCheck` with the
   fake `testing::SignedIn` and the adapter `sign_in::VendorCli`. A
   vendor CLI without one cannot have a profile. A session that fails
-  anyway blocks as `harness failed:`, as above.
+  anyway is rerun as an `engine-retry` with the cause `agent`; after
+  `engineRetries` of them in a row the run blocks, naming the agent
+  (`7 sessions in a row in codex failed (last: …)`).
 
 **`AgentProfile`**
 
