@@ -18,9 +18,9 @@
 //! ask; see ADR 0054, step 4.) The run's MCP servers are offered in
 //! `session/new`.
 //!
-//! At its usage limit the adapter answers the prompt with the JSON-RPC
-//! error -32003 (`QuotaExceededError`), its `data` naming when the window
-//! resets in `resetsAt`.
+//! At its usage limit the adapter answers a prompt, or `session/new`,
+//! with the JSON-RPC error -32003 (`QuotaExceededError`), its `data`
+//! naming when the window resets in `resetsAt`.
 
 use std::io;
 use std::path::{Path, PathBuf};

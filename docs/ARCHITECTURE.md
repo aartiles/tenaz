@@ -91,9 +91,10 @@ a test gives it, `ScriptedVerify`, which judges the scripted harness's
 checks without a shell, `ScriptedJobs`, which runs heavy jobs without a
 shell (ADR 0010), `ScriptedProcesses`, a process table read from
 listings a test gives it (ADR 0031), `SignedIn`, a `SignInCheck` that
-answers as a test says and notes what it was asked (ADR 0054), and `SnapshotVcs`, a repository kept as snapshots
-in memory; `vcs_contract_tests!` holds it and
-`GitRepo` to the same checks (ADR 0005). They serve the core's own tests
+answers as a test says and notes what it was asked (ADR 0054), and
+`SnapshotVcs`, a repository kept as snapshots in memory;
+`vcs_contract_tests!` holds it and `GitRepo` to the same checks (ADR
+0005). They serve the core's own tests
 and the crates above it. `tenaz-adapters` has a `testing` feature too:
 `write_executable`, for a test that writes a script and then runs it,
 `gone_within`, which checks that a process is gone, zombies included, and

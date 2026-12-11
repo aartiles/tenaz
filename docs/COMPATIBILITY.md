@@ -13,7 +13,7 @@ below; this page is about the real ones.
 | | Windows | Not supported. |
 | Harness | [fx](https://github.com/vercel-labs/fx) 0.0.14 and 0.0.15 over ACP | Tested end to end: preflight, bootstrap, build, review, steering, pause and resume. |
 | | [Pi](https://github.com/earendil-works/pi) 1.1.0 and 1.4.0 in RPC mode | Tested end to end to a COMPLETE run: 1.1.0 with the user's own `models.json`, 1.4.0 with the generated configuration through the proxy and two models (see Known gaps). No media tools (see below). |
-| | [OpenCode](https://github.com/sst/opencode) 1.19.5 (`--harness opencode`) and [Qwen Code](https://github.com/QwenLM/qwen-code) 0.26.6 (`--harness qwen`), both over ACP | One real run each with Qwen3.8-27B on mlx-serve: OpenCode to COMPLETE, Qwen Code to BLOCKED by a replan the run rejected, not by the agent; Tenaz now accepts that replan (ADR 0018). Less tried than fx and Pi (see Known gaps). |
+| | [OpenCode](https://github.com/sst/opencode) 1.19.5 and 2.5.1 (`--harness opencode`) and [Qwen Code](https://github.com/QwenLM/qwen-code) 0.26.6 (`--harness qwen`), both over ACP | One real run each with Qwen3.8-27B on mlx-serve: OpenCode to COMPLETE, Qwen Code to BLOCKED by a replan the run rejected, not by the agent; Tenaz now accepts that replan (ADR 0018). OpenCode 2.5.1: three runs as the run's harness beside Codex roles, with Qwen3.8-Flash-Next on Sushi (see Codex under Known gaps). Less tried than fx and Pi (see Known gaps). |
 | | [Codex CLI](https://github.com/openai/codex) through [codex-acp](https://github.com/agentclientprotocol/codex-acp) 2.13.0 (`--harness-for ROLE=codex`), on the user's ChatGPT subscription | A role's harness only, unmetered. Built from the adapter's documentation and tested against a fake adapter; three real runs, the last two in the mode it starts now (see Known gaps). |
 | | Other ACP agents (`--harness acp`) | The command `--acp-bin` names, with `--acp-args`, told about each session in the file `TENAZ_AGENT_SESSION` names. Tested with unit tests only; no real agent run through it yet. |
 | | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) 0.2.2-rc.1 (`--harness dsh`) over ACP | Its patch checked with `dsh --profile acp --dump-config` in a fresh `DSH_HOME`, and its ACP behaviour by a probe through the fx path on 2026-11-07 (preflight with Qwen3.8-Flash-Next on Sushi 1.5.1). Two runs to COMPLETE with Qwen3.8-Flash-Next on Sushi 1.5.1: a small goal on 2026-11-07 (17 sessions) and the raycaster game brief on 2026-11-08 (19 h 20 min, 60 sessions, 19 tasks), preflight `tools=true` in both (see Known gaps). |
@@ -146,24 +146,31 @@ above), so a 32k context is the practical floor (`contextFloor`).
 ## Known gaps
 
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
-  scripted harness and fakes only: the routing harness, the pins in
+  scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness
   cannot open a session, and the proxy refusing each harness's summary
-  request. No real run has put two agents in one run yet, so whether
-  two agents' homes and processes get along is untried. The preflight
-  runs in the run's harness only: a role's harness is first tried by
-  its first session, and blocks the run if it cannot open one. Its
-  version is pinned at `init` and not checked again at `tenaz run`, as
-  the run's harness's is not.
-- **Codex's unmetered sessions** (ADR 0054). Tested with fakes only (a
-  fake ACP agent and the scripted harness). Its requests go to `OpenAI`,
-  not through the proxy: the effort dial is cleared for its sessions,
-  no request of theirs is recorded, and its model is left out of the
-  lease and of `--swap-models`. Whether Codex signs in and works under
-  the sandbox with `~/.codex` writable is untried. The sandbox's guard
-  keeps Codex's `config.toml` and `AGENTS.md` as they were when the run
-  started: an edit the user makes to one during the run is put back
-  after the next session, and logged as that session's.
+  request. Three real runs put OpenCode (the run's harness) and Codex
+  (reviewer and final reviewer) in one run (see Codex below). No real
+  run has given a role another agent, such as OpenCode while Pi
+  builds, so two agents with Tenaz-written homes in one run are
+  untried. The preflight runs in the run's harness only: a role's
+  harness is first tried by its first session, and blocks the run if
+  it cannot open one. Its version is pinned at `init` and not checked
+  again at `tenaz run`, as the run's harness's is not.
+- **Codex's unmetered sessions** (ADR 0054). Tested with fakes (a fake
+  ACP agent and the scripted harness), and in three real runs whose
+  Codex sessions ran unmetered with no proxy request. Untried:
+  `--swap-models` with a Codex role (no run swapped models), a cut
+  reply's lowered effort beside Codex sessions (none was cut), and
+  Tenaz's sandbox (`sandbox: false` in all three). Its
+  requests go to OpenAI, not through the proxy: the effort dial is
+  cleared for its sessions, no request of theirs is recorded, and its
+  model is left out of the lease and of `--swap-models`. Whether Codex
+  signs in and works under the sandbox with `~/.codex` writable is
+  untried. The sandbox's guard keeps Codex's `config.toml` and
+  `AGENTS.md` as they were when the run started: an edit the user makes
+  to one during the run is put back after the next session, and logged
+  as that session's.
 - **Waiting out Codex's usage limit** (ADR 0054). Tested with fakes
   only: an in-process fake ACP agent that answers a prompt or
   `session/new` with an error, the fake adapter below, and the
@@ -221,9 +228,7 @@ above), so a 32k context is the practical floor (`contextFloor`).
   most likely printed before it; the user's Codex hooks ran just
   before), and those lines were only in `aggregatedOutput` at
   `item/completed`; `codex-acp` sends that only for a command that
-  streamed nothing. So what is lost never reaches Tenaz over ACP. A
-  defence added for an output sent before its call (8dee74f) was taken
-  out again.
+  streamed nothing. So what is lost never reaches Tenaz over ACP.
 
   A replay's raw ACP showed how it sends a command: a `terminal`
   content block even to a client without terminals, the output in
@@ -261,19 +266,20 @@ above), so a 32k context is the practical floor (`contextFloor`).
   - what of the user's own `~/.codex` (instructions, skills, plugins,
     MCP servers, hooks) it loads; Tenaz passes no flag to turn them off.
 
-  The sign-in check runs `codex login status` (Codex CLI 0.170.0
-  answers `Logged in using ChatGPT` here, exit 0; `Not logged in`,
-  exit 1, with an empty `CODEX_HOME`). It needs `codex` on PATH beside
-  the adapter, with no flag to name another path. When the run says
-  Tenaz does not know the answer, run `codex login status` yourself:
-  Tenaz does not repeat what it printed. Not checked: the exact words
-  for an API key, which come from Codex's source, not a real key.
+  The sign-in check runs `codex login status` (Codex CLI 0.170.0 answers
+  `Logged in using ChatGPT` here, exit 0; `Not logged in`, exit 1, with
+  an empty `CODEX_HOME`); three real runs passed it with Codex CLI
+  0.177.1 signed in with ChatGPT. It needs `codex` on PATH beside the
+  adapter, with no flag to name another path. When the run says Tenaz
+  does not know the answer, run `codex login status` yourself: Tenaz
+  does not repeat what it printed. Not checked: the exact words for an
+  API key, which come from Codex's source, not a real key.
 
   To check it, with the user signed in (`codex login status` says
   `Logged in using ChatGPT`), in a scratch project:
 
   ```bash
-  npm install -g @agentclientprotocol/codex-acp
+  npm install -g @openai/codex @agentclientprotocol/codex-acp
   codex-acp --version
   tenaz init --project /tmp/codex-check --model <local model> \
     --harness-for reviewer=codex --model-for reviewer=gpt-5.5 \
@@ -1100,7 +1106,8 @@ above), so a 32k context is the practical floor (`contextFloor`).
 - **OpenCode and Qwen Code: the runs** (`--harness opencode`,
   `--harness qwen`, ADR 0019). Each ran once on the same word-count brief
   with Qwen3.8-27B on mlx-serve. OpenCode 1.19.5 reached COMPLETE in 19
-  sessions (six tasks). Qwen Code 0.26.6 finished two of seven tasks in
+  sessions (six tasks); OpenCode 2.5.1 ran three more beside Codex
+  roles (see Codex). Qwen Code 0.26.6 finished two of seven tasks in
   11 sessions, then stopped BLOCKED: its builder declared a conflict with
   a done check, and both replans wrote the amending card but set the
   blocked card back to `todo` instead of `dropped`, and Tenaz rejected

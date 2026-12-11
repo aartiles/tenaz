@@ -486,8 +486,9 @@ refused as the run's is (Qwen Code and dsh). `tenaz status` names the
 roles with an agent of their own, and the journal names it on each of
 their sessions. When such an agent cannot open a session, the run
 blocks; fix it and `tenaz run --resume`. An agent at its usage limit
-is handled as in a session (see Codex below). Tested with the scripted
-harness only (see Known gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
+is handled as in a session (see Codex below). Tried in real runs with
+Codex roles; other agents only with the scripted harness (see Known
+gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 
 `--harness-for ROLE=codex` runs a role in OpenAI's Codex CLI on your own
@@ -501,35 +502,34 @@ tenaz init --project app --model qwen3.8-27b --harness-for reviewer=codex \
 ```
 
 Tenaz starts Codex's ACP adapter (`--codex-bin` when `codex-acp` is not
-on PATH) with your own `HOME`, so it uses your sign-in; Tenaz never signs
-in, and never reads or copies `~/.codex/auth.json`. The role needs
-Codex's model id and its window; it cannot also have an `--endpoint-for`,
-and at least one role must stay on the local model. Its sessions are not
-metered: their tokens count against your subscription, not the run. Each
-session works in the project as any agent does, and should ask Tenaz
-before it writes outside the project or uses the network (not yet
-seen: the two runs in this mode made no such request), which Tenaz
-allows as it allows any agent's request (see
+on PATH) with your own `HOME`, so it uses your sign-in; Tenaz never
+signs in, and never reads or copies `~/.codex/auth.json`. The role needs
+Codex's model id and its window; it cannot also have an
+`--endpoint-for`, and at least one role must stay on the local model.
+Its sessions are not metered: their tokens count against your
+subscription, not the run. Each session works in the project as any
+agent does, and should ask Tenaz before it writes outside the project or
+uses the network (not yet seen: the two runs in this mode made no such
+request), which Tenaz allows as it allows any agent's request (see
 [Before a real run](#before-a-real-run)). Its thinking level
-(`--thinking-for`, else `--thinking`) is Codex's reasoning effort
-(`max` is its `xhigh`); `off` leaves Codex's own effort. The project's
-code and prompts go to OpenAI for that role. Codex may also read your
-own `~/.codex/AGENTS.md`, skills and MCP servers. Every session of a
+(`--thinking-for`, else `--thinking`) is Codex's reasoning effort (`max`
+is its `xhigh`); `off` leaves Codex's own effort. The project's code and
+prompts go to OpenAI for that role. Codex may also read your own
+`~/.codex/AGENTS.md`, skills and MCP servers. Every session of a
 sandboxed run can write `~/.codex` and read your sign-in there. Codex
 starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
 per token, and without a relative `CODEX_HOME`, which it would read from
-the project. When
-Codex says it reached your subscription's usage limit and when the
-limit resets, the run waits until a minute past it and reruns the
-session; with no reset, or when the waits of one session would add up
-to more than `--set quotaWaitMaxSec` (six hours by default), it blocks
-as `quota exhausted` and `tenaz run --resume` starts it again.
-Before the first session, `tenaz run` asks `codex login status`
-(so `codex` must be on PATH) and stops unless you are signed in with
-ChatGPT, not with an API key. Codex's terms bind this use: it runs as
-you, signed in by you.
-Tried only against a fake adapter so far (see Known gaps in
-[COMPATIBILITY](docs/COMPATIBILITY.md)).
+the project. When Codex says it reached your subscription's usage limit
+and when the limit resets, the run waits until a minute past it and
+reruns the session; with no reset, or when the waits of one session
+would add up to more than `--set quotaWaitMaxSec` (six hours by
+default), it blocks as `quota exhausted` and `tenaz run --resume` starts
+it again. Before the first session, `tenaz run` asks
+`codex login status` (so `codex` must be on PATH) and stops unless you
+are signed in with ChatGPT, not with an API key. Codex's terms bind
+this use: it runs as you, signed in by you. Tried against a fake
+adapter and in three real runs with `codex-acp` 2.13.0 (see Known gaps
+in [COMPATIBILITY](docs/COMPATIBILITY.md)).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;
 `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`), and

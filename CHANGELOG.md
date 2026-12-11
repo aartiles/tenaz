@@ -20,8 +20,10 @@ uses [Semantic Versioning](https://semver.org/).
   `metered`), and a session record in `journal.jsonl` gains `harness`
   when it ran in another agent than the run's. Such an agent that
   cannot open a session blocks the run; one at its usage limit is
-  handled as in a session. Tested with the scripted harness only.
-- `tenaz init --harness-for ROLE=codex` runs a role in `OpenAI`'s Codex
+  handled as in a session. Tested with the scripted harness, and in
+  three real runs with Codex roles; other agents only with the
+  scripted harness.
+- `tenaz init --harness-for ROLE=codex` runs a role in OpenAI's Codex
   CLI on the user's own ChatGPT subscription (ADR 0054), through its ACP
   adapter `codex-acp` (`@agentclientprotocol/codex-acp`; `--codex-bin`
   when it is not on PATH). The role needs `--model-for` with Codex's
@@ -35,7 +37,7 @@ uses [Semantic Versioning](https://semver.org/).
   Its model and the role's thinking level, as Codex's reasoning effort,
   go in `CODEX_CONFIG`; the run's MCP servers are offered in
   `session/new`.
-  - Its sessions run unmetered: they talk to `OpenAI`, not through the
+  - Its sessions run unmetered: they talk to OpenAI, not through the
     proxy, so their tokens are not counted. A session record in
     `journal.jsonl` says `metered: false`, with a zero `usage` and the
     agent's own context as `context_peak`; its failures are rerun as an
@@ -75,7 +77,8 @@ uses [Semantic Versioning](https://semver.org/).
   session, naming the roles and `codex login`. Tenaz never signs in and
   keeps none of what the command prints. Tested with a fake `codex`;
   the real Codex CLI 0.170.0 gave the ChatGPT and not-signed-in answers
-  by hand; the API key answer is from Codex's source only.
+  by hand, and three real runs passed it with Codex CLI 0.177.1 signed
+  in with ChatGPT; the API key answer is from Codex's source only.
 
 ## [0.10.0] - 2026-12-10
 
