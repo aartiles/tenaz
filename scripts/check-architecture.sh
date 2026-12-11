@@ -23,9 +23,9 @@ fi
 # No process a run starts inherits an endpoint's key (ADR 0049): every
 # command is built by tenaz_core::child_env::command, which leaves the keys
 # out, and the ACP library's launch goes through
-# child_env::env_wrapper_without in the one file it is built in. The adapters' testing.rs is exempt only as
-# long as it is compiled for tests and the `testing` feature, which no
-# production build enables.
+# child_env::env_wrapper_without in the one file it is built in. The
+# adapters' testing.rs is exempt only as long as it is compiled for tests
+# and the `testing` feature, which no production build enables.
 if grep -rnE 'Command::new\(|Command as |AcpAgentConfig::new|AcpAgent::(from_args|from_str)|parse::<AcpAgent>' crates/*/src \
   | grep -vE '^(crates/core/src/child_env\.rs|crates/adapters/src/testing\.rs):' \
   | grep -vE '^crates/acp/src/lib\.rs:[0-9]+:.*AcpAgentConfig::new'; then

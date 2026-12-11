@@ -17,10 +17,10 @@ uses [Semantic Versioning](https://semver.org/).
   `run.json` gains `roleHarnesses` in its config and `harnessBins` in
   its launch, `tenaz status` a `Role harnesses:` line and
   `role_harnesses` in `--json` (each role's `kind`, `version` and
-  `metered`), and a session record in `journal.jsonl`
-  gains `harness` when it ran in another agent than the run's. Such an
-  agent that cannot open a session blocks the run. Tested with the
-  scripted harness only.
+  `metered`), and a session record in `journal.jsonl` gains `harness`
+  when it ran in another agent than the run's. Such an agent that
+  cannot open a session blocks the run; one at its usage limit is
+  handled as in a session. Tested with the scripted harness only.
 - `tenaz init --harness-for ROLE=codex` runs a role in `OpenAI`'s Codex
   CLI on the user's own ChatGPT subscription (ADR 0054), through its ACP
   adapter `codex-acp` (`@agentclientprotocol/codex-acp`; `--codex-bin`

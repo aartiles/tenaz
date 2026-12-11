@@ -251,8 +251,8 @@ pub struct Launch {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub acp_args: Option<Vec<String>>,
     /// The executables of the harnesses that run a role instead of the
-    /// run's (ADR 0054), by kind; a kind missing here is its own name on
-    /// `PATH`.
+    /// run's (ADR 0054), by kind; a kind missing here is its default
+    /// program on `PATH` (for Codex, `codex-acp`).
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub harness_bins: BTreeMap<HarnessKind, String>,
     /// `ComfyUI` base URL; enables the image tool.
