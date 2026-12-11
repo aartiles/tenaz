@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use super::{RunError, Runner};
-use crate::ledger::{HarnessKind, ModelConfig};
+use crate::ledger::{HarnessKind, ModelConfig, ServedBy};
 use crate::role::Role;
 
 impl Runner {
@@ -26,15 +26,14 @@ impl Runner {
     }
 }
 
-/// The roles of the run `config` on each subscription agent.
+/// The roles of the run `config` on each subscription agent, as
+/// `served_by` names them.
 fn subscribed(config: &ModelConfig) -> BTreeMap<HarnessKind, Vec<Role>> {
     let mut roles: BTreeMap<HarnessKind, Vec<Role>> = BTreeMap::new();
-    let on_subscription = config
-        .role_harnesses
-        .iter()
-        .filter(|(_, pinned)| pinned.kind.is_subscription());
-    for (role, pinned) in on_subscription {
-        roles.entry(pinned.kind).or_default().push(*role);
+    for role in Role::ALL {
+        if let ServedBy::Agent(kind) = config.served_by(role) {
+            roles.entry(kind).or_default().push(role);
+        }
     }
     roles
 }
