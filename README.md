@@ -508,7 +508,7 @@ and at least one role must stay on the local model. Its sessions are not
 metered: their tokens count against your subscription, not the run. Each
 session works in the project as any agent does, and should ask Tenaz
 before it writes outside the project or uses the network (not yet
-seen: the one run in this mode made no such request), which Tenaz
+seen: the two runs in this mode made no such request), which Tenaz
 allows as it allows any agent's request (see
 [Before a real run](#before-a-real-run)). Its thinking level
 (`--thinking-for`, else `--thinking`) is Codex's reasoning effort

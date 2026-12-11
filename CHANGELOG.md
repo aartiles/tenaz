@@ -31,7 +31,7 @@ uses [Semantic Versioning](https://semver.org/).
   adapter in its `workspace-write` mode: Codex writes and runs commands
   in the project as any agent does; before it writes outside the
   project or uses the network it should ask over ACP (not yet seen:
-  the one run in this mode made no such request), and Tenaz allows it.
+  the two runs in this mode made no such request), and Tenaz allows it.
   Its model and the role's thinking level, as Codex's reasoning effort,
   go in `CODEX_CONFIG`; the run's MCP servers are offered in
   `session/new`.
@@ -60,13 +60,13 @@ uses [Semantic Versioning](https://semver.org/).
   - A command's output, which `codex-acp` sends in `_meta` rather than
     as the call's content, is its result (its last 16 KiB) in the
     session's transcript, the loop checks and what the next session is
-    told of the last check. In a real run some outputs still lost their
-    start; Tenaz now also keeps output that arrives before its call
-    starts, in case that was the cause (not proven; see Known gaps).
+    told of the last check. Codex may not stream a command's first
+    lines, and `codex-acp` does not resend them, so they are missing
+    (see Known gaps).
 
-  Tested with fakes and a fake adapter, and in two real runs with
-  `codex-acp` 2.13.0, the second in `workspace-write` (see Known gaps
-  in `docs/COMPATIBILITY.md`).
+  Tested with fakes and a fake adapter, and in three real runs with
+  `codex-acp` 2.13.0, the last two in `workspace-write` (see Known
+  gaps in `docs/COMPATIBILITY.md`).
 - `tenaz run` asks `codex login status` how you are signed in before
   the first session of a run with a role on Codex (ADR 0054),
   with Codex's API key variables dropped as its agent drops them. A
