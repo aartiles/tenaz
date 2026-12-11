@@ -9,10 +9,14 @@
 //! reasoning effort from `CODEX_CONFIG`, a JSON object, and its starting
 //! mode from `INITIAL_AGENT_MODE`. Each session's process gets both, so
 //! roles on different models share one harness. The mode is
-//! `read-only`: Codex's sandbox lets it write nothing, so every write and
-//! command it wants asks over ACP's `session/request_permission`, and
-//! Tenaz answers as it answers any agent. The run's MCP servers are
-//! offered in `session/new`.
+//! `workspace-write`: Codex writes and runs commands in the project as
+//! any other agent does, and should ask over ACP's
+//! `session/request_permission` before it writes outside the project or
+//! uses the network; Tenaz allows it, as it allows any agent's request,
+//! and puts back what a role may not change after the session. (In
+//! `read-only` Codex often took the project as read-only and did not
+//! ask; see ADR 0054, step 4.) The run's MCP servers are offered in
+//! `session/new`.
 //!
 //! At its usage limit the adapter answers the prompt with the JSON-RPC
 //! error -32003 (`QuotaExceededError`), its `data` naming when the window
@@ -27,8 +31,9 @@ use tenaz_core::session::UsageLimit;
 
 use crate::agent::AgentProfile;
 
-/// The adapter's starting mode: Codex asks before every write and command.
-const INITIAL_MODE: &str = "read-only";
+/// The adapter's starting mode: Codex writes in the project and asks
+/// before it writes outside it or uses the network.
+const INITIAL_MODE: &str = "workspace-write";
 
 /// The JSON-RPC code of the adapter's `QuotaExceededError`.
 const QUOTA_EXCEEDED: i32 = -32_003;
@@ -161,10 +166,10 @@ mod tests {
     }
 
     /// Each session's adapter gets its model's id and effort in
-    /// `CODEX_CONFIG` and the mode that asks before every write; the
+    /// `CODEX_CONFIG` and the mode that writes in the project; the
     /// vendor's id, not `codex/<id>`.
     #[test]
-    fn each_session_names_its_model_and_the_asking_mode() {
+    fn each_session_names_its_model_and_the_workspace_mode() {
         let agent = CodexAgent {
             binary: "/opt/codex-acp".into(),
             wrapper: Vec::new(),
@@ -176,7 +181,10 @@ mod tests {
                     "CODEX_CONFIG".to_owned(),
                     r#"{"model":"gpt-5.5","model_reasoning_effort":"high"}"#.to_owned()
                 ),
-                ("INITIAL_AGENT_MODE".to_owned(), "read-only".to_owned()),
+                (
+                    "INITIAL_AGENT_MODE".to_owned(),
+                    "workspace-write".to_owned()
+                ),
             ]
         );
         // It takes no flags, and keeps the user's HOME.

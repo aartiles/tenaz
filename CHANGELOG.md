@@ -28,10 +28,12 @@ uses [Semantic Versioning](https://semver.org/).
   model id and `--context-window-for`; `init` refuses an
   `--endpoint-for` on it, `--harness codex`, and a run with every role
   on Codex, and warns when the builder is on it. Each session starts the
-  adapter in its `read-only` mode, so every write and command is asked
-  over ACP, with its model and the role's thinking level as Codex's
-  reasoning effort in `CODEX_CONFIG`; the run's MCP servers are offered
-  in `session/new`.
+  adapter in its `workspace-write` mode: Codex writes and runs commands
+  in the project as any agent does; before it writes outside the
+  project or uses the network it should ask over ACP (not yet seen in a
+  real run), and Tenaz allows it. Its model and the role's thinking
+  level, as Codex's reasoning effort, go in `CODEX_CONFIG`; the run's
+  MCP servers are offered in `session/new`.
   - Its sessions run unmetered: they talk to `OpenAI`, not through the
     proxy, so their tokens are not counted. A session record in
     `journal.jsonl` says `metered: false`, with a zero `usage` and the
@@ -55,8 +57,9 @@ uses [Semantic Versioning](https://semver.org/).
     `quota exhausted: <role> on codex`; `tenaz run --resume` starts it
     again. `tenaz watch` shows the limit.
 
-  Tested with fakes and a fake adapter only: `codex-acp` was not
-  installed here (see Known gaps in `docs/COMPATIBILITY.md`).
+  Tested with fakes and a fake adapter, and in one real run with
+  `codex-acp` 2.13.0 in the earlier `read-only` mode; no run has used
+  `workspace-write` yet (see Known gaps in `docs/COMPATIBILITY.md`).
 - `tenaz run` asks `codex login status` how you are signed in before
   the first session of a run with a role on Codex (ADR 0054),
   with Codex's API key variables dropped as its agent drops them. A

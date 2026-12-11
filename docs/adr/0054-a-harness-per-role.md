@@ -1,7 +1,7 @@
 # ADR 0054: A harness per role
 
-Status: accepted, 2026-12-11: steps 1 to 4 are built; step 4's real
-run and step 5 are not.
+Status: accepted, 2026-12-11: steps 1 to 4 are built, and step 4 had
+its first real run; step 5 is not built.
 Option B below says what was built; what B first planned and was
 dropped is listed after the steps. Builds on ADRs 0011 (a model per role),
 0027 (ACP agents behind one trait) and 0049 (an endpoint per role).
@@ -187,9 +187,11 @@ Some of this is already in place:
   cannot deny a file inside a writable folder, and the guard that puts
   it back keeps a copy of it. The guard copies only the named
   configuration files, never a credentials file.
-- The agent is started in the mode where every permission is asked over
-  ACP, never at its own prompt, so Tenaz answers it as it answers any
-  ACP agent. A profile that cannot start that way is refused.
+- The agent is started in a mode where nothing is asked at its own
+  prompt: what it asks goes over ACP, and Tenaz answers it as it answers
+  any ACP agent. A profile that cannot start that way is refused.
+  (Codex starts in `workspace-write`, not in a mode that asks for every
+  write: see step 4.)
 - Every subscription kind has a sign-in check, run with the vendor's
   CLI before the first session, through the port `SignInCheck` with the
   fake `testing::SignedIn` and the adapter `sign_in::VendorCli`. A
@@ -366,13 +368,25 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    session's process both (`AgentProfile::session_env`): the session's
    model id and reasoning effort (the role's level, else the run's;
    `max` is Codex's `xhigh`; `off`, or a word Codex would refuse, leaves
-   Codex's own), and the mode `read-only`, where Codex's
-   sandbox lets it write nothing and every write and command is asked
-   over ACP; there is no
-   `--codex-args`. Roles on Codex on different models share one harness
-   this way. `HarnessKind::Codex` is a role's kind only:
-   `--harness` does not take it, and `init` refuses a Codex role
-   without `--model-for` and `--context-window-for`, with
+   Codex's own), and the mode `workspace-write`, where Codex writes and
+   runs commands in the project as any agent does and is meant to ask
+   over ACP before it writes outside it or uses the network (not yet
+   seen in a real run). The adapter's `session/new` lists four modes:
+   `read-only`, `workspace-write`, `agent` and `agent-full-access`. The
+   first real run (2026-12-11) started it in `read-only`, meant to make
+   every write ask: Codex instead took the project as one it may not
+   write, ended its turn without asking for the review file in 4 of 9
+   sessions, and could not run `verify` in its sandbox; replayed alone,
+   the same review gave a verdict 0 times in 3 in `read-only` and 3 in 3
+   in `workspace-write`. Tenaz allows every request, as it does for any
+   agent, so `workspace-write` is no tighter than `agent` or
+   `agent-full-access`; it is kept because each write outside the
+   project and each use of the network should still show up as a request
+   in the session's log, which a mode with more access is not expected
+   to give (not checked). There is no `--codex-args`. Roles on Codex on
+   different models share one harness this way. `HarnessKind::Codex` is
+   a role's kind only: `--harness` does not take it, and `init` refuses
+   a Codex role without `--model-for` and `--context-window-for`, with
    `--endpoint-for`, and a run with every role on it, and warns for the
    builder (`role_harnesses::check_subscriptions`). Its model is named
    `codex/<id>`. What it needs of the machine is `~/.codex`, or an
@@ -385,22 +399,23 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    sign-in, sessions and logs there, and narrowing it waits for a real
    session to show which paths it needs. The run's MCP servers go in
    `session/new`, set on its harness by the run's wiring. The adapter
-   answers a prompt at the usage limit with the JSON-RPC error -32003 and
-   `data.resetsAt` in RFC 3339, which its profile reads; Codex's words
-   alone, or a reset in another form, are not read until a real session
-   shows them. Its reserve is the run's `harnessReserveTokens` until a
-   real session measures Codex's own prompt. No flag turns off the
-   user's own instructions, skills and MCP servers in `~/.codex`: the
-   keys that would are not confirmed to pass through `CODEX_CONFIG`.
-   The sign-in check is the port `SignInCheck`, with the fake
-   `SignedIn` and the adapter `VendorCli`, which runs `codex login
-   status` without the variables the agent drops. The runner asks it
-   once per subscription agent before the first session
+   answers a prompt at the usage limit with the JSON-RPC error -32003
+   and `data.resetsAt` in RFC 3339, which its profile reads; Codex's
+   words alone, or a reset in another form, are not read until a real
+   session shows them. Its reserve is the run's `harnessReserveTokens`
+   until a real session measures Codex's own prompt. No flag turns off
+   the user's own instructions, skills and MCP servers in `~/.codex`:
+   the keys that would are not confirmed to pass through `CODEX_CONFIG`.
+   The sign-in check is the port `SignInCheck`, with the fake `SignedIn`
+   and the adapter `VendorCli`, which runs `codex login status` without
+   the variables the agent drops. The runner asks it once per
+   subscription agent before the first session
    (`Runner::agents_signed_in`), and stops the run unless the answer is
    a ChatGPT sign-in: an API key would bill per token, against this
-   ADR's premise. `codex-acp` was not installed where this step was built, so
-   its real check is a known gap in `docs/COMPATIBILITY.md` (amended in
-   step 4).
+   ADR's premise. `codex-acp` was not installed where this step was
+   built, so its real check was a known gap; the run of 2026-12-11 used
+   the user's `codex login`, and the words for an API key are still
+   unchecked (`docs/COMPATIBILITY.md`).
 5. The Claude Code and Gemini CLI profiles, each with its terms read and
    a real run written up.
 
@@ -451,7 +466,8 @@ Dropped from B while building it:
   after the session.
 - The run's MCP servers (media tools, `--mcp`) are offered to a
   subscription agent in ACP's `session/new`, as to any ACP agent.
-  Tested against a fake adapter only, a known gap until a real run.
+  Tested against a fake adapter only, a known gap until a run that
+  offers MCP servers.
 - The project's code and prompts leave the machine for those roles, as
   with a cloud endpoint. The README says so where it shows the flag.
 - Each vendor's agent is a compatibility surface that changes with its

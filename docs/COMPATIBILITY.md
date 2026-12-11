@@ -14,7 +14,7 @@ below; this page is about the real ones.
 | Harness | [fx](https://github.com/vercel-labs/fx) 0.0.14 and 0.0.15 over ACP | Tested end to end: preflight, bootstrap, build, review, steering, pause and resume. |
 | | [Pi](https://github.com/earendil-works/pi) 1.1.0 and 1.4.0 in RPC mode | Tested end to end to a COMPLETE run: 1.1.0 with the user's own `models.json`, 1.4.0 with the generated configuration through the proxy and two models (see Known gaps). No media tools (see below). |
 | | [OpenCode](https://github.com/sst/opencode) 1.19.5 (`--harness opencode`) and [Qwen Code](https://github.com/QwenLM/qwen-code) 0.26.6 (`--harness qwen`), both over ACP | One real run each with Qwen3.8-27B on mlx-serve: OpenCode to COMPLETE, Qwen Code to BLOCKED by a replan the run rejected, not by the agent; Tenaz now accepts that replan (ADR 0018). Less tried than fx and Pi (see Known gaps). |
-| | [Codex CLI](https://github.com/openai/codex) through [codex-acp](https://github.com/agentclientprotocol/codex-acp) 2.13.0 (`--harness-for ROLE=codex`), on the user's ChatGPT subscription | A role's harness only, unmetered. Built from the adapter's documentation and tested against a fake adapter; no real session yet (see Known gaps). |
+| | [Codex CLI](https://github.com/openai/codex) through [codex-acp](https://github.com/agentclientprotocol/codex-acp) 2.13.0 (`--harness-for ROLE=codex`), on the user's ChatGPT subscription | A role's harness only, unmetered. Built from the adapter's documentation and tested against a fake adapter; one real run, in a mode since changed (see Known gaps). |
 | | Other ACP agents (`--harness acp`) | The command `--acp-bin` names, with `--acp-args`, told about each session in the file `TENAZ_AGENT_SESSION` names. Tested with unit tests only; no real agent run through it yet. |
 | | [DeepSeek Harness](https://www.npmjs.com/package/@deepseek-ai/dsh) 0.2.2-rc.1 (`--harness dsh`) over ACP | Its patch checked with `dsh --profile acp --dump-config` in a fresh `DSH_HOME`, and its ACP behaviour by a probe through the fx path on 2026-11-07 (preflight with Qwen3.8-Flash-Next on Sushi 1.5.1). Two runs to COMPLETE with Qwen3.8-Flash-Next on Sushi 1.5.1: a small goal on 2026-11-07 (17 sessions) and the raycaster game brief on 2026-11-08 (19 h 20 min, 60 sessions, 19 tasks), preflight `tools=true` in both (see Known gaps). |
 | Engine | Sushi 1.2.4 and 1.3.0, and mlx-serve 26.10.3 (`--engine load-api`) | Tested for inference. Sushi 1.3.0 unloaded and reloaded the LLM through its API for each of 10 images in one run (about 8 s per reload). mlx-serve 26.10.3 loaded and unloaded two models through its API in two runs that swapped them (see Known gaps). |
@@ -177,21 +177,32 @@ above), so a 32k context is the practical floor (`contextFloor`).
 - **Codex CLI as a role's harness** (ADR 0054). Built from the
   documentation of `@agentclientprotocol/codex-acp` 2.13.0 (2026-12-02,
   which bundles Codex ^0.172.0) and Codex's source at rust-v0.176.0,
-  read on 2026-12-10, and tested with a fake adapter only: a shell
-  script that plays back sessions from its documentation
+  read on 2026-12-10, and tested with a fake adapter: a shell script
+  that plays back sessions from its documentation
   (`crates/acp/tests/transcripts/codex-acp-usage-limit.tsv`, and
   `codex-acp-usage-limit-at-open.tsv` for a refused `session/new`), not
-  ones recorded from the real adapter. On this machine Codex CLI 0.170.0 is
-  installed and signed in with ChatGPT, but `codex-acp` is not, so no
-  real session has run. Codex itself has no ACP mode; Zed's
-  `@zed-industries/codex-acp` is archived. Not checked against the real
+  ones recorded from the real adapter. Codex itself has no ACP mode;
+  Zed's `@zed-industries/codex-acp` is archived.
+
+  One real run, on 2026-12-11 (`codex-acp` 2.13.0, Codex CLI 0.177.1
+  signed in with ChatGPT, `gpt-6-luna` at `low` as reviewer and final
+  reviewer, OpenCode 2.5.1 with Qwen3.8-Flash-Next on Sushi for the
+  other roles, no MCP servers), started Codex in `read-only`. `init`
+  pinned 2.13.0 from `codex-acp --version`; the adapter used the user's
+  `codex login` with no ACP `authenticate`, and took its model from
+  `CODEX_CONFIG`. Its 9 sessions ran unmetered with no proxy request,
+  but 4 ended without the review file: Codex took the project as one
+  it may not write and did not ask, and `verify` failed in its sandbox.
+  Replayed alone, that review gave a verdict 0 times in 3 in
+  `read-only` and 3 in 3 in `workspace-write`, the mode Tenaz now
+  starts; no run has used that mode yet. Not checked against the real
   adapter:
-  - that it uses the user's `codex login` (`~/.codex/auth.json`) with no
-    ACP `authenticate` call; Tenaz sends none;
-  - that `CODEX_CONFIG` sets the model and `model_reasoning_effort`,
-    and `INITIAL_AGENT_MODE=read-only` asks over ACP before every write
-    and command, and that Codex's own sandbox works inside Tenaz's
-    (nested Seatbelt on macOS may fail);
+  - that `CODEX_CONFIG` sets `model_reasoning_effort`, and that
+    `INITIAL_AGENT_MODE=workspace-write` asks over ACP before a write
+    outside the project or network access;
+  - that Codex's own sandbox works inside Tenaz's (nested Seatbelt on
+    macOS may fail); `verify` failed in it in `read-only`, and it is
+    not yet seen in `workspace-write`;
   - that its usage-limit error is -32003 with `data.resetsAt` in
     RFC 3339 under ACP v1, as its `docs/account-quota.md` says, for
     `session/new` as for a prompt, and
@@ -200,7 +211,6 @@ above), so a 32k context is the practical floor (`contextFloor`).
   - whether all of `~/.codex` must be writable: a sandboxed run lets
     every session write it, the sign-in and the user's other Codex
     sessions included;
-  - that `codex-acp --version` prints its version, which `init` pins;
   - that Codex takes `minimal` to `xhigh` as `model_reasoning_effort`
     (`max` is sent as `xhigh`; `off` sends none, not Codex's `none`);
   - whether it takes the run's MCP servers from `session/new`, and
@@ -216,9 +226,8 @@ above), so a 32k context is the practical floor (`contextFloor`).
   exit 1, with an empty `CODEX_HOME`). It needs `codex` on PATH beside
   the adapter, with no flag to name another path. When the run says
   Tenaz does not know the answer, run `codex login status` yourself:
-  Tenaz does not repeat what it printed. Not checked: that `codex-acp`
-  uses the same sign-in as the CLI, and the exact words for an API key,
-  which come from Codex's source, not a real key.
+  Tenaz does not repeat what it printed. Not checked: the exact words
+  for an API key, which come from Codex's source, not a real key.
 
   To check it, with the user signed in (`codex login status` says
   `Logged in using ChatGPT`), in a scratch project:

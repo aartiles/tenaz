@@ -158,9 +158,9 @@ async fn codex_s_usage_limit_at_open_fails_the_open_with_its_reset() {
 }
 
 /// Two roles on different models share one harness: each session's
-/// adapter is started read-only with its own model and thinking, and the
-/// run's MCP servers go in `session/new`, so Tenaz writes no
-/// configuration of Codex's.
+/// adapter is started in `workspace-write` with its own model and
+/// thinking, and the run's MCP servers go in `session/new`, so Tenaz
+/// writes no configuration of Codex's.
 #[tokio::test]
 async fn each_session_s_adapter_starts_with_its_own_model() {
     let dir = tempfile::tempdir().unwrap();
@@ -177,7 +177,7 @@ async fn each_session_s_adapter_starts_with_its_own_model() {
     );
     assert_eq!(
         records(&seen, "INITIAL_AGENT_MODE"),
-        ["read-only", "read-only"]
+        ["workspace-write", "workspace-write"]
     );
     let new_sessions = records(&seen, "SESSION_NEW");
     assert_eq!(new_sessions.len(), 2, "{new_sessions:?}");
