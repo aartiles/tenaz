@@ -190,9 +190,9 @@ fn replace<T: Clone>(slot: &mut Option<T>, flag: Option<&T>) {
 pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     let project = move_private(initialized(args.project.clone())?)?;
     let mut ledger = project.load_ledger()?;
-    // Before anything is started or saved: a hand-edited run.json can make
-    // a subscription agent the run's harness, which `init` cannot.
-    tenaz_core::role_harnesses::check_run_harness(ledger.config.harness)
+    // Before anything is started or saved: a hand-edited run.json can pin
+    // what `init` refuses to.
+    tenaz_core::role_harnesses::check_pins(&ledger.config)
         .map_err(|why| anyhow::anyhow!("run.json: {why}"))?;
     // No process the run starts from here inherits an endpoint's key.
     let _kept_out = crate::wiring::keep_keys_out(&ledger.config.endpoints);
@@ -576,12 +576,6 @@ mod tests {
         let bare = harness_options(&ledger.config, &Launch::default());
         assert_eq!(bare.bin, PathBuf::from("pi"));
         assert!(bare.role_bins.is_empty());
-        // A kind whose program has another name than the kind. A run on
-        // Codex is refused today; this keeps the fallback right if it is
-        // not.
-        let codex = crate::testing::ledger_for(HarnessKind::Codex);
-        let codex = harness_options(&codex.config, &Launch::default());
-        assert_eq!(codex.bin, PathBuf::from("codex-acp"));
         let launch = Launch {
             harness_bin: Some("/opt/pi".into()),
             harness_bins: BTreeMap::from([(HarnessKind::OpenCode, "/opt/opencode".into())]),

@@ -179,8 +179,6 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
     if !config.endpoints.is_empty() {
         let served: Vec<String> = Role::ALL
             .into_iter()
-            // A role a subscription agent serves is not its endpoint's.
-            .filter(|role| !matches!(config.served_by(*role), ServedBy::Agent(_)))
             .filter_map(|role| {
                 let (name, e) = config.endpoints.for_role(role)?;
                 Some(format!(
@@ -191,9 +189,7 @@ fn model_lines(ledger: &Ledger) -> Vec<String> {
             .collect();
         lines.push(format!("Role endpoints: {}", served.join(", ")));
     }
-    // The pins as `run.json` holds them, a hand-edited one on the run's
-    // own kind included, which runs in the run's harness, metered; any
-    // other role is metered unless its kind is a subscription's.
+    // A role is metered unless its kind is a subscription's.
     if !config.role_harnesses.is_empty() {
         let harnesses: Vec<String> = config
             .role_harnesses

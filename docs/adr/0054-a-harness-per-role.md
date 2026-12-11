@@ -84,6 +84,9 @@ Some of this is already in place:
     endpoint, as the run's harness does.
 - `init` warns when the builder is on a subscription: it has the most
   sessions and the longest, and spends the quota first.
+- `tenaz run` checks the pins of the `run.json` it loads by the same
+  rules, before anything starts, so a hand-edited one cannot hold what
+  `init` refuses, and the code that reads the pins needs no case for it.
 - Each role harness's executable comes from its kind's `--<kind>-bin`
   flag, as the run's harness's does; for Codex that is the ACP program,
   `--codex-bin`, `codex-acp` on `PATH` by default. A bin flag given to

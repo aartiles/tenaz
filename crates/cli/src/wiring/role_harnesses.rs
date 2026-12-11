@@ -92,8 +92,7 @@ mod tests {
         }
     }
 
-    /// Roles on one kind share a harness; a role on the run's own kind
-    /// runs in the run's harness.
+    /// Roles on one kind share a harness.
     #[test]
     fn roles_on_one_kind_share_a_harness() {
         let config = ModelConfig {
@@ -115,8 +114,6 @@ mod tests {
                 (Role::Replan, pinned(HarnessKind::OpenCode)),
                 (Role::FinalReviewer, pinned(HarnessKind::Codex)),
                 (Role::Bootstrap, pinned(HarnessKind::Qwen)),
-                // Only a hand-edited run.json pins a role to the run's kind.
-                (Role::Builder, pinned(HarnessKind::Fx)),
             ]),
         };
         let groups: Vec<(HarnessKind, Vec<Role>)> = shared(&config)

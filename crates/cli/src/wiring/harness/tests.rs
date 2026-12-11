@@ -122,8 +122,6 @@ async fn a_role_s_sessions_open_in_its_own_harness() {
         role_harnesses: &[
             (Role::Reviewer, HarnessKind::OpenCode),
             (Role::Replan, HarnessKind::OpenCode),
-            // Only a hand-edited run.json pins a role to the run's kind.
-            (Role::Split, HarnessKind::Qwen),
         ],
         ..Extras::default()
     };
@@ -154,7 +152,6 @@ async fn a_role_s_sessions_open_in_its_own_harness() {
     assert_eq!(program(Some(Role::Replan)).await, "opencode");
     let run_s = dir.path().join("no-such-agent").display().to_string();
     assert_eq!(program(Some(Role::Builder)).await, run_s);
-    assert_eq!(program(Some(Role::Split)).await, run_s);
     assert_eq!(program(None).await, run_s);
 }
 

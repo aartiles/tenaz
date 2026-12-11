@@ -5,7 +5,7 @@
 
 use super::{RunError, Runner};
 use crate::endpoints::Endpoint;
-use crate::ledger::{ModelConfig, ServedBy};
+use crate::ledger::ModelConfig;
 use crate::ports::EndpointCheckError;
 
 impl Runner {
@@ -58,8 +58,7 @@ fn refusal(
         .endpoints
         .by_role()
         .iter()
-        // A role an unmetered agent serves asks nothing of the endpoint.
-        .filter(|(role, _)| config.served_by(**role) == ServedBy::Endpoint(name))
+        .filter(|(_, served)| served.as_str() == name)
         .map(|(role, _)| (role, config.model_for(*role).id))
         .filter(|(_, id)| !listed.contains(id))
         .map(|(role, id)| format!("{id}, the {role}'s model"))
@@ -120,20 +119,6 @@ mod tests {
             refusal(&cloud_reviewer(), "cloud", "CLOUD_KEY", listed),
             None
         );
-    }
-
-    /// A role a subscription agent serves is not the endpoint's, whatever
-    /// the endpoints say: `cloud` need not list its model (ADR 0054).
-    #[test]
-    fn an_endpoint_need_not_list_a_subscription_agent_s_model() {
-        let mut config = cloud_reviewer();
-        let agent = crate::role_harnesses::RoleHarness {
-            kind: HarnessKind::Codex,
-            version: "1.2.0".into(),
-        };
-        config.role_harnesses.insert(Role::Reviewer, agent);
-        let listed = Ok(vec!["other".to_owned()]);
-        assert_eq!(refusal(&config, "cloud", "CLOUD_KEY", listed), None);
     }
 
     /// An endpoint is asked only for the models of the roles it serves:

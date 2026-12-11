@@ -89,15 +89,11 @@ impl ModelConfig {
 
     /// The harness `role` runs in when it is not the run's (ADR 0054).
     pub fn own_harness(&self, role: Role) -> Option<HarnessKind> {
-        self.role_harnesses
-            .get(&role)
-            .map(|h| h.kind)
-            .filter(|kind| *kind != self.harness)
+        self.role_harnesses.get(&role).map(|h| h.kind)
     }
 
     /// The harnesses the roles run in besides the run's, each once, in
-    /// kind order. A role pinned to the run's own kind, which `init`
-    /// refuses but a hand-edited `run.json` may hold, runs in the run's.
+    /// kind order.
     pub fn role_kinds(&self) -> Vec<HarnessKind> {
         let mut kinds: Vec<HarnessKind> = Role::ALL
             .into_iter()
@@ -303,21 +299,6 @@ mod tests {
             ServedBy::Endpoint("cloud")
         );
         assert!(config.metered(Role::Reviewer));
-    }
-
-    /// A role pinned to the run's own kind, as only a hand-edited
-    /// `run.json` can hold, runs in the run's harness, not a second one.
-    #[test]
-    fn a_role_on_the_run_s_own_kind_runs_in_the_run_s_harness() {
-        let mut config = config();
-        let same = RoleHarness {
-            kind: config.harness,
-            version: "other".into(),
-        };
-        config.role_harnesses.insert(Role::Reviewer, same);
-        assert_eq!(config.own_harness(Role::Reviewer), None);
-        assert_eq!(config.role_kinds(), []);
-        assert_eq!(config.harness_kinds(), [config.harness]);
     }
 
     /// `roleHarnesses` is left out of `run.json` when no role has a

@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::ledger::HarnessKind;
+use crate::ledger::{HarnessKind, ModelConfig};
 use crate::role::Role;
 use crate::role_models::{Flag, RoleModelError, pairs};
 
@@ -60,12 +60,52 @@ pub enum RoleHarnessError {
     SubscriptionRun { kind: HarnessKind },
 }
 
-/// The run's own harness is never a subscription agent (ADR 0054): it
-/// drives the local model, and its sessions are metered. `init` cannot
-/// pin one; a hand-edited `run.json` can.
-pub fn check_run_harness(kind: HarnessKind) -> Result<(), RoleHarnessError> {
-    if kind.is_subscription() {
-        return Err(RoleHarnessError::SubscriptionRun { kind });
+/// The harnesses `config` pins, checked as `init` checks them, for a
+/// `run.json` edited by hand (ADR 0054): the run's own harness is never
+/// a subscription agent, which drives no local model; a run on the
+/// scripted harness pins no role, and no role is pinned to it or to the
+/// run's own kind; a role on a subscription agent has a model of its own
+/// and no endpoint; and at least one role stays on the local model. The
+/// reasons name `init`'s flags, which made the pins.
+pub fn check_pins(config: &ModelConfig) -> Result<(), RoleHarnessError> {
+    let run = config.harness;
+    if run.is_subscription() {
+        return Err(RoleHarnessError::SubscriptionRun { kind: run });
+    }
+    if run == HarnessKind::Fake && !config.role_harnesses.is_empty() {
+        return Err(RoleHarnessError::FakeRun);
+    }
+    for (role, pinned) in &config.role_harnesses {
+        check_pin(config, *role, pinned.kind)?;
+    }
+    let subscribed = |role: &Role| {
+        config
+            .role_harnesses
+            .get(role)
+            .is_some_and(|pinned| pinned.kind.is_subscription())
+    };
+    if Role::ALL.iter().all(subscribed) {
+        return Err(RoleHarnessError::EverySubscription);
+    }
+    Ok(())
+}
+
+/// `role`'s pin to `kind` in `config`, as [`check_pins`] checks each.
+fn check_pin(config: &ModelConfig, role: Role, kind: HarnessKind) -> Result<(), RoleHarnessError> {
+    if kind == HarnessKind::Fake {
+        return Err(RoleHarnessError::Fake { role });
+    }
+    if kind == config.harness {
+        return Err(RoleHarnessError::SameAsRun { role, kind });
+    }
+    if !kind.is_subscription() {
+        return Ok(());
+    }
+    if !config.role_models.contains_key(&role) {
+        return Err(RoleHarnessError::NoModel { role, kind });
+    }
+    if config.endpoints.for_role(role).is_some() {
+        return Err(RoleHarnessError::Endpoint { role, kind });
     }
     Ok(())
 }
@@ -160,21 +200,104 @@ mod tests {
     use super::*;
     use crate::role_models::RolePick;
 
-    /// The run's own harness is never a subscription agent.
+    /// A run on `run` with `pins`, each at version 1, and a model of its
+    /// own for each role on a subscription agent, as `init` pins it.
+    fn pinned(run: HarnessKind, pins: &[(Role, HarnessKind)]) -> ModelConfig {
+        let role_models = pins
+            .iter()
+            .filter(|(_, kind)| kind.is_subscription())
+            .map(|(role, _)| {
+                let model = crate::role_models::RoleModel {
+                    model: "codex/gpt-5.5".into(),
+                    id: "gpt-5.5".into(),
+                    context_window: 400_000,
+                    input: vec!["text".into()],
+                };
+                (*role, model)
+            })
+            .collect();
+        ModelConfig {
+            harness: run,
+            harness_version: "1".into(),
+            model: "engine/m".into(),
+            provider: Some("engine".into()),
+            id: "m".into(),
+            base_url: None,
+            context_window: 65_536,
+            input: vec!["text".into()],
+            thinking: None,
+            role_models,
+            role_thinking: BTreeMap::new(),
+            endpoints: crate::endpoints::Endpoints::default(),
+            role_harnesses: pins
+                .iter()
+                .map(|(role, kind)| {
+                    let pin = RoleHarness {
+                        kind: *kind,
+                        version: "1".into(),
+                    };
+                    (*role, pin)
+                })
+                .collect(),
+        }
+    }
+
+    /// A loaded `run.json` whose pins `init` would refuse is refused,
+    /// with `init`'s reason; one it would pin loads.
     #[test]
-    fn the_run_s_harness_is_never_a_subscription_agent() {
-        let refused = check_run_harness(HarnessKind::Codex).unwrap_err();
-        assert_eq!(
-            refused,
-            RoleHarnessError::SubscriptionRun {
-                kind: HarnessKind::Codex
-            }
+    fn a_loaded_run_json_s_pins_are_checked_as_init_checks_them() {
+        use HarnessKind::{Codex, Fake, Fx, OpenCode};
+        let mut on_endpoint = pinned(Fx, &[(Role::Reviewer, Codex)]);
+        on_endpoint.endpoints = crate::endpoints::Endpoints::one(
+            "cloud",
+            "https://api.example.com/v1",
+            "KEY",
+            &[Role::Reviewer],
         );
-        assert_eq!(
-            refused.to_string(),
-            "codex runs a role (--harness-for), never the run"
-        );
-        assert_eq!(check_run_harness(HarnessKind::OpenCode), Ok(()));
+        let mut no_model = pinned(Fx, &[(Role::Reviewer, Codex)]);
+        no_model.role_models.clear();
+        let every: Vec<(Role, HarnessKind)> = Role::ALL.iter().map(|r| (*r, Codex)).collect();
+        let cases = [
+            (
+                pinned(Codex, &[]),
+                "codex runs a role (--harness-for), never the run",
+            ),
+            (
+                pinned(Fake, &[(Role::Reviewer, OpenCode)]),
+                "--harness-for with --harness fake: the scripted harness turns off the engine \
+                 for the whole run",
+            ),
+            (
+                pinned(Fx, &[(Role::Reviewer, Fake)]),
+                "--harness-for reviewer=fake: the scripted harness runs a whole run or none",
+            ),
+            (
+                pinned(Fx, &[(Role::Reviewer, Fx)]),
+                "--harness-for reviewer=fx names the run's --harness; leave it out",
+            ),
+            (
+                no_model,
+                "--harness-for reviewer=codex needs --model-for reviewer=ID, the id codex knows \
+                 the model by",
+            ),
+            (
+                on_endpoint,
+                "--endpoint-for reviewer with --harness-for reviewer=codex: codex talks to its \
+                 vendor, never to an endpoint",
+            ),
+            (
+                pinned(Fx, &every),
+                "--harness-for puts every role on a subscription agent; the run's --harness \
+                 must run at least one on the local model",
+            ),
+        ];
+        for (config, expected) in cases {
+            let refused = check_pins(&config).map_err(|why| why.to_string());
+            assert_eq!(refused, Err(expected.to_owned()));
+        }
+        let fine = pinned(Fx, &[(Role::Reviewer, Codex), (Role::Split, OpenCode)]);
+        assert_eq!(check_pins(&fine), Ok(()));
+        assert_eq!(check_pins(&pinned(Fake, &[])), Ok(()));
     }
 
     fn model(window: Option<u64>) -> RolePick {

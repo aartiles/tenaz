@@ -12,7 +12,8 @@ uses [Semantic Versioning](https://semver.org/).
   than `--harness`, for example a reviewer in OpenCode while Pi builds
   (ADR 0054). Each agent's version is recorded in `run.json`, its
   executable comes from its own `--*-bin` flag, and `tenaz run`
-  replaces it the same way.
+  replaces it the same way. `tenaz run` refuses a `run.json` whose
+  pins `init` would refuse.
   `run.json` gains `roleHarnesses` in its config and `harnessBins` in
   its launch, `tenaz status` a `Role harnesses:` line and
   `role_harnesses` in `--json` (each role's `kind`, `version` and
@@ -25,9 +26,8 @@ uses [Semantic Versioning](https://semver.org/).
   adapter `codex-acp` (`@agentclientprotocol/codex-acp`; `--codex-bin`
   when it is not on PATH). The role needs `--model-for` with Codex's
   model id and `--context-window-for`; `init` refuses an
-  `--endpoint-for` on it, `--harness codex` (and `tenaz run` a
-  `run.json` whose `harness` is `codex`), and a run with every role on
-  Codex, and warns when the builder is on it. Each session starts the
+  `--endpoint-for` on it, `--harness codex`, and a run with every role
+  on Codex, and warns when the builder is on it. Each session starts the
   adapter in its `read-only` mode, so every write and command is asked
   over ACP, with its model and the role's thinking level as Codex's
   reasoning effort in `CODEX_CONFIG`; the run's MCP servers are offered
