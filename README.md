@@ -487,11 +487,6 @@ roles with an agent of their own, and the journal names it on each of
 their sessions. When such an agent cannot open a session, the run
 blocks; fix it and `tenaz run --resume`. Tested with the scripted
 harness only (see Known gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
-When such an agent says it reached its subscription's usage limit and
-when the limit resets, the run waits until a minute past it and reruns
-the session; with no reset, or when the waits of one session would add
-up to more than `--set quotaWaitMaxSec` (six hours by default), it
-blocks as `quota exhausted` and `tenaz run --resume` starts it again.
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 
 `--harness-for ROLE=codex` runs a role in OpenAI's Codex CLI on your own
@@ -519,8 +514,11 @@ sandboxed run can write `~/.codex` and read your sign-in there. Codex
 starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
 per token, and without a relative `CODEX_HOME`, which it would read from
 the project. When
-Codex reports its usage limit, the run waits for the reset or blocks as
-above. Before the first session, `tenaz run` asks `codex login status`
+Codex says it reached your subscription's usage limit and when the
+limit resets, the run waits until a minute past it and reruns the
+session; with no reset, or when the waits of one session would add up
+to more than `--set quotaWaitMaxSec` (six hours by default), it blocks
+as `quota exhausted` and `tenaz run --resume` starts it again. Before the first session, `tenaz run` asks `codex login status`
 (so `codex` must be on PATH) and stops unless you are signed in with
 ChatGPT, not with an API key. Codex's terms bind this use: it runs as
 you, signed in by you.
