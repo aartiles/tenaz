@@ -1,10 +1,10 @@
 //! Codex's ACP adapter, `codex-acp`, as a shell script that plays back
 //! its side of a session that reaches the subscription's usage limit
-//! (ADR 0054). No real Codex runs. The transcript follows the adapter's
+//! (ADR 0054). No real Codex runs. The transcripts follow the adapter's
 //! documentation at 2.13.0 (`docs/account-quota.md`): it answers the
-//! prompt with its `QuotaExceededError`, code -32003, naming the reset in
-//! `data.resetsAt`. It was not recorded from the real adapter; see Known
-//! gaps in `docs/COMPATIBILITY.md`.
+//! prompt, or `session/new`, with its `QuotaExceededError`, code -32003,
+//! naming the reset in `data.resetsAt`. They were not recorded from the
+//! real adapter; see Known gaps in `docs/COMPATIBILITY.md`.
 
 #![cfg(unix)]
 
@@ -15,14 +15,20 @@ use tenaz_acp::McpEndpoint;
 use tenaz_acp::agent::{AgentProfile, harness};
 use tenaz_acp::codex::CodexAgent;
 use tenaz_adapters::testing::within;
-use tenaz_core::ports::{Harness, SessionModel, SessionSpec};
+use tenaz_core::ports::{Harness, HarnessError, SessionModel, SessionSpec};
 use tenaz_core::session::{SessionEvent, UsageLimit};
 use time::macros::datetime;
 
-/// The adapter's side of the session, one line per answer: the method it
+/// The adapter's side of a session, one line per answer: the method it
 /// answers, a tab, and its JSON-RPC lines (a notification may come first),
-/// with `ID` for the request's id.
-const TRANSCRIPT: &str = include_str!("transcripts/codex-acp-usage-limit.tsv");
+/// with `ID` for the request's id. Here the limit ends the prompt.
+const AT_PROMPT: &str = include_str!("transcripts/codex-acp-usage-limit.tsv");
+
+/// The same, with the limit refusing `session/new`.
+const AT_OPEN: &str = include_str!("transcripts/codex-acp-usage-limit-at-open.tsv");
+
+/// When the transcripts say the subscription's window resets.
+const RESETS_AT: time::OffsetDateTime = datetime!(2026-12-10 18:30:00 UTC);
 
 /// A shell script that answers each request with the transcript's lines
 /// for its method, and adds to `$SEEN` a named record of what each
@@ -45,13 +51,13 @@ done
     )
 }
 
-/// Codex's adapter in `dir`, played back from the transcript, with the
+/// Codex's adapter in `dir`, played back from `transcript`, with the
 /// run's MCP server `media`; and the file where it notes what it saw.
-fn codex_in(dir: &std::path::Path) -> (impl Harness, std::path::PathBuf) {
+fn codex_in(dir: &std::path::Path, transcript: &str) -> (impl Harness, std::path::PathBuf) {
     let adapter = dir.join("codex-acp");
-    let transcript = dir.join("transcript.tsv");
-    std::fs::write(&transcript, TRANSCRIPT).unwrap();
-    tenaz_adapters::testing::write_executable(&adapter, &adapter_script(&transcript));
+    let played = dir.join("transcript.tsv");
+    std::fs::write(&played, transcript).unwrap();
+    tenaz_adapters::testing::write_executable(&adapter, &adapter_script(&played));
     let seen = dir.join("seen");
     // Where the script writes what it saw: set through the wrapper (as the
     // sandbox launcher would start it), not in this process.
@@ -123,14 +129,32 @@ async fn prompted(codex: &dyn Harness, spec: SessionSpec) -> Vec<SessionEvent> {
 #[tokio::test]
 async fn codex_s_usage_limit_ends_the_session_with_its_reset() {
     let dir = tempfile::tempdir().unwrap();
-    let (codex, _seen) = codex_in(dir.path());
+    let (codex, _seen) = codex_in(dir.path(), AT_PROMPT);
     let events = prompted(&codex, spec(dir.path(), "gpt-5.5", Some("high"))).await;
     let expected = SessionEvent::QuotaExhausted {
         limit: UsageLimit {
-            resets_at: Some(datetime!(2026-12-10 18:30:00 UTC)),
+            resets_at: Some(RESETS_AT),
         },
     };
     assert_eq!(events.last(), Some(&expected), "{events:?}");
+}
+
+/// A session Codex refuses to open at the usage limit fails to open with
+/// the limit and the reset the adapter names.
+#[tokio::test]
+async fn codex_s_usage_limit_at_open_fails_the_open_with_its_reset() {
+    let dir = tempfile::tempdir().unwrap();
+    let (codex, _seen) = codex_in(dir.path(), AT_OPEN);
+    let opened = within(
+        Duration::from_secs(10),
+        codex.open(spec(dir.path(), "gpt-5.5", None)),
+    )
+    .await
+    .expect("the handshake ends");
+    let Err(HarnessError::UsageLimit(limit)) = opened else {
+        panic!("not refused for the usage limit");
+    };
+    assert_eq!(limit.resets_at, Some(RESETS_AT));
 }
 
 /// Two roles on different models share one harness: each session's
@@ -140,7 +164,7 @@ async fn codex_s_usage_limit_ends_the_session_with_its_reset() {
 #[tokio::test]
 async fn each_session_s_adapter_starts_with_its_own_model() {
     let dir = tempfile::tempdir().unwrap();
-    let (codex, seen) = codex_in(dir.path());
+    let (codex, seen) = codex_in(dir.path(), AT_PROMPT);
     for (id, thinking) in [("gpt-5.5", Some("high")), ("o4-mini", None)] {
         prompted(&codex, spec(dir.path(), id, thinking)).await;
     }

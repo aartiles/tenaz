@@ -178,9 +178,10 @@ above), so a 32k context is the practical floor (`contextFloor`).
   documentation of `@agentclientprotocol/codex-acp` 2.13.0 (2026-12-02,
   which bundles Codex ^0.172.0) and Codex's source at rust-v0.176.0,
   read on 2026-12-10, and tested with a fake adapter only: a shell
-  script that plays back a session from its documentation
-  (`crates/acp/tests/transcripts/codex-acp-usage-limit.tsv`), not one
-  recorded from the real adapter. On this machine Codex CLI 0.170.0 is
+  script that plays back sessions from its documentation
+  (`crates/acp/tests/transcripts/codex-acp-usage-limit.tsv`, and
+  `codex-acp-usage-limit-at-open.tsv` for a refused `session/new`), not
+  ones recorded from the real adapter. On this machine Codex CLI 0.170.0 is
   installed and signed in with ChatGPT, but `codex-acp` is not, so no
   real session has run. Codex itself has no ACP mode; Zed's
   `@zed-industries/codex-acp` is archived. Not checked against the real
@@ -192,7 +193,8 @@ above), so a 32k context is the practical floor (`contextFloor`).
     and command, and that Codex's own sandbox works inside Tenaz's
     (nested Seatbelt on macOS may fail);
   - that its usage-limit error is -32003 with `data.resetsAt` in
-    RFC 3339 under ACP v1, as its `docs/account-quota.md` says, and
+    RFC 3339 under ACP v1, as its `docs/account-quota.md` says, for
+    `session/new` as for a prompt, and
     whether it also sends the text as a message, which Tenaz does not
     read;
   - whether all of `~/.codex` must be writable: a sandboxed run lets
