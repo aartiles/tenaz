@@ -330,9 +330,10 @@ mod tests {
     /// the deadline never wins over it when both are ready together.
     #[tokio::test]
     async fn read_output_wins_over_a_deadline_that_passed_with_it() {
-        // An unbiased `select!` picks at random: a hundred rounds make it
-        // lose to the deadline at least once, every time. Each round yields,
-        // which runs the readers and gives the round a fresh coop budget.
+        // An unbiased `select!` picks at random, so it loses a round to the
+        // deadline half the time: a hundred rounds miss it only with a
+        // chance of 2^-100. Each round yields, which runs the readers and
+        // gives the round a fresh coop budget.
         for _ in 0..100 {
             let mut stdout = tokio::spawn(async { "out" });
             let mut stderr = tokio::spawn(async { "err" });

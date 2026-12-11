@@ -331,6 +331,9 @@ pub async fn wire(
         .load_ledger()
         .context("No .tenaz/run.json; run init first")?;
     let config = &ledger.config;
+    // Read once, so the sandbox, the agents and the sign-in check agree on
+    // where each agent keeps its state (ADR 0054).
+    let home = user_home();
     let base_url = config
         .base_url
         .clone()
@@ -378,8 +381,7 @@ pub async fn wire(
     } else {
         base_url.clone()
     };
-    let sandbox = sandbox(project, &ledger.params, config)?;
-    let wrapper = Sandbox::wrapper_of(sandbox.as_ref());
+    let sandbox = sandbox(project, &ledger.params, config, &home)?;
     let mut harness = build_harnesses(&HarnessInputs {
         project,
         config,
@@ -390,9 +392,9 @@ pub async fn wire(
         skills: &ledger.skills,
         params: &ledger.params,
         feed: &feed,
-        wrapper: &wrapper,
-        caches: &user_caches(),
-        agent_host: &|kind| AgentHost::of(kind, &user_home()),
+        wrapper: &Sandbox::wrapper_of(sandbox.as_ref()),
+        caches: &user_caches(&home),
+        agent_host: &|kind| AgentHost::of(kind, &home),
     })?;
     let (verify, jobs) = runners(project, &ledger.params, sandbox.as_ref());
     if let Some(sandbox) = sandbox {
@@ -418,7 +420,7 @@ pub async fn wire(
         memory: memory_probe(&base_url)?,
         endpoint: dials.endpoint(),
         endpoint_check: dials.check.clone(),
-        sign_in: Some(Arc::new(VendorCli::new(&user_home()))),
+        sign_in: Some(Arc::new(VendorCli::new(&home))),
         effort: dials.effort,
         cache_report,
         write_scope: outside_write_scope(project, &ledger.params),
@@ -502,12 +504,14 @@ impl Sandbox {
 }
 
 /// The sandbox when the run asks for one (`sandbox` in run.json), with
-/// what the agents of the run `config` need (ADR 0054), checked by starting a
-/// program in it; an error when this machine cannot give one.
+/// what the agents of the run `config` need in the user's `home` (ADR
+/// 0054), checked by starting a program in it; an error when this machine
+/// cannot give one.
 fn sandbox(
     project: &Project,
     params: &RunParams,
     config: &ModelConfig,
+    home: &UserHome,
 ) -> anyhow::Result<Option<Sandbox>> {
     if !params.sandbox {
         return Ok(None);
@@ -519,7 +523,7 @@ fn sandbox(
         &params.sandbox_deny_read,
     )
     .context("cannot build the sandbox policy")?
-    .with_agents(&AgentHost::for_run(config, &user_home()))
+    .with_agents(&AgentHost::for_run(config, home))
     .context(
         "cannot give the run's agents their own state in the sandbox; take it out of \
          sandboxDenyRead in the params of .tenaz/run.json",

@@ -16,7 +16,7 @@ use tenaz_acp::generic::{GenericAgent, SessionFacts};
 use tenaz_acp::opencode::{OpenCodeAgent, OpenCodeConfig, OpenCodeLaunch};
 use tenaz_acp::qwen::{QwenAgent, QwenLaunch, QwenSettings};
 use tenaz_acp::{AcpHarness, EngineObservation, McpEndpoint, ProfileMcpServer};
-use tenaz_core::agent_host::AgentHost;
+use tenaz_core::agent_host::{AgentHost, UserHome};
 use tenaz_core::effort::reasoning_effort;
 use tenaz_core::ledger::{HarnessKind, ModelConfig, SkillPin};
 use tenaz_core::params::RunParams;
@@ -327,12 +327,12 @@ fn codex_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>>
     inputs.acp_agent(Arc::new(agent), None)
 }
 
-/// The user's browser and package caches, for an agent with an isolated
-/// `HOME` (see [`tenaz_acp::caches::user_caches`]).
-pub(super) fn user_caches() -> Vec<(String, String)> {
-    std::env::home_dir().map_or_else(Vec::new, |home| {
+/// The user's browser and package caches under `home`, for an agent with
+/// an isolated `HOME` (see [`tenaz_acp::caches::user_caches`]).
+pub(super) fn user_caches(home: &UserHome) -> Vec<(String, String)> {
+    home.home.as_deref().map_or_else(Vec::new, |home| {
         tenaz_acp::caches::user_caches(
-            &home,
+            home,
             |name| std::env::var(name).ok(),
             cfg!(target_os = "macos"),
         )
