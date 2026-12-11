@@ -4,6 +4,7 @@
 //! reads.
 
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::process::Stdio;
 use std::time::Duration;
 
@@ -13,8 +14,9 @@ use tenaz_core::ledger::HarnessKind;
 use tenaz_core::ports::SignInCheck;
 use tenaz_core::sign_in::{SignIn, SignInError, read_codex_status};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
+use tokio::task::{JoinError, JoinHandle};
 
-use crate::process::{kill_group, tokio_command};
+use crate::process::{kill_group, stall_tolerant_sleep, tokio_command};
 
 /// How long a CLI has to answer, by default.
 pub const TIMEOUT: Duration = Duration::from_secs(30);
@@ -39,6 +41,13 @@ impl VendorCli {
             codex_unset: AgentHost::of(HarnessKind::Codex, home).key_vars,
             timeout: TIMEOUT,
         }
+    }
+
+    /// When a CLI's time to answer is up: `timeout` after it starts, but a
+    /// stall of Tenaz's process uses up only a twentieth of it, so an
+    /// answer given during the stall is still read.
+    fn deadline(&self) -> impl Future<Output = ()> + use<> {
+        stall_tolerant_sleep(self.timeout)
     }
 
     /// What `codex login status` says, or no answer once `deadline`
@@ -103,10 +112,9 @@ impl VendorCli {
                 return Err(cannot_run(error));
             }
             // What left its group can still hold the output open.
-            Some(Ok(status)) => tokio::select! {
-                read = async { ((&mut stdout).await, (&mut stderr).await) } => Some((status, read)),
-                () = &mut deadline => None,
-            },
+            Some(Ok(status)) => output_before(deadline.as_mut(), &mut stdout, &mut stderr)
+                .await
+                .map(|read| (status, read)),
         };
         let Some((status, (stdout, stderr))) = read else {
             stdout.abort();
@@ -125,6 +133,21 @@ impl VendorCli {
     }
 }
 
+/// What the readers `stdout` and `stderr` read, or `None` once
+/// `deadline` passes first. Output read by then counts, even when the
+/// deadline has passed too.
+async fn output_before<T>(
+    deadline: Pin<&mut impl Future<Output = ()>>,
+    stdout: &mut JoinHandle<T>,
+    stderr: &mut JoinHandle<T>,
+) -> Option<(Result<T, JoinError>, Result<T, JoinError>)> {
+    tokio::select! {
+        biased;
+        read = async { (stdout.await, stderr.await) } => Some(read),
+        () = deadline => None,
+    }
+}
+
 /// All of `stream`, or what was read of it before it failed.
 async fn read_all(stream: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
     let mut read = Vec::new();
@@ -138,7 +161,7 @@ async fn read_all(stream: Option<impl AsyncRead + Unpin>) -> Vec<u8> {
 impl SignInCheck for VendorCli {
     async fn sign_in(&self, kind: HarnessKind) -> Result<SignIn, SignInError> {
         match kind {
-            HarnessKind::Codex => self.codex(tokio::time::sleep(self.timeout)).await,
+            HarnessKind::Codex => self.codex(self.deadline()).await,
             HarnessKind::Fx
             | HarnessKind::Pi
             | HarnessKind::OpenCode
@@ -158,6 +181,10 @@ mod tests {
         write_executable,
     };
 
+    /// A CLI's time to answer that no stall of a test reaches: [`answer`]
+    /// bounds the wait instead.
+    const NO_DEADLINE_IN_TESTS: Duration = Duration::from_secs(3600);
+
     /// Codex CLI as a script that says `script` to `login status`.
     fn codex(dir: &std::path::Path, script: &str, unset: &[&str]) -> VendorCli {
         let path = dir.join("codex");
@@ -165,8 +192,16 @@ mod tests {
         VendorCli {
             codex: path,
             codex_unset: unset.iter().map(|n| (*n).to_owned()).collect(),
-            timeout: TIMEOUT,
+            timeout: NO_DEADLINE_IN_TESTS,
         }
+    }
+
+    /// What `cli` answers for Codex, waited for through a stall of the test
+    /// process, as the tests of agent launches wait (see [`within`]).
+    async fn answer(cli: &VendorCli) -> Result<SignIn, SignInError> {
+        within(Duration::from_secs(20), cli.sign_in(HarnessKind::Codex))
+            .await
+            .expect("an answer within 20 s")
     }
 
     /// What Codex CLI says, on stderr as it prints it or on stdout, is
@@ -185,13 +220,13 @@ mod tests {
         ];
         for (script, expected) in cases {
             let cli = codex(dir.path(), script, &[]);
-            assert_eq!(cli.sign_in(HarnessKind::Codex).await, expected, "{script}");
+            assert_eq!(answer(&cli).await, expected, "{script}");
         }
         let missing = VendorCli {
             codex: dir.path().join("no-such-codex"),
             ..codex(dir.path(), "", &[])
         };
-        let error = missing.sign_in(HarnessKind::Codex).await.unwrap_err();
+        let error = answer(&missing).await.unwrap_err();
         assert!(matches!(error, SignInError::NotInstalled { .. }), "{error}");
         // There, but not runnable: not a missing CLI.
         let not_runnable = dir.path().join("not-runnable");
@@ -200,7 +235,7 @@ mod tests {
             codex: not_runnable,
             ..codex(dir.path(), "", &[])
         };
-        let error = denied.sign_in(HarnessKind::Codex).await.unwrap_err();
+        let error = answer(&denied).await.unwrap_err();
         assert!(matches!(error, SignInError::CannotRun { .. }), "{error}");
     }
 
@@ -291,6 +326,47 @@ mod tests {
         assert_eq!(read.expect("no wait for ever"), Err(SignInError::NoAnswer));
     }
 
+    /// Output read by the time the deadline has passed too is the answer:
+    /// the deadline never wins over it when both are ready together.
+    #[tokio::test]
+    async fn read_output_wins_over_a_deadline_that_passed_with_it() {
+        // An unbiased `select!` picks at random: a hundred rounds make it
+        // lose to the deadline at least once, every time. Each round yields,
+        // which runs the readers and gives the round a fresh coop budget.
+        for _ in 0..100 {
+            let mut stdout = tokio::spawn(async { "out" });
+            let mut stderr = tokio::spawn(async { "err" });
+            while !(stdout.is_finished() && stderr.is_finished()) {
+                tokio::task::yield_now().await;
+            }
+            let passed = std::pin::pin!(std::future::ready(()));
+            let read = output_before(passed, &mut stdout, &mut stderr).await;
+            let (out, err) = read.expect("the output, not the deadline");
+            assert_eq!((out.unwrap(), err.unwrap()), ("out", "err"));
+        }
+    }
+
+    /// A stall of Tenaz's process longer than a CLI's whole time to answer
+    /// does not end it: what the CLI said during the stall still has time
+    /// to be read. A CLI that never answers is given up on once the rest
+    /// of its time has passed.
+    #[tokio::test(start_paused = true)]
+    async fn a_stall_does_not_use_up_a_cli_s_time_to_answer() {
+        let cli = VendorCli::new(&UserHome::default());
+        let mut deadline = std::pin::pin!(cli.deadline());
+        // Started, then the process stalls for twice the time to answer.
+        let started = tokio::time::timeout(Duration::ZERO, deadline.as_mut()).await;
+        assert!(started.is_err());
+        tokio::time::advance(2 * TIMEOUT).await;
+        // What the readers need to see the end of the output: less than a
+        // twentieth of the time, all a stall may use up.
+        let read_time = TIMEOUT / 40;
+        let not_yet = tokio::time::timeout(read_time, deadline.as_mut()).await;
+        assert!(not_yet.is_err(), "the time was up in the stall");
+        let rest = tokio::time::timeout(TIMEOUT, deadline.as_mut()).await;
+        assert!(rest.is_ok(), "the time is up after the rest of it");
+    }
+
     /// An answer on stdout without a final newline is not run into one on
     /// stderr.
     #[tokio::test]
@@ -298,10 +374,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let script = "printf 'note'; echo 'Logged in using ChatGPT' >&2";
         let cli = codex(dir.path(), script, &[]);
-        assert_eq!(
-            cli.sign_in(HarnessKind::Codex).await,
-            Ok(SignIn::Subscription)
-        );
+        assert_eq!(answer(&cli).await, Ok(SignIn::Subscription));
     }
 
     /// On PATH, Codex CLI drops what its agent drops: `OpenAI`'s keys, and
@@ -324,9 +397,6 @@ mod tests {
         // HOME is always set here; the script is signed in only without it.
         let script = r#"[ -z "${HOME+set}" ] && echo 'Logged in using ChatGPT' >&2 || exit 1"#;
         let cli = codex(dir.path(), script, &["HOME"]);
-        assert_eq!(
-            cli.sign_in(HarnessKind::Codex).await,
-            Ok(SignIn::Subscription)
-        );
+        assert_eq!(answer(&cli).await, Ok(SignIn::Subscription));
     }
 }

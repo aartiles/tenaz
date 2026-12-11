@@ -85,18 +85,18 @@ pub fn detached_sleep_keeping_output(pidfile: &Path) -> String {
 /// stopped), the deadline has passed when it runs again, before another
 /// thread has told the future what happened during the stall: a child's
 /// exit or the end of its output, which `async-process` learns on threads
-/// of its own. The test
-/// then fails though nothing hung. Here the limit is twenty timeouts of a
-/// twentieth of it, one after the other, and a stall uses up one of them.
+/// of its own. The test then fails though nothing hung. Here the limit is
+/// a [`stall_tolerant_sleep`](crate::process::stall_tolerant_sleep), and
+/// the future wins when both are ready. The sleep is out of tokio's coop
+/// budget, as `timeout`'s is, so a future that spends the budget on every
+/// poll is still given up on.
 pub async fn within<F: Future>(limit: std::time::Duration, future: F) -> Option<F::Output> {
-    const STEPS: u32 = 20;
-    let mut future = std::pin::pin!(future);
-    for _ in 0..STEPS {
-        if let Ok(output) = tokio::time::timeout(limit / STEPS, future.as_mut()).await {
-            return Some(output);
-        }
+    let limit = tokio::task::unconstrained(crate::process::stall_tolerant_sleep(limit));
+    tokio::select! {
+        biased;
+        output = future => Some(output),
+        () = limit => None,
     }
-    None
 }
 
 /// Shell lines that start `sleep 30` in a session of its own, as Node's

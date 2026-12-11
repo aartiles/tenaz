@@ -13,6 +13,19 @@ use tenaz_core::ports::ProcessTable;
 
 use crate::engine::spans::{EngineSpans, ago};
 
+/// Sleeps `limit` in twenty sleeps of a twentieth of it, one after the
+/// other, so that a stall of Tenaz's process (swapped out, stopped,
+/// starved for a moment) uses up at most one of them: a deadline built on
+/// it still leaves a twentieth of `limit` after the stall for what
+/// happened during it to be seen. Time that passes while the process runs
+/// counts as usual.
+pub(crate) async fn stall_tolerant_sleep(limit: Duration) {
+    const SLICES: u32 = 20;
+    for _ in 0..SLICES {
+        tokio::time::sleep(limit / SLICES).await;
+    }
+}
+
 /// `program` for tokio, built without the variables Tenaz keeps out
 /// (ADR 0049).
 pub(crate) fn tokio_command(program: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
