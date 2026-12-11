@@ -13,8 +13,7 @@ use crate::role_models::{Flag, RoleModelError, pairs};
 
 /// A harness that runs one role instead of the run's. Whether the run
 /// counts its sessions' tokens follows from its kind
-/// ([`HarnessKind::is_subscription`]), so it is not written: a `run.json`
-/// from before that, with `metered`, still loads.
+/// ([`HarnessKind::is_subscription`]), so it is not written.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleHarness {

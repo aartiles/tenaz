@@ -305,21 +305,6 @@ mod tests {
         assert!(config.metered(Role::Reviewer));
     }
 
-    /// A `run.json` written before `metered` followed from the kind still
-    /// loads: the field is dropped, and the kind alone decides, even for
-    /// an `OpenCode` once marked unmetered by hand, which is now metered.
-    #[test]
-    fn a_role_harness_with_metered_still_loads() {
-        for (kind, metered) in [(HarnessKind::Codex, false), (HarnessKind::OpenCode, true)] {
-            let mut json = serde_json::to_value(config()).unwrap();
-            json["roleHarnesses"] = serde_json::json!({
-                "reviewer": {"kind": kind, "version": "1", "metered": false},
-            });
-            let loaded: ModelConfig = serde_json::from_value(json).unwrap();
-            assert_eq!(loaded.metered(Role::Reviewer), metered, "{kind}");
-        }
-    }
-
     /// A role pinned to the run's own kind, as only a hand-edited
     /// `run.json` can hold, runs in the run's harness, not a second one.
     #[test]

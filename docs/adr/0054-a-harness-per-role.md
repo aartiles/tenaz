@@ -301,9 +301,8 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    (`HarnessKind::is_subscription`, Codex alone) is `ServedBy::Agent`,
    and the translator reports the agent's figure as a `context_used`
    event after the prompt's one turn, so no context rule acts on it.
-   `run.json` keeps no `metered` of its own: one an older `run.json`
-   has is read and ignored, and `tenaz run` refuses a subscription kind
-   as the run's harness (amended in step 4).
+   `run.json` keeps no `metered` of its own, and `tenaz run` refuses a
+   subscription kind as the run's harness (amended in step 4).
    What an agent needs of the machine is its kind's, in
    `tenaz_core::agent_host`, not a method of `AgentProfile`: `init` and
    the sandbox need it before any profile is built. It has the state
