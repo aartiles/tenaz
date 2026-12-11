@@ -936,6 +936,43 @@ mod tests {
         assert!(media_adapter(&none, llm).unwrap().is_none());
     }
 
+    /// A run that `wire` builds asks each subscription agent's CLI whether
+    /// the user is signed in before the first session (ADR 0054), so a
+    /// signed-out Codex stops the run instead of failing its sessions.
+    #[tokio::test]
+    async fn a_wired_run_checks_its_agents_sign_in() {
+        use tenaz_core::ledger::HarnessKind;
+        let dir = tempfile::tempdir().unwrap();
+        let project = tenaz_core::project::Project::new(dir.path());
+        let mut ledger = crate::testing::ledger_for(HarnessKind::Fake);
+        ledger.config.base_url = Some("http://127.0.0.1:1/v1".into());
+        project.save_ledger(&ledger).unwrap();
+        let engine = super::EngineOptions {
+            kind: super::EngineChoice::LoadApi,
+            proxy: false,
+            swap: false,
+        };
+        let harness = super::HarnessOptions {
+            bin: "fake".into(),
+            fx_args: vec![],
+            acp_args: vec![],
+            role_bins: BTreeMap::new(),
+        };
+        let media = MediaOptions {
+            comfyui: None,
+            workflows: BTreeMap::new(),
+            images_url: None,
+            image_model: None,
+            meshes_url: None,
+            mesh_model: None,
+            timeout: Duration::from_secs(1),
+        };
+        let wired = super::wire(&project, &engine, &harness, &media)
+            .await
+            .unwrap();
+        assert!(wired.deps.sign_in.is_some());
+    }
+
     /// The proxy of a dsh or Qwen Code run refuses that agent's summary
     /// request before it reaches the engine (there is none here).
     #[tokio::test]
