@@ -58,7 +58,12 @@ Each task then gets its own session: the agent builds it, Tenaz runs
 changes only for a problem that matters for the requirements; a hole in a
 task's own check that only a deliberate change opens is only a MINOR
 finding, unless the spec asks for it, and a split or replan is told
-not to write one into a card's acceptance (ADR 0056). The reviewer of
+not to write one into a card's acceptance (ADR 0056). A check's plumbing
+(a process it leaves running that the next run reuses, replaces or
+kills, a missing timeout on a rare path) is MINOR and no criterion too,
+unless the spec asks for it, or it makes `verify` hang or flake, leaves
+a new process on every run, or breaks or fools a later run (ADR 0057).
+The reviewer of
 a later attempt is given the earlier reviews: it checks those findings
 first, and raises a new MAJOR finding only when a card criterion fails
 that those rules do not make MINOR, the change broke something or
@@ -496,17 +501,53 @@ blocks; fix it and `tenaz run --resume`. An agent at its usage limit
 is handled as in a session (see Codex below). Tried in real runs with
 Codex roles; other agents only with the scripted harness (see Known
 gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
+
+A started run can move a role: `tenaz run --harness-for ROLE=HARNESS
+--model-for ROLE=ID --context-window-for ROLE=N` re-pins it with
+`init`'s checks, for example to take the reviewer out of Codex when
+its quota runs short. `--model-for` alone keeps a role's harness,
+`--harness-for` alone gives it the run's model, and the run's own
+harness or model brings it back (`--harness-for reviewer=opencode` on
+a run in OpenCode). A model with no window takes the one another role
+pins for it, else Pi's `models.json` or the run's, and a role on an
+endpoint keeps a model and window of its own. `tenaz run` prints each
+move once it is saved, and refuses one while another run works on the
+project. A move is saved in `run.json`, the journal records
+`roles-changed` with each role's harness, model and window before and
+after, and the session records' `harness` and `model` say where each
+session ran (ADR 0057). No real run has moved a role yet.
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 
 `--harness-for ROLE=codex` runs a role in OpenAI's Codex CLI on your own
-ChatGPT subscription, for example a reviewer while a local model builds:
+ChatGPT subscription, for example the planning roles and the final
+reviewer while a local model builds and reviews each task:
 
 ```bash
 npm install -g @openai/codex @agentclientprotocol/codex-acp
 codex login
-tenaz init --project app --model qwen3.8-27b --harness-for reviewer=codex \
-  --model-for reviewer=gpt-5.5 --context-window-for reviewer=400000
+tenaz init --project app --model qwen3.8-27b \
+  --harness-for bootstrap=codex --model-for bootstrap=gpt-5.5 \
+  --context-window-for bootstrap=400000 \
+  --harness-for split=codex --model-for split=gpt-5.5 \
+  --context-window-for split=400000 \
+  --harness-for replan=codex --model-for replan=gpt-5.5 \
+  --context-window-for replan=400000 \
+  --harness-for final-reviewer=codex --model-for final-reviewer=gpt-5.5 \
+  --context-window-for final-reviewer=400000
 ```
+
+That is the set to start from (ADR 0057). The Pocket Roads run of
+2026-12-12/14 also had the per-task reviewer in Codex. 173 of its 208
+Codex sessions were per-task reviews. The run used most of a 5-hour
+quota and left 7 % of the weekly one. The set above would have needed
+about 35 sessions plus the final reviews.
+
+A per-task reviewer on the local model shares the builder's blind
+spots, and misses what only Codex caught: 17 of the 112 Codex reviews
+read back found a real bug or an unmet requirement. `verify` and the
+final review in Codex stand behind it. When your quota allows, add
+`--harness-for reviewer=codex --model-for reviewer=gpt-5.5
+--context-window-for reviewer=400000`.
 
 Tenaz starts Codex's ACP adapter (`--codex-bin` when `codex-acp` is not
 on PATH) with your own `HOME`, so it uses your sign-in; Tenaz never
@@ -514,7 +555,9 @@ signs in, and never reads or copies `~/.codex/auth.json`. The role needs
 Codex's model id and its window; it cannot also have an
 `--endpoint-for`, and at least one role must stay on the local model.
 Its sessions are not metered: their tokens count against your
-subscription, not the run. Each session works in the project as any
+subscription, not the run. Each session record still has the tokens
+Codex says the session spent, as its `usage` with `metered: false`.
+Each session works in the project as any
 agent does, and should ask Tenaz before it writes outside the project or
 uses the network (not yet seen: the two runs in this mode made no such
 request), which Tenaz allows as it allows any agent's request (see

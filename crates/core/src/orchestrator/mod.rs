@@ -572,12 +572,25 @@ impl Runner {
         }
     }
 
+    /// Takes the run lock. `open` read run.json before it was held, so
+    /// another tenaz run may have moved a role in between (ADR 0057): a
+    /// run.json that changed stops this run rather than be saved over.
+    fn lock_run(&mut self) -> Result<(), RunError> {
+        self.lock = Some(take_run_lock(&self.project)?);
+        if self.project.load_ledger()? != self.ledger {
+            return Err(RunError::Precondition(
+                "run.json changed while this tenaz run started; run it again".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The whole run: preconditions, preflight, then the phases until the run
     /// ends, blocks or pauses.
     pub async fn run(&mut self, options: RunOptions) -> Result<(), RunError> {
         let project = self.project.clone();
         project.create_layout()?;
-        self.lock = Some(take_run_lock(&project)?);
+        self.lock_run()?;
         self.check_pins()?;
         let info = self.deps.harness.info();
         if info.version != self.ledger.config.harness_version {
@@ -717,7 +730,7 @@ impl Runner {
 
 /// The project's run lock, in its private folder, made when missing; or
 /// the error that names the run holding it.
-pub(crate) fn take_run_lock(project: &Project) -> Result<RunLock, RunError> {
+pub fn take_run_lock(project: &Project) -> Result<RunLock, RunError> {
     project.create_private()?;
     project.lock_run()?.ok_or_else(|| {
         let pid = project

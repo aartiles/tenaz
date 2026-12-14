@@ -312,6 +312,7 @@ impl Watchdog {
             SessionEvent::ContextUsed { tokens } => {
                 self.metrics.context_peak = self.metrics.context_peak.max(*tokens);
             }
+            SessionEvent::AgentSpent { usage } => self.metrics.usage.add(usage),
             SessionEvent::CompactionStart { reason } => {
                 self.compaction_started(reason, elapsed_ms, &mut actions);
             }
@@ -1374,6 +1375,33 @@ mod tests {
         assert_eq!(
             (m.context_peak, m.usage.input, m.context_stopped()),
             (90_000, 500, false)
+        );
+    }
+
+    /// What an unmetered agent says its prompt spent is its `usage` and
+    /// nothing else, however large: no budget or context rule reads it, so
+    /// it neither raises the peak nor steers or stops the session (ADR 0057).
+    #[test]
+    fn an_agent_s_spent_tokens_are_its_usage_alone() {
+        let mut w = watched();
+        let spent = Usage {
+            input: 40_000,
+            output: 9_000,
+            cache_read: 1_200_000,
+            cache_write: 0,
+            reasoning: 3_000,
+        };
+        let events = [
+            SessionEvent::AgentSpent { usage: spent },
+            SessionEvent::ContextUsed { tokens: 52_000 },
+        ];
+        for event in &events {
+            assert!(w.handle(event, 6, String::new).is_empty());
+        }
+        let m = w.metrics();
+        assert_eq!(
+            (m.usage, m.context_peak, m.context_stopped()),
+            (spent, 52_000, false)
         );
     }
 

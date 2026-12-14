@@ -685,9 +685,9 @@ pub struct SessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessKind>,
     /// `false` when its harness is an agent that talks to its vendor's
-    /// own backend: its `usage` is zero, not the tokens it spent, and
-    /// `context_peak` is the agent's own report (ADR 0054). Written only
-    /// when `false`.
+    /// own backend: its `usage` is what the agent said its prompts spent,
+    /// zero when it names none (ADR 0057), and `context_peak` is the
+    /// agent's own report (ADR 0054). Written only when `false`.
     #[serde(default = "metered", skip_serializing_if = "is_metered")]
     pub metered: bool,
     pub task: Option<TaskId>,
@@ -997,6 +997,10 @@ pub enum JournalRecord {
     RunnerChanged {
         from: Option<String>,
         to: String,
+    },
+    /// `tenaz run` moved roles to another harness or model (ADR 0057).
+    RolesChanged {
+        roles: Vec<crate::role_repin::RoleRepin>,
     },
     /// The lease changed hands: which engine was unloaded or loaded and how long it took.
     Lease {
@@ -1494,6 +1498,15 @@ mod tests {
             context_window,
             input: vec!["text".into()],
         }
+    }
+
+    /// A role moved back to the run's harness and model names neither in
+    /// `to`: what scripts read of a `roles-changed` record (ADR 0057).
+    #[test]
+    fn a_roles_changed_record_keeps_its_fields() {
+        let line = r#"{"at":"t","type":"roles-changed","roles":[{"role":"reviewer","from":{"harness":"codex","model":"codex/gpt-5.5","window":400000},"to":{}}]}"#;
+        let entry: JournalEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), line);
     }
 
     #[test]

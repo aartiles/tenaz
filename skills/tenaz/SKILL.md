@@ -114,11 +114,28 @@ stops before any session unless `codex login status` says ChatGPT:
 the fix is the user's `codex login`. Its sessions
 are unmetered and send the project's code to OpenAI: ask the user
 first. Three real runs so far (ADR 0054; see docs/COMPATIBILITY.md).
+Which roles to put there: recommend bootstrap, split, replan and
+final-reviewer in Codex, and the per-task reviewer on the local model.
+In one run with every planning and review role in Codex, 173 of its
+208 Codex sessions were per-task reviews; the run used most of the
+user's 5-hour quota and left 7 % of the weekly one. This set would have
+needed about 35 plus the final reviews. A local reviewer shares the
+builder's blind spots and may miss bugs a Codex reviewer finds (about
+one review in ten found one), so a user with quota to spare may still
+put the reviewer in Codex (ADR 0057).
 A run blocked as `quota exhausted` hit an agent's usage limit whose
 waits for one session would pass `quotaWaitMaxSec` (default 21600 s:
 the reset plus a minute each, or a try every 15 minutes when the agent
 gave no reset):
 `tenaz run --resume` once it resets.
+A started run can move a role with the same flags on `tenaz run`
+(`--harness-for`, `--model-for`, `--context-window-for`), checked as
+`init` checks them (`--model-for` alone keeps a role's harness,
+`--harness-for` alone gives it the run's model); the run's own harness
+or model brings a role back,
+for example `tenaz run --resume --harness-for reviewer=<the run's
+harness>` when Codex's quota runs short. Ask the user first; the
+journal records `roles-changed` (ADR 0057).
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role
@@ -267,8 +284,11 @@ When it is blocked, read `blocked_reason` and the newest notes in
 role, its model and that model's window, and says what to change: when
 it names `params.maxOutputTokens`, lower it in `.tenaz/run.json`; for a
 review, `params.diffShare` or `params.diffLimitBytes` there; then
-`tenaz run --resume`. Otherwise tell the user the role needs a model
-with a larger window, which takes a new run. A reason that starts
+`tenaz run --resume`. Or, and when it names none, give the role a
+model with a larger window: ask the user for one, then `tenaz run
+--resume --model-for ROLE=ID --context-window-for ROLE=N`. It must be
+another id than the run's `--model`: the run's model keeps the run's
+window. A reason that starts
 `harness failed:` quotes the agent harness's stderr: fix what it says
 (its installation, its configuration), then `tenaz run --resume`. A task
 whose builder found it

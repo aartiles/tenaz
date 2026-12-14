@@ -9,7 +9,7 @@ repository.workspace = true
 
 [dependencies]
 tenaz-core.workspace = true
-agent-client-protocol = { workspace = true, features = ["process"] }
+agent-client-protocol = { workspace = true, features = ["process", "unstable_end_turn_token_usage"] }
 tokio.workspace = true
 async-trait.workspace = true
 serde.workspace = true

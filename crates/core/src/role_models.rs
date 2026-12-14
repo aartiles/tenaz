@@ -88,11 +88,11 @@ pub struct Flag {
     pub value: &'static str,
 }
 
-const MODEL: Flag = Flag {
+pub(crate) const MODEL: Flag = Flag {
     name: "--model-for",
     value: "ID",
 };
-const WINDOW: Flag = Flag {
+pub(crate) const WINDOW: Flag = Flag {
     name: "--context-window-for",
     value: "N",
 };
@@ -166,7 +166,7 @@ impl RoleFlags<'_> {
 
 /// The engine holds a model with one window: roles that name the same
 /// model must give it the same one.
-fn one_window_per_model(picks: &BTreeMap<Role, RolePick>) -> Result<(), RoleModelError> {
+pub(crate) fn one_window_per_model(picks: &BTreeMap<Role, RolePick>) -> Result<(), RoleModelError> {
     let mut first: BTreeMap<&str, (Role, Option<u64>)> = BTreeMap::new();
     for (role, pick) in picks {
         let (other, window) = *first
@@ -201,7 +201,7 @@ fn add_window(
     Ok(())
 }
 
-fn parse_window(role: Role, raw: &str) -> Result<u64, RoleModelError> {
+pub(crate) fn parse_window(role: Role, raw: &str) -> Result<u64, RoleModelError> {
     match raw.parse::<u64>() {
         Ok(window) if window > 0 => Ok(window),
         _ => Err(RoleModelError::BadWindow {

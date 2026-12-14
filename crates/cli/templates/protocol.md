@@ -123,8 +123,16 @@ code. Unless the spec asks for such a case, an acceptance does not ask a
 check to resist a deliberate change made to fool it (a style no code in
 the project sets, a hook that runs during serialisation, a listener that
 stops the others), nor the code to survive a caller or an environment
-this project does not have. Such a case may go in Context as a note
-marked "not required".
+this project does not have. Nor does it ask for a check's plumbing (a
+process or browser it leaves running that the next run reuses,
+replaces or kills, a temporary profile it keeps, a timeout missing on a
+rare path, a diagnostic it loses: a log, or a screenshot `verify` does
+not list in `artifacts`, not the failure itself), unless the spec asks
+for it, or the plumbing makes `verify` hang or flake, leaves a new
+process behind on every run, or leaves state that breaks or fools a
+later run. A check that can pass when the code is wrong, or a wait that can
+race, is not plumbing. Such a case may go in Context as a note marked
+"not required".
 
 The orchestrator owns `status` and `attempts`. Valid statuses are `todo`,
 `active`, `done`, `blocked`, `split`, and `dropped`.

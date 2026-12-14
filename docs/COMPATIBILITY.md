@@ -158,6 +158,23 @@ above), so a 32k context is the practical floor (`contextFloor`).
   such criterion by the spec, whether a builder skips such a criterion
   and meets the spec, and whether a real gap is left as a note, is
   untried.
+- **A check's plumbing is MINOR** (ADR 0057). The rule in the
+  protocol, reviewer, split and replan prompts is tested to reach those
+  briefings with the scripted harness. No real run has used it, so
+  whether a reviewer keeps to it, and whether it lets through a leak or
+  stale state that a review should have sent back, is untried.
+- **A started run moves a role** (`tenaz run --harness-for`, ADR 0057).
+  Tested with unit tests and one scripted run: the moves, the
+  refusals, the save under the run lock, the `roles-changed` record,
+  and a run that stops on a `run.json` changed before its lock. No
+  real run has moved a role, so a run that resumes with a role in
+  another harness, and a new harness's version read at `tenaz run`, are
+  untried. `tenaz run` checks a move as `init` checks its pins, except
+  that it does not
+  refuse the run's own harness or model: those bring a role back. A
+  moved role's model reads what Pi's `models.json` says it reads, as at
+  `init` without `--vision`: `run.json` does not keep `--vision`, so a
+  run started with it does not give a moved role the run's inputs.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness
@@ -172,7 +189,17 @@ above), so a 32k context is the practical floor (`contextFloor`).
   again at `tenaz run`, as the run's harness's is not.
 - **Codex's unmetered sessions** (ADR 0054). Tested with fakes (a fake
   ACP agent and the scripted harness), and in three real runs whose
-  Codex sessions ran unmetered with no proxy request. Untried:
+  Codex sessions ran unmetered with no proxy request. The tokens a
+  session records come from the `usage` codex-acp 2.13.0 answers each
+  prompt with, read in its source and tested with a played-back
+  adapter; no real run has recorded them yet (ADR 0057). A prompt that
+  fails or is never answered (an error answer such as the usage limit,
+  or a session cut before the answer) records no tokens, though
+  codex-acp counts them. Tenaz adds the counts up per prompt:
+  the ACP schema calls them session totals, and 2.13.0 sends each
+  prompt's own, so a newer adapter needs this checked again. No test
+  shows that an update sent after the answer stays after it: that order
+  is argued from the ACP library's source. Untried:
   `--swap-models` with a Codex role (no run swapped models), a cut
   reply's lowered effort beside Codex sessions (none was cut), and
   Tenaz's sandbox (`sandbox: false` in all three). Its

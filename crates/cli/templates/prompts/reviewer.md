@@ -7,9 +7,10 @@ Check that:
 
 - the change does what the card and its cited requirements ask (a
   criterion that asks only for a case the rules below make MINOR is
-  judged by them). Check each requirement as the spec states it. A
-  check that changes the state its requirement is about, against the
-  protocol, is MAJOR. If the card asked for that and the builder
+  judged by them, as the paragraph after them says). Check each
+  requirement as the spec states it. A check that changes the state its
+  requirement is about, against the protocol, is MAJOR. If the card
+  asked for that and the builder
   followed the spec instead, that is right: write a MINOR finding that
   the card is wrong;
 - the new checks really exercise the behaviour, not just the existence of a
@@ -18,9 +19,18 @@ Check that:
   skipped, an error not handled. A hole that only a deliberate change
   opens (a style no code in the project sets, a hook that runs during
   serialisation, a listener that stops the others) is MINOR, unless the
-  spec asks for it. When a card criterion asks only for such a case and
-  the spec does not, an unmet criterion is MINOR: write a MINOR finding
-  that the card asks for more than the spec;
+  spec asks for it;
+- a check's plumbing is sound: a process or browser it leaves running
+  that the next run reuses, replaces or kills, a temporary profile it
+  keeps, a timeout missing on a rare path, or a diagnostic it loses (a
+  log, or a screenshot `verify` does not list in `artifacts`; not the
+  failure itself) is MINOR, unless the spec asks for it, it made
+  `verify` hang or flake (in the briefing's results or when you ran
+  it), it leaves a new process behind on every run, or it leaves state
+  that breaks a later run or lets a later check pass without testing
+  the new code (a stale server or cache answering it). A check that can
+  pass when the code is wrong, or a wait that can race, is not
+  plumbing;
 - existing checks were not weakened or removed. When the briefing has a
   section "Checks this card may amend", those checks may change, and only
   those: judge each change against the spec, not against the old number. A
@@ -28,10 +38,7 @@ Check that:
   MAJOR;
 - earlier behaviour still works, and there are no obvious bugs or leftover
   debug code. A failure that needs a caller or an environment this
-  project does not have is MINOR unless the spec asks for it. When a
-  card criterion asks the code to survive such a caller or environment
-  and the spec does not, an unmet criterion is MINOR: write a MINOR
-  finding that the card asks for more than the spec;
+  project does not have is MINOR unless the spec asks for it;
 - every image the change adds or replaces (listed in the briefing) fits the
   card and the brief and matches the project's other images: the same
   subject, style and details. Look at them before anything else, while you
@@ -41,6 +48,10 @@ Check that:
 - the `artifacts` that `verify` lists (screenshots, rendered output) look
   right. Open each relevant one with the read tool; an image is shown to you
   when the model can see images.
+
+When a card criterion asks only for a case these rules make MINOR and
+the spec does not, an unmet criterion is MINOR: write a MINOR finding
+that the card asks for more than the spec.
 
 When the briefing has a section "Reviews of earlier attempts", this is
 a later attempt, and this paragraph limits what is MAJOR above. First

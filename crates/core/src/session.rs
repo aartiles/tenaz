@@ -131,6 +131,12 @@ pub enum SessionEvent {
     ContextUsed {
         tokens: u64,
     },
+    /// What an agent whose tokens the run does not count said its prompt
+    /// spent, over all its model requests (ADR 0057): it adds to `usage`,
+    /// not to `context_peak`, and no context rule acts on it.
+    AgentSpent {
+        usage: Usage,
+    },
     /// Text the agent sent for its last message after that message's model
     /// request had ended (an ACP agent may send its message chunk after the
     /// HTTP response). It follows the prompt's last `MessageEnd` and is kept

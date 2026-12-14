@@ -42,8 +42,9 @@ and in turns, and ask only for what the protocol's "Task cards" allows.
 A case that only a deliberate change exposes, or that needs a caller or
 an environment this project does not have, is not a criterion unless
 the spec asks for it. When it helps the builder, put it in Context,
-marked "not required". You may take such a criterion out of a `todo`
-card.
+marked "not required". The same holds for a check's plumbing that the
+protocol's "Task cards" leaves out of an acceptance. You may take such
+a criterion out of a `todo` card.
 
 Every requirement except `manual` ones must stay covered by a card that is
 not dropped. Do not edit `done` cards, source code, or `verify`. Write

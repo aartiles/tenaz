@@ -8,6 +8,21 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz run --harness-for ROLE=HARNESS --model-for ROLE=ID
+  --context-window-for ROLE=N` moves a role of a started run to
+  another harness or model, with `init`'s checks (ADR 0057).
+  `--model-for` alone keeps a role's harness; `--harness-for` alone
+  gives it the run's model; the run's own harness or model brings it
+  back; a role on an endpoint keeps a model and window of its own.
+  `tenaz run` prints each move once saved, and refuses one while
+  another run works on the project. The move is saved in
+  `run.json`, whose role pins can now change during a run, and
+  `journal.jsonl` gains a `roles-changed` record (`roles`, each with
+  `role`, `from` and `to`; `harness`, `model` and `window` in those,
+  left out for the run's own). A run stops when `run.json` changed
+  between reading it and taking the run lock, as when another `tenaz
+  run` moved a role in between. Tested with unit tests and one
+  scripted run; no real run has moved a role yet.
 - `tenaz init --harness-for ROLE=HARNESS` runs one role in another agent
   than `--harness`, for example a reviewer in OpenCode while Pi builds
   (ADR 0054). Each agent's version is recorded in `run.json`, its
@@ -38,10 +53,12 @@ uses [Semantic Versioning](https://semver.org/).
   go in `CODEX_CONFIG`; the run's MCP servers are offered in
   `session/new`.
   - Its sessions run unmetered: they talk to OpenAI, not through the
-    proxy, so their tokens are not counted. A session record in
-    `journal.jsonl` says `metered: false`, with a zero `usage` and the
-    agent's own context as `context_peak`; its failures are rerun as an
-    `engine-retry` with the cause `agent`, and lower no context cap.
+    proxy, so the run's own counts leave them out. A session record in
+    `journal.jsonl` says `metered: false`, with the tokens codex-acp's
+    answer to each prompt names as its `usage` (zero when an agent names
+    none; ADR 0057) and the agent's own context as `context_peak`; its
+    failures are rerun as an `engine-retry` with the cause `agent`, and
+    lower no context cap.
     `tenaz status` marks the role `(unmetered)`.
   - Codex keeps the user's `HOME` and sign-in in `~/.codex` (or an
     absolute `CODEX_HOME`), which a sandboxed run lets every session
@@ -92,6 +109,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A prompt too large for its role's window now says to give the role a
+  larger model with `tenaz run --resume --model-for` and
+  `--context-window-for`, instead of in a new run. The skill says the
+  model must be another id than the run's, whose window stays the
+  run's.
 - The reviewer of a task's later attempts is given the reviews that sent
   the earlier attempts back (ADR 0055). It checks those findings first,
   and raises a new MAJOR only when a card criterion is not met, the
@@ -105,6 +127,29 @@ uses [Semantic Versioning](https://semver.org/).
   no real run has used it yet. The note to the retry of a review with
   no verdict is now the `Previous try of this review` section, not
   `Earlier review`.
+- The agent skill and the README recommend Codex for bootstrap, split,
+  replan and the final reviewer, with the per-task reviewer on the
+  local model, and say what that saves and costs (ADR 0057). In the
+  Pocket Roads run of 2026-12-12/14, 173 of the 208 Codex sessions were
+  per-task reviews.
+- A check's plumbing is MINOR in a review and no criterion of a card
+  (ADR 0057): a process or browser a check leaves running that the
+  next run reuses, replaces or kills, a temporary profile it keeps, a
+  timeout missing on a rare path or a diagnostic it loses, unless the
+  spec asks for it, it made `verify` hang or flake,
+  it piles up with each run, or it leaves state that breaks or fools a
+  later run (a stale server answering the next check, a new process
+  left on every run). A check that can pass when the code is wrong, or
+  a wait that can race, is not plumbing. The reviewer says in one
+  paragraph how a card criterion asking only for a MINOR case is
+  judged. The protocol's
+  "Task cards", the reviewer, split and replan prompts say so. In the
+  Pocket Roads run of 2026-12-12/14, the class this covers held up to
+  67 of the 178 MAJOR findings (cleanup, timeouts, leaks, waits);
+  racing waits and per-run pile-ups stay MAJOR. A resumed run gets the
+  rule with `--refresh-templates`.
+  Only that it reaches those briefings is tested (with the scripted
+  harness); no real run has used it.
 - A task card asks for what the spec asks (ADR 0056). A split no longer
   turns a review finding that only a deliberate change exposes, or that
   needs a caller or environment the project does not have, into a
@@ -126,6 +171,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `tenaz run` with launch flags no longer saves them into `run.json`
+  while another run works on the project, nor over a `run.json` that
+  changed since it was read: it saved first and failed at the run lock
+  after, so the run that was working could lose its settings, or a
+  role move, at its next save.
 - The repeat rule names a tool call by the name its start gave, and no
   longer by the one its end gives. `codex-acp` starts each command with
   its own title and ends every one as `exec_command`; in the Pocket

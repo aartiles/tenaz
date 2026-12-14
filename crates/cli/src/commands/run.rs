@@ -5,9 +5,10 @@ use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use tenaz_core::ledger::{EngineApi, Launch, ModelConfig, Phase, swap_refusal};
+use tenaz_core::ledger::{EngineApi, Launch, Ledger, ModelConfig, Phase, swap_refusal};
 use tenaz_core::mcp_servers::{check_role_servers, check_servers, parse_mcp_servers};
 use tenaz_core::orchestrator::{Restart, RunOptions, Runner};
+use tenaz_core::project::Project;
 use tenaz_core::role::Role;
 use tokio_util::sync::CancellationToken;
 
@@ -16,6 +17,8 @@ use super::{
     EngineKind, initialized, move_private, pinned_path, pinned_workflows, runner_version, templates,
 };
 use crate::{wiring, worktree};
+
+mod repin;
 
 /// `tenaz run`. Every launch flag is optional: without it the value pinned
 /// in run.json is used; with it, the new value is used and saved there.
@@ -44,6 +47,21 @@ pub(crate) struct RunArgs {
     /// Copy the binary's templates into a started run.
     #[arg(long)]
     refresh_templates: bool,
+    /// Move a role to another harness, `ROLE=HARNESS` (repeatable),
+    /// checked as init checks it; without --model-for the role takes the
+    /// run's model, and the run's harness brings it back (ADR 0057).
+    #[arg(long = "harness-for", value_name = "ROLE=HARNESS")]
+    harnesses_for: Vec<String>,
+    /// Move a role to another model, `ROLE=ID` (repeatable); without
+    /// --harness-for the role keeps its harness, and the run's --model
+    /// brings it back.
+    #[arg(long = "model-for", value_name = "ROLE=ID")]
+    models_for: Vec<String>,
+    /// The context window of a --model-for model, `ROLE=N` (repeatable;
+    /// default: the window another role pins for that model, else Pi's
+    /// models.json as at init, else the run's).
+    #[arg(long = "context-window-for", value_name = "ROLE=N")]
+    context_windows_for: Vec<String>,
     #[command(flatten)]
     bins: HarnessBins,
     /// Arguments that put fx in ACP mode (default: acp).
@@ -170,13 +188,47 @@ impl RunArgs {
         };
         check_servers(&launch.mcp_servers, config.harness)
             .map_err(|why| anyhow::anyhow!("{why}; {fix}"))?;
+        let role_fix = if self.harnesses_for.is_empty() {
+            fix.to_owned()
+        } else {
+            format!("{fix}, or leave out the --harness-for that moves it there")
+        };
         let roles = Role::ALL
             .into_iter()
             .filter_map(|role| Some((role, config.own_harness(role)?)));
         check_role_servers(&launch.mcp_servers, roles)
-            .map_err(|(role, why)| anyhow::anyhow!("{why}, where {role} runs; {fix}"))?;
+            .map_err(|(role, why)| anyhow::anyhow!("{why}, where {role} runs; {role_fix}"))?;
         Ok(launch)
     }
+}
+
+/// Applies the flags that change `run.json` to `ledger` and saves them:
+/// roles a move takes elsewhere, with their record, or else a new
+/// launch. Nothing is saved when a check refuses the flags.
+fn save_flags(args: &RunArgs, project: &Project, ledger: &mut Ledger) -> anyhow::Result<Launch> {
+    let loaded = ledger.clone();
+    let repinned = args.repin(ledger)?;
+    if let Some(repinned) = &repinned {
+        ledger.config.clone_from(&repinned.config);
+    }
+    let launch = args.launch_for(ledger)?;
+    let launch_changed = launch != ledger.launch;
+    ledger.launch = launch.clone();
+    if let Some(repinned) = repinned {
+        args.save_move(
+            project,
+            repin::RunJson {
+                loaded: &loaded,
+                ledger,
+            },
+            repinned,
+        )?;
+    } else if launch_changed {
+        let _lock = repin::lock_unchanged(project, &loaded)?;
+        project.save_ledger(ledger)?;
+        tracing::info!("saved the new launch settings in .tenaz/run.json");
+    }
+    Ok(launch)
 }
 
 /// `slot` takes the value of `flag` when the flag was given.
@@ -199,12 +251,7 @@ pub(crate) async fn execute(args: RunArgs) -> anyhow::Result<ExitCode> {
     if let Some(origin) = &ledger.origin {
         tracing::info!("{}", worktree::describe(origin));
     }
-    let launch = args.launch_for(&ledger)?;
-    if launch != ledger.launch {
-        ledger.launch = launch.clone();
-        project.save_ledger(&ledger)?;
-        tracing::info!("saved the new launch settings in .tenaz/run.json");
-    }
+    let launch = save_flags(&args, &project, &mut ledger)?;
     let stop = CancellationToken::new();
     spawn_signal_handler(stop.clone());
     let workflow_specs: Vec<String> = launch
@@ -330,7 +377,7 @@ mod tests {
 
     use super::*;
 
-    fn run_args(line: &[&str]) -> RunArgs {
+    pub(super) fn run_args(line: &[&str]) -> RunArgs {
         let crate::Command::Run(args) = crate::Cli::parse_from(line).command else {
             panic!("not a run line: {line:?}");
         };
@@ -528,7 +575,7 @@ mod tests {
 
     /// A ledger on `harness` whose reviewer runs in `OpenCode`, with the
     /// MCP servers pinned.
-    fn opencode_reviewer(harness: HarnessKind) -> tenaz_core::ledger::Ledger {
+    pub(super) fn opencode_reviewer(harness: HarnessKind) -> tenaz_core::ledger::Ledger {
         let mut ledger = pinned_on(harness);
         let pinned = tenaz_core::role_harnesses::RoleHarness {
             kind: HarnessKind::OpenCode,

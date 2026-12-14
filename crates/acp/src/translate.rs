@@ -4,7 +4,7 @@
 use agent_client_protocol::schema::v1::{
     ContentBlock, PermissionOptionKind, RequestPermissionRequest, SessionUpdate,
     StopReason as AcpStop, ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    ToolKind,
+    ToolKind, Usage as AcpUsage,
 };
 use std::collections::HashMap;
 use tenaz_core::session::{PermissionOption, SessionEvent, StopReason, ToolEffect, Usage};
@@ -282,13 +282,20 @@ impl Translator {
     }
 
     /// The events when the agent finishes the prompt. Without a proxy feed,
-    /// the whole prompt is one turn and `used` is the agent's figure: its
-    /// `usage`, or for an unmetered agent its context alone, after a turn
-    /// with a zero `usage`.
+    /// the whole prompt is one turn, whose `usage` is the agent's figure
+    /// `used`. For an unmetered agent the turn's `usage` is zero, then come
+    /// what its answer says the prompt `spent` (`AgentSpent`, ADR 0057) and
+    /// `used` as its context (`ContextUsed`). `spent` is read only for an
+    /// unmetered agent: another's tokens are the engine's to count.
     /// A call still pending never ran, and is forgotten without a report.
     /// Message text that arrived after the last request ended (`dsh`
     /// sends it so) is kept as late text of that message.
-    pub fn prompt_end(&mut self, stop: AcpStop, request_seen: bool) -> Vec<SessionEvent> {
+    pub fn prompt_end(
+        &mut self,
+        stop: AcpStop,
+        request_seen: bool,
+        spent: Option<&AcpUsage>,
+    ) -> Vec<SessionEvent> {
         self.announced.clear();
         let aborted = stop == AcpStop::Cancelled;
         let mut events = Vec::new();
@@ -300,7 +307,7 @@ impl Translator {
             };
             events.extend(self.request_end(usage, stop_reason(stop), None, None, None));
             if self.unmetered {
-                events.push(SessionEvent::ContextUsed { tokens: used });
+                events.extend(unmetered_figures(used, spent));
             }
         } else if !self.text.is_empty() {
             events.push(SessionEvent::LateText {
@@ -461,6 +468,34 @@ fn terminal_output_delta(update: &ToolCallUpdate) -> Option<&str> {
         .get("terminal_output_delta")?
         .get("data")?
         .as_str()
+}
+
+/// What an unmetered agent's prompt leaves after its one turn: what the
+/// agent says the prompt `spent`, when it says it, then its context `used`
+/// (ADRs 0054, 0057).
+fn unmetered_figures(used: u64, spent: Option<&AcpUsage>) -> Vec<SessionEvent> {
+    spent
+        .map(|spent| SessionEvent::AgentSpent {
+            usage: agent_usage(spent),
+        })
+        .into_iter()
+        .chain([SessionEvent::ContextUsed { tokens: used }])
+        .collect()
+}
+
+/// The usage an agent answered a prompt with, as the proxy counts it. The
+/// ACP schema calls these session totals, but codex-acp 2.13.0 sends the
+/// prompt's own counts, with `inputTokens` uncached and the reasoning in
+/// `outputTokens`, named apart as `thoughtTokens` (ADR 0057): Tenaz adds
+/// them up per prompt, which an agent that sends totals would overcount.
+fn agent_usage(spent: &AcpUsage) -> Usage {
+    Usage {
+        input: spent.input_tokens,
+        output: spent.output_tokens,
+        cache_read: spent.cached_read_tokens.unwrap_or(0),
+        cache_write: spent.cached_write_tokens.unwrap_or(0),
+        reasoning: spent.thought_tokens.unwrap_or(0),
+    }
 }
 
 /// ACP stop reasons as the runner names them.
@@ -713,7 +748,7 @@ mod tests {
         announce(&mut t, "bash", serde_json::json!({}));
         t.update(&update(running()));
         t.update(&printed("before\n"));
-        t.prompt_end(AcpStop::Cancelled, true);
+        t.prompt_end(AcpStop::Cancelled, true, None);
         t.update(&printed("after\n"));
         assert_eq!(
             t.update(&done()),
@@ -1035,7 +1070,7 @@ mod tests {
     fn a_call_still_pending_when_the_prompt_ends_is_never_reported() {
         let mut t = Translator::new();
         announce(&mut t, "bash", serde_json::json!({"command": "ls"}));
-        let events = t.prompt_end(AcpStop::Cancelled, true);
+        let events = t.prompt_end(AcpStop::Cancelled, true, None);
         assert_eq!(events, vec![SessionEvent::Settled { aborted: true }]);
         assert!(
             t.update(&update(running())).is_empty(),
@@ -1053,7 +1088,7 @@ mod tests {
         let mut t = Translator::new();
         announce(&mut t, "bash", serde_json::json!({"command": "sleep 1"}));
         t.update(&update(running()));
-        t.prompt_end(AcpStop::Cancelled, true);
+        t.prompt_end(AcpStop::Cancelled, true, None);
         let done = ToolCallUpdateFields::new().status(ToolCallStatus::Completed);
         assert_eq!(t.update(&update(done)), vec![end("bash", "", false)]);
     }
@@ -1095,7 +1130,7 @@ mod tests {
         );
         t.update(&SessionUpdate::AgentMessageChunk(chunk("lo")));
         t.update(&SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)));
-        let events = t.prompt_end(AcpStop::EndTurn, false);
+        let events = t.prompt_end(AcpStop::EndTurn, false, None);
         assert_eq!(events.len(), 3);
         assert!(
             matches!(&events[0], SessionEvent::MessageEnd { usage, stop_reason: StopReason::Stop, thinking_chars: 3, text, .. } if text == "hello" && usage.input == 8060)
@@ -1103,7 +1138,7 @@ mod tests {
         assert_eq!(events[1], SessionEvent::TurnEnd);
         assert_eq!(events[2], SessionEvent::Settled { aborted: false });
         assert_eq!(
-            t.prompt_end(AcpStop::Cancelled, true),
+            t.prompt_end(AcpStop::Cancelled, true, None),
             vec![SessionEvent::Settled { aborted: true }]
         );
     }
@@ -1115,7 +1150,7 @@ mod tests {
     fn an_unmetered_agent_s_figure_is_its_context_not_its_usage() {
         let mut t = Translator::unmetered();
         t.update(&SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)));
-        let events = t.prompt_end(AcpStop::EndTurn, false);
+        let events = t.prompt_end(AcpStop::EndTurn, false, None);
         assert!(
             matches!(&events[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
         );
@@ -1129,6 +1164,121 @@ mod tests {
         );
     }
 
+    /// What `t` says the agent spent on its next prompt, which it answers
+    /// with `answer`, and that prompt's events.
+    fn answered_with(
+        t: &mut Translator,
+        answer: Option<&AcpUsage>,
+    ) -> (Option<Usage>, Vec<SessionEvent>) {
+        stopped_with(t, AcpStop::EndTurn, answer)
+    }
+
+    /// As [`answered_with`], for a prompt that ends with `stop`.
+    fn stopped_with(
+        t: &mut Translator,
+        stop: AcpStop,
+        answer: Option<&AcpUsage>,
+    ) -> (Option<Usage>, Vec<SessionEvent>) {
+        let events = t.prompt_end(stop, false, answer);
+        let spent = events.iter().find_map(|e| match e {
+            SessionEvent::AgentSpent { usage } => Some(*usage),
+            _ => None,
+        });
+        (spent, events)
+    }
+
+    /// An unmetered agent's `t` after a `usage_update` of 8060.
+    fn unmetered_at_8060() -> Translator {
+        let mut t = Translator::unmetered();
+        t.update(&SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)));
+        t
+    }
+
+    /// An unmetered agent that answers the prompt with its usage says
+    /// what the prompt spent, apart from the turn, whose `usage` stays
+    /// zero, and from its context (ADR 0057).
+    #[test]
+    fn an_unmetered_agent_s_answer_says_what_its_prompt_spent() {
+        let mut t = unmetered_at_8060();
+        let answer = AcpUsage::new(12_600, 3_100, 900)
+            .cached_read_tokens(8_400)
+            .cached_write_tokens(200)
+            .thought_tokens(500);
+        let (spent, events) = answered_with(&mut t, Some(&answer));
+        let all = Usage {
+            input: 3_100,
+            output: 900,
+            cache_read: 8_400,
+            cache_write: 200,
+            reasoning: 500,
+        };
+        assert_eq!(spent, Some(all));
+        assert!(
+            events.iter().any(|e| matches!(e, SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())),
+            "{events:?}"
+        );
+        assert!(
+            events.contains(&SessionEvent::ContextUsed { tokens: 8060 }),
+            "{events:?}"
+        );
+    }
+
+    /// A count the answer leaves out is zero.
+    #[test]
+    fn a_count_the_answer_leaves_out_is_zero() {
+        let mut t = unmetered_at_8060();
+        let bare = AcpUsage::new(4_000, 3_100, 900);
+        let only_named = Usage {
+            input: 3_100,
+            output: 900,
+            ..Usage::default()
+        };
+        assert_eq!(answered_with(&mut t, Some(&bare)).0, Some(only_named));
+    }
+
+    /// A cancelled prompt still says what it spent before it stopped.
+    #[test]
+    fn a_cancelled_prompt_still_says_what_it_spent() {
+        let mut t = unmetered_at_8060();
+        let answer = AcpUsage::new(4_000, 3_100, 900);
+        let (spent, _) = stopped_with(&mut t, AcpStop::Cancelled, Some(&answer));
+        assert_eq!(spent.map(|u| u.output), Some(900));
+    }
+
+    /// An answer without usage says nothing of what the prompt spent, and
+    /// the context still comes.
+    #[test]
+    fn an_answer_without_usage_says_nothing_spent() {
+        let mut t = unmetered_at_8060();
+        let (spent, events) = answered_with(&mut t, None);
+        assert_eq!(spent, None);
+        assert!(
+            events.contains(&SessionEvent::ContextUsed { tokens: 8060 }),
+            "{events:?}"
+        );
+    }
+
+    /// A metered agent's turn keeps its own figure as `input`, whatever
+    /// its answer names: its tokens are the engine's to count.
+    #[test]
+    fn a_metered_agent_s_answered_usage_is_not_counted() {
+        let mut t = Translator::new();
+        t.update(&SessionUpdate::UsageUpdate(UsageUpdate::new(8060, 131072)));
+        let answer = AcpUsage::new(4_000, 3_100, 900);
+        let (spent, events) = answered_with(&mut t, Some(&answer));
+        let own = Usage {
+            input: 8060,
+            ..Usage::default()
+        };
+        assert_eq!(spent, None);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, SessionEvent::MessageEnd { usage, .. } if *usage == own)),
+            "{events:?}"
+        );
+    }
+
     #[test]
     fn text_sent_after_its_request_ended_is_kept_as_late_text() {
         let mut t = Translator::new();
@@ -1138,7 +1288,7 @@ mod tests {
         let ended = t.request_end(Usage::default(), StopReason::Stop, None, None, None);
         t.update(&SessionUpdate::AgentMessageChunk(chunk("marmalade-")));
         t.update(&SessionUpdate::AgentMessageChunk(chunk("4817")));
-        let settled = t.prompt_end(AcpStop::EndTurn, request_seen);
+        let settled = t.prompt_end(AcpStop::EndTurn, request_seen, None);
 
         assert!(
             matches!(&ended[0], SessionEvent::MessageEnd { text, .. } if text == "calling the tool")
@@ -1162,9 +1312,9 @@ mod tests {
         t.update(&SessionUpdate::AgentMessageChunk(ContentChunk::new(
             ContentBlock::Text(TextContent::new("done")),
         )));
-        t.prompt_end(AcpStop::EndTurn, request_seen);
+        t.prompt_end(AcpStop::EndTurn, request_seen, None);
         assert_eq!(
-            t.prompt_end(AcpStop::EndTurn, request_seen),
+            t.prompt_end(AcpStop::EndTurn, request_seen, None),
             vec![SessionEvent::Settled { aborted: false }]
         );
     }
@@ -1180,7 +1330,7 @@ mod tests {
             ContentBlock::Text(TextContent::new("half an answer")),
         )));
         assert_eq!(
-            t.prompt_end(AcpStop::Cancelled, request_seen),
+            t.prompt_end(AcpStop::Cancelled, request_seen, None),
             vec![
                 SessionEvent::LateText {
                     text: "half an answer".to_owned()
