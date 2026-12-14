@@ -1,6 +1,7 @@
 use tenaz_core::ledger::{HarnessKind, JournalRecord, Ledger};
 use tenaz_core::project::Project;
 use tenaz_core::role::Role;
+use tenaz_core::role_repin::{RolePins, RoleRepin};
 
 use super::{RunJson, on_pi_after};
 use crate::commands::run::tests::{opencode_reviewer, run_args};
@@ -53,19 +54,11 @@ fn run_moves_a_role_with_its_model_and_window() {
     );
 }
 
-/// A move `init` would refuse is refused before any agent is asked its
-/// version: the binary given here does not exist.
+/// A move `init` would refuse is refused: Codex without its model.
 #[test]
 fn run_refuses_a_move_init_would_refuse() {
     let ledger = opencode_reviewer(HarnessKind::Fx);
-    let line = [
-        "tenaz",
-        "run",
-        "--harness-for",
-        "reviewer=codex",
-        "--codex-bin",
-        "/nonexistent",
-    ];
+    let line = ["tenaz", "run", "--harness-for", "reviewer=codex"];
     let why = run_args(&line).repin(&ledger).unwrap_err();
     assert!(
         why.to_string().contains("needs --model-for reviewer=ID"),
@@ -121,10 +114,11 @@ fn run_moves_a_role_to_the_generic_agent_only_with_its_command() {
 }
 
 /// Every check comes before a new agent is asked its version: a model
-/// given two windows is refused though the binary does not exist.
+/// given two windows is refused though the new agent's binary does not
+/// exist, and nothing is saved.
 #[test]
 fn run_checks_a_move_before_asking_a_new_agent_its_version() {
-    let ledger = opencode_reviewer(HarnessKind::Fx);
+    let (_dir, project, loaded) = a_saved_run();
     let line = [
         "tenaz",
         "run",
@@ -141,8 +135,11 @@ fn run_checks_a_move_before_asking_a_new_agent_its_version() {
         "--context-window-for",
         "split=2000",
     ];
-    let why = run_args(&line).repin(&ledger).unwrap_err();
+    let mut ledger = loaded.clone();
+    let why = super::super::save_flags(&run_args(&line), &project, &mut ledger).unwrap_err();
     assert!(why.to_string().contains("different windows"), "{why}");
+    assert_eq!(project.load_ledger().unwrap(), loaded);
+    assert!(records(&project).is_empty());
 }
 
 /// A window left with no room for the run's `maxOutputTokens` is refused,
@@ -221,10 +218,24 @@ fn a_move_is_saved_with_its_record() {
     save_line(&project, &loaded, &BRING_BACK).unwrap();
     let config = project.load_ledger().unwrap().config;
     assert!(config.role_harnesses.is_empty());
-    let records = records(&project);
-    assert!(
-        matches!(records.as_slice(), [JournalRecord::RolesChanged { roles }] if roles.len() == 1),
-        "{records:?}"
+    let brought_back = RoleRepin {
+        role: Role::Reviewer,
+        from: RolePins {
+            harness: Some(HarnessKind::OpenCode),
+            model: None,
+            window: None,
+        },
+        to: RolePins {
+            harness: None,
+            model: None,
+            window: None,
+        },
+    };
+    assert_eq!(
+        records(&project),
+        [JournalRecord::RolesChanged {
+            roles: vec![brought_back]
+        }]
     );
 }
 

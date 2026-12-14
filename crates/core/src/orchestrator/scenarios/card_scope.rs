@@ -149,8 +149,8 @@ async fn the_reviewer_is_told_to_weigh_a_deliberate_change_by_the_spec() {
         "the first check's pointer: {rules}"
     );
     assert!(
-        rules.contains("is MINOR, unless the spec asks for it"),
-        "{rules}"
+        rules.contains("a listener that stops the others) is MINOR, unless the spec asks for it;"),
+        "the deliberate-change rule: {rules}"
     );
     assert!(
         rules.contains(

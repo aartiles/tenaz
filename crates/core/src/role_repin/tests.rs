@@ -235,8 +235,15 @@ fn a_new_window_alone_is_a_change() {
         },
     )
     .unwrap();
-    assert_eq!(next.changes.len(), 2, "{:?}", next.changes);
-    assert_eq!(next.changes[0].to, pins(GPT.0, GPT.1, Some(200_000)));
+    let narrower = |role| RoleRepin {
+        role,
+        from: on_gpt(),
+        to: pins(GPT.0, GPT.1, Some(200_000)),
+    };
+    assert_eq!(
+        next.changes,
+        [narrower(Role::Reviewer), narrower(Role::Split)]
+    );
 }
 
 /// A model with no window takes the one another role pins for it, so
@@ -274,25 +281,37 @@ fn one_model_with_two_windows_is_refused() {
     );
 }
 
+/// A move to Codex needs a model, as at init; a new model for a role
+/// already in Codex needs a window (a move's window:
+/// `a_needed_window_is_not_borrowed`).
 #[test]
-fn a_codex_role_without_a_window_is_refused() {
+fn a_move_to_codex_needs_its_model_and_window() {
+    let no_model = Line {
+        harnesses: &["replan=codex"],
+        ..Line::default()
+    };
     assert_eq!(
-        repinned(
-            &started(),
-            Line {
-                harnesses: &["replan=codex"],
-                models: &["replan=o3"],
-                windows: &[]
-            }
-        )
-        .unwrap_err(),
-        RepinError::Harness(RoleHarnessError::NoWindow {
+        repinned(&started(), no_model).unwrap_err(),
+        RepinError::Harness(RoleHarnessError::NoModel {
             role: Role::Replan,
+            kind: HarnessKind::Codex
+        })
+    );
+    let no_window = Line {
+        models: &["reviewer=gpt-6"],
+        ..Line::default()
+    };
+    assert_eq!(
+        repinned(&started(), no_window).unwrap_err(),
+        RepinError::Harness(RoleHarnessError::NoWindow {
+            role: Role::Reviewer,
             kind: HarnessKind::Codex
         })
     );
 }
 
+/// Every role on a subscription is refused by the flags alone, as
+/// `init` refuses it.
 #[test]
 fn every_role_on_codex_is_refused() {
     let every: Vec<String> = Role::ALL.iter().map(|r| format!("{r}=codex")).collect();
@@ -339,16 +358,23 @@ fn a_role_on_an_endpoint_needs_its_model_and_window() {
         },
     );
     assert_eq!(no_window.unwrap_err(), refused);
-    assert!(
-        repinned(
-            &config,
-            Line {
-                harnesses: &[],
-                models: &["replan=big"],
-                windows: &["replan=1000"]
-            }
-        )
-        .is_ok()
+    let moved = repinned(
+        &config,
+        Line {
+            harnesses: &[],
+            models: &["replan=big"],
+            windows: &["replan=1000"],
+        },
+    )
+    .unwrap();
+    let [change] = moved.changes.as_slice() else {
+        panic!("one change: {:?}", moved.changes)
+    };
+    let to = &change.to;
+    assert_eq!(
+        (to.model.as_deref(), to.window),
+        (Some("sushi/big"), Some(1000)),
+        "{to}"
     );
 }
 
@@ -421,7 +447,11 @@ fn the_builder_on_codex_is_warned_of() {
         },
     )
     .unwrap();
-    assert_eq!(next.warnings.len(), 1, "{:?}", next.warnings);
+    assert!(
+        matches!(next.warnings.as_slice(), [w] if w.starts_with("the builder runs in codex")),
+        "{:?}",
+        next.warnings
+    );
 }
 
 /// What the journal and `tenaz run` print of a move.
@@ -484,7 +514,8 @@ fn a_needed_window_is_not_borrowed() {
 }
 
 /// Every role on a subscription is refused once the roles the flags
-/// leave in Codex are counted too.
+/// leave in Codex are counted too: the flags alone pass, so only the
+/// check of the pins as they will be saved refuses it.
 #[test]
 fn every_role_on_codex_counting_those_already_there_is_refused() {
     let rest = [
