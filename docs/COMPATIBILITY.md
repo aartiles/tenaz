@@ -158,6 +158,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
   such criterion by the spec, whether a builder skips such a criterion
   and meets the spec, and whether a real gap is left as a note, is
   untried.
+- **A check's plumbing is MINOR** (ADR 0057). The rule in the
+  protocol, reviewer, split and replan prompts is tested to reach those
+  briefings with the scripted harness. No real run has used it, so
+  whether a reviewer keeps to it, and whether it lets through a leak or
+  stale state that a review should have sent back, is untried.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness

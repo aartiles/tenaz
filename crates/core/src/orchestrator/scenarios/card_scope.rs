@@ -55,6 +55,15 @@ fn assert_card_rule(rules: &str) {
     );
 }
 
+/// The protocol's rule that an acceptance asks for no check plumbing
+/// (ADR 0057).
+fn assert_plumbing_rule(rules: &str) {
+    assert!(
+        rules.contains("Nor does it ask for a check's plumbing"),
+        "the protocol's plumbing rule: {rules}"
+    );
+}
+
 /// The split of a task a review sent back reads the finding.
 #[tokio::test(start_paused = true)]
 async fn the_split_of_a_task_a_review_sent_back_reads_the_finding() {
@@ -70,7 +79,7 @@ async fn the_split_of_a_task_a_review_sent_back_reads_the_finding() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn the_split_is_told_a_deliberate_change_finding_is_not_a_criterion() {
+async fn the_split_is_told_what_a_finding_may_not_make_a_criterion() {
     let harness = ScriptedHarness {
         failing_task: Some("T003".into()),
         ..Default::default()
@@ -90,10 +99,15 @@ async fn the_split_is_told_a_deliberate_change_finding_is_not_a_criterion() {
         rules.contains("Leave such a criterion of the original card out of the children too"),
         "{rules}"
     );
+    assert_plumbing_rule(&rules);
+    assert!(
+        rules.contains("nor is a finding about a check's plumbing"),
+        "{rules}"
+    );
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_replan_is_told_a_deliberate_change_is_not_a_criterion() {
+async fn a_replan_is_told_what_is_not_a_criterion() {
     let (_work, project, log) = played(&["replanEvery=2"], ScriptedHarness::default()).await;
     let replans = prompts(&project, "replan");
     let rules = rules(
@@ -108,6 +122,11 @@ async fn a_replan_is_told_a_deliberate_change_is_not_a_criterion() {
     );
     assert!(
         rules.contains("take such a criterion out of a `todo` card"),
+        "{rules}"
+    );
+    assert_plumbing_rule(&rules);
+    assert!(
+        rules.contains("The same holds for a check's plumbing"),
         "{rules}"
     );
 }
@@ -135,22 +154,43 @@ async fn the_reviewer_is_told_to_weigh_a_deliberate_change_by_the_spec() {
     );
     assert!(
         rules.contains(
-            "When a card criterion asks only for such a case and the spec does not, an unmet \
-             criterion is MINOR"
+            "When a card criterion asks only for a case these rules make MINOR and the spec does \
+             not, an unmet criterion is MINOR"
         ),
         "{rules}"
     );
     assert!(
-        rules.contains(
-            "does not have is MINOR unless the spec asks for it. When a card criterion asks the \
-             code to survive such a caller or environment"
-        ),
+        rules.contains("does not have is MINOR unless the spec asks for it"),
         "the caller or environment rule: {rules}"
     );
     assert!(
         rules.contains("and the rules above do not make it MINOR"),
         "{rules}"
     );
+}
+
+/// The reviewer's briefing makes a check's plumbing MINOR unless the
+/// spec asks for it or it breaks or fools `verify` or a later run (ADR
+/// 0057, option G).
+#[tokio::test(start_paused = true)]
+async fn the_reviewer_is_told_plumbing_of_a_check_is_minor() {
+    let (_work, project, log) = played(&[], ScriptedHarness::default()).await;
+    let reviews = review_prompts(&project, "T001");
+    let rules = rules(
+        reviews
+            .first()
+            .unwrap_or_else(|| panic!("no review: {log}")),
+    );
+    assert_plumbing_rule(&rules);
+    for clause in [
+        "is MINOR, unless the spec asks for it, it made `verify` hang or flake",
+        "it leaves a new process behind on every run",
+        "lets a later check pass without testing the new code",
+        // The reviewer's own sentence ends its bullet; the protocol's does not.
+        "A check that can pass when the code is wrong, or a wait that can race, is not plumbing;",
+    ] {
+        assert!(rules.contains(clause), "{clause}: {rules}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

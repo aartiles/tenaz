@@ -20,7 +20,9 @@ there that is a likely mistake in this project's code, or a requirement
 not met, belongs in a child's acceptance. A finding that only a
 deliberate change exposes, or that needs a caller or an environment this
 project does not have, is not a criterion unless the spec asks for it,
-even when the review called it MAJOR. When it helps the builder, put it
+even when the review called it MAJOR, nor is a finding about a check's
+plumbing that the protocol's "Task cards" leaves out of an acceptance.
+When it helps the builder, put it
 in the child's Context, marked "not required". Leave such a criterion
 of the original card out of the children too.
 

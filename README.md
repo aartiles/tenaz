@@ -58,7 +58,11 @@ Each task then gets its own session: the agent builds it, Tenaz runs
 changes only for a problem that matters for the requirements; a hole in a
 task's own check that only a deliberate change opens is only a MINOR
 finding, unless the spec asks for it, and a split or replan is told
-not to write one into a card's acceptance (ADR 0056). The reviewer of
+not to write one into a card's acceptance (ADR 0056). A check's
+plumbing (a process it leaves running, a missing timeout on a rare
+path) is MINOR and no criterion too, unless the spec asks for it, or
+it makes `verify` hang or flake, leaves a new process on every run,
+or breaks or fools a later run (ADR 0057). The reviewer of
 a later attempt is given the earlier reviews: it checks those findings
 first, and raises a new MAJOR finding only when a card criterion fails that
 those rules do not make MINOR, the change broke something or weakened

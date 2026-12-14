@@ -1,7 +1,9 @@
 # ADR 0057: Spend a metered strong model where it pays
 
-Status: proposed, 2026-12-14: no option is chosen; the usage fix in
-"Measuring it from now on" is built.
+Status: proposed, 2026-12-14. The maintainer chose the recommended
+configuration, F, G and the usage fix; they are built one by one, and
+the Decision is written when all are in. Built so far: the usage fix
+in "Measuring it from now on" and option G.
 Builds on ADRs 0054 (a harness per role), 0055 (reviews of later
 attempts converge) and 0056 (cards ask for what the spec asks).
 
@@ -218,20 +220,27 @@ letters skip it.
   which scripts may assume.
 - Needs code: the flags on `run`, the checks, and the record.
 
-### G. The plumbing of a check is MINOR unless it makes `verify` fail
+### G. A check's plumbing is MINOR unless it breaks or fools a run
 
 - `reviewer.md`: a check that leaks a process, keeps a temporary
   profile, misses a timeout on a rare path or loses a diagnostic is
-  MINOR, unless it makes `verify` fail, hang or flake on this machine,
-  or leaves state that breaks a later run. A check that misses a likely
-  mistake stays MAJOR (ADR 0055's rule C).
-- Cost: none in code beyond the prompt. It would have made 67 of the
-  178 findings MINOR; with ADR 0055's rule C on the 35 deliberate
-  ones, 102 (57 %). Fewer attempts sent back means fewer reviews and
-  splits, whichever model reviews.
-- Risk: a leak that only shows on a long run (a Chrome left behind per
-  check) is caught late. `verify`'s time limit and the run's own
-  failures stand behind it.
+  MINOR, unless the spec asks for it, it made `verify` hang or flake,
+  it leaves a new process on every run, or it leaves state that breaks
+  a later run or lets a later check pass without testing the new code.
+  A check that misses a likely mistake, can pass when the code is
+  wrong, or waits in a way that can race stays MAJOR (ADR 0055's rule
+  C).
+- As with ADR 0056's cases, the protocol's "Task cards", `split.md` and
+  `replan.md` keep such plumbing out of a card's acceptance, so a card
+  never asks for what the review lets through.
+- Cost: none in code beyond the prompt. It would have made up to 67
+  of the 178 findings MINOR; with ADR 0055's rule C on the 35
+  deliberate ones, up to 102 (57 %). Fewer attempts sent back means
+  fewer reviews and splits, whichever model reviews.
+- Risk: a new process left on every run stays MAJOR, so the risk left
+  is a leak that only shows over many runs of a process each run
+  reuses. `verify`'s time limit and the run's own failures stand
+  behind it.
 - Like ADR 0055, it acts on a resumed run after `--refresh-templates`.
 
 ## Measuring it from now on
@@ -262,7 +271,8 @@ classes above can be counted again on its reviews.
 
 ## Decision
 
-Not taken. The maintainer chooses.
+Chosen: the recommended configuration, F, G and the usage fix (see
+Status); written up here when all are built.
 
 The author's recommendation, for the maintainer to weigh: the
 configuration advice in `SKILL.md` and the README; F, so that a run in
