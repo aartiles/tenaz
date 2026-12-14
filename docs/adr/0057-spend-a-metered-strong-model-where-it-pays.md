@@ -37,9 +37,8 @@ role in Codex (gpt-6.2-sol) and the builder on the local model
 - 76 of the 173 reviews (44 %) judged tasks that ended split or
   blocked, so their code was never accepted. The 43 done tasks took
   97 reviews, 2.3 each.
-- All 9 blocks came from a review MAJOR, most of them about hardening
-  the task's own check against a deliberate change (ADRs 0055, 0056).
-  They led to 16 splits, whose children asked for more of the same.
+- All 9 blocks came from a review MAJOR. They led to 16 splits, whose
+  children asked for more of the same (ADRs 0055, 0056).
 - The run used most of the user's 5-hour limit and left 7 % of the
   weekly one, with the work less than two thirds done.
 - The tokens each role spent are not known: an unmetered session
@@ -47,17 +46,58 @@ role in Codex (gpt-6.2-sol) and the builder on the local model
   Codex session re-reads its context on every model call, so the
   tokens it spends are several times its peak.
 
-ADRs 0055 and 0056 try to make reviews converge. They change what a
-review asks for, not how many reviews a run takes. Even if they work,
-a run takes at least one Codex review per task and more for every
-attempt sent back.
+ADRs 0055 and 0056 change what a review asks for, not how many reviews
+a run takes. A run still takes at least one Codex review per task, and
+more for every attempt sent back.
 
-Today a run cannot change course: `init` pins each role's harness and
-model in `run.json`, and `tenaz run` refuses a `run.json` whose pins
-differ from what `init` would write. This run can only go on as it is,
-or start again.
+A run cannot change course: `init` pins each role's harness and model
+in `run.json`, and `tenaz run` refuses a `run.json` whose pins differ
+from what `init` would write. This run can only go on as it is, or
+start again.
 
-### What codex-acp reports
+## What the reviews found
+
+A review is worth its quota when it finds what `verify` and the later
+roles would miss. To see how often that happened, the text of every
+review that asked for changes was read back:
+
+- 112 of the 121 CHANGES reviews were found with their text: in the
+  next attempt's builder prompt, in a split's failure history, or in
+  the project's git history. The other 9 were kept nowhere.
+- Their 178 `[MAJOR]` findings were each put in one class by two
+  subagents with a clean context, given the spec and the cards, one
+  half each. One model's judgement, one pass; each named its
+  borderline calls, which do not change the totals below by much.
+
+| class | what it means | findings |
+|---|---|---:|
+| check plumbing | the task's own check is fragile: cleanup, timeouts, leaked processes, flaky waits | 67 (38 %) |
+| check misses a likely mistake | the check lets a plausible, accidental regression through | 57 (32 %) |
+| check fooled by a deliberate change | only a contrived change gets past the check | 35 (20 %) |
+| product bug | the game's own code is wrong where a player would see it | 16 (9 %) |
+| requirement not met | the spec or card asks for something that is not there | 3 (2 %) |
+
+- 159 of the 178 (89 %) are about the task's own checks, not the game.
+  Many tasks of the run built the browser and CDP helpers the checks
+  use (the T002a/b, T019, T025, T032 and T036 families), so their code
+  is check code, and most plumbing findings are there.
+- 17 of the 112 reviews (15 %) found a product bug or an unmet
+  requirement. They are real: a route that crosses itself at one
+  height (R1), a camera below the road (R13), cones crossed without a
+  penalty (R21), input lost or repeated between frames (R17, R24),
+  barriers drawn at half their collision size (R20), a chalet that
+  floats with its road-facing wall culled (R3), a canvas that leaves
+  180 px empty (R2).
+- Some of those the final review might have found (the chalet, the
+  barriers, the empty band); the input and collision cases need a
+  closer look than a review of the whole goal gives.
+
+So the per-task review in Codex does catch real bugs, about one in
+every ten reviews it runs. Most of what it sends back is about the
+checks, and a third of that (plumbing) is not covered by ADRs 0055 and
+0056, which deal with deliberate changes only.
+
+## What codex-acp reports
 
 Read in the source of `@agentclientprotocol/codex-acp` 2.13.0
 (`dist/index.js`, the version this run pinned):
@@ -65,69 +105,57 @@ Read in the source of `@agentclientprotocol/codex-acp` 2.13.0
 - The answer to every `session/prompt` (ended, cancelled or failed)
   carries `usage`: `totalTokens`, `inputTokens` (without the cached
   part), `cachedReadTokens`, `cachedWriteTokens`, `outputTokens` and
-  `thoughtTokens`, for that prompt alone (`PromptTokenUsage`, from
-  Codex's `thread/tokenUsage/updated`). `_meta.quota.token_count` has
+  `thoughtTokens`, for that prompt alone. `_meta.quota.token_count` has
   the same counts, with the model name.
 - `usage_update` carries only `used` and `size`: the context, which
   Tenaz already reads into `context_peak`.
 - Codex's rate limits (the percentage used of each window, and when it
   resets) reach the adapter, but it shows them only in the text of its
-  own `/status` command. It does not send them in a field.
+  own `/status` command, not in a field.
 
 Tenaz does not read `usage`: in the Rust crate the field is behind the
 `unstable_end_turn_token_usage` feature of `agent-client-protocol`
 (3.4.0, schema 1.12.0), which Tenaz does not turn on. The `.rpc.jsonl`
-files of the run are Tenaz's translated events, not the raw ACP
+files of the run hold Tenaz's translated events, not the raw ACP
 messages, so they cannot show the field either.
 
-So the cost per role can be measured, with a small fix that does not
-depend on this decision (see "Separate fix").
+## A configuration to recommend, not to build
 
-## What "pays off" means here
+Which roles run in Codex is already the user's choice at `init`
+(`--harness-for`, `--model-for`). Some users will spend quota on every
+review because they prefer it, or because their quota or their model
+makes it cheap. So the first answer is advice, not code:
 
-The strong model is worth its quota when it changes the result: a
-requirement met that the local model alone would miss, or time saved.
-A review that sends back an attempt for a hole no likely mistake opens
-costs quota and builder hours, and the task may still block.
+- With a subscription harness, the default to recommend is Codex for
+  bootstrap, split, replan and the final reviewer, and the per-task
+  reviewer on the local model: here 35 sessions in place of 208, plus
+  the final reviews.
+- The cost is the bugs above that only the per-task review found. The
+  local reviewer is the builder's own model and shares its blind spots
+  (ADR 0011 prefers another family); `verify`, which Codex writes at
+  bootstrap, the later tasks' `verify --all` and the final review in
+  Codex stand behind it.
+- `skills/tenaz/SKILL.md` and the README say this, with this run's
+  figures, where they describe `--harness-for ROLE=codex`. The skill is
+  what an agent reads when it sets a run up, so this changes the runs
+  it starts.
 
-The run gives no direct measure of what the reviews caught. Every
-reviewed attempt had passed `verify`; whether the 121 CHANGES found bugs
-that later checks or the final review would have missed is not known.
-That is what the experiment below must measure.
+The options below are for what advice cannot do: a run already
+started, and a user who keeps the per-task review in Codex and wants it
+to cost less.
 
 ## Options
 
-Each option says what it costs in Codex sessions, against this run's
-208, and what it risks in quality.
+Each says what it costs in Codex sessions, against this run's 208, and
+what it risks. The first draft's B is the configuration above, so the
+letters skip it.
 
-### A. No change: wait for ADRs 0055 and 0056
+### A. No change
 
-- Measure their effect on the next long run with the same roles.
-- Cost: at least one review per task. With every attempt accepted on
-  its first review, this run would still have taken about 78 reviews
-  (one per leaf task) plus planning, about 113 sessions. The 0055/0056
-  decisions measure accept rates, not quota.
-- Risk to quality: none added.
-- The run's quota problem stays: the weekly limit would still be the
-  bound on a long goal.
-
-### B. Codex for the few high-value roles; the per-task review on the local model
-
-- Bootstrap, split, replan and the final reviewer stay in Codex. The
-  reviewer runs on the local model, in the run's own harness.
-- Cost: this run's 35 planning sessions (17 %) plus the final reviews.
-  It can be set up today with `init` (no `--harness-for reviewer`).
-- Risk: the local reviewer is the builder's own model. It shares the
-  builder's blind spots (ADR 0011 prefers a reviewer of another
-  family) and is a weaker judge. What it misses is left to `verify`,
-  which Codex wrote at bootstrap, to later tasks' `verify --all`, and
-  to the final review in Codex, which judges the whole goal and can
-  reopen tasks.
-- A weaker reviewer also sends fewer attempts back for hardening
-  findings, so fewer splits and blocks: the planning roles in Codex
-  get fewer sessions too.
-- The local reviewer adds builder-model time: about one session per
-  attempt, as long as a short build session.
+- Wait for ADRs 0055 and 0056 to show on a long run.
+- Cost: at least one review per task: about 113 sessions here (one per
+  leaf task, plus planning) if every attempt passed its first review.
+- Risk to quality: none added. The plumbing findings stay MAJOR.
 
 ### C. One review per task, at most
 
@@ -137,118 +165,96 @@ Each option says what it costs in Codex sessions, against this run's
   (requirement-led, per ADR 0056), or as notes in
   `.tenaz/reviews/<TASK>.md` when they are MINOR.
 - Cost: at most one review per leaf task, about 78 here, against 173.
-  No split comes from a review, so split sessions drop too.
+  No split comes from a review.
 - Risk: code a review rejected is committed, and the fix comes later,
-  in another task. A finding turned into a card can bring the
-  hardening loop back unless ADR 0056's rules hold. The card queue
-  grows, and replan must weigh the new cards.
+  in another task. The 16 product bugs would each become a card, which
+  is fine; the 159 check findings would too, unless the planner drops
+  them, and the card queue grows.
 - Needs code: a new outcome for a reviewed task, and the card that
   carries its findings.
 
 ### D. A review only when `verify` cannot judge the task
 
 - Bootstrap and the planning roles mark a card `review: needed` when
-  its requirements are ones `verify` cannot check: `manual`
-  requirements, look and feel, wording, structure. Other cards are
-  done when `verify` passes.
-- A variant: review only the last attempt, when the earlier ones
-  failed `verify`, as a check that the builder did not bend the checks
-  to pass.
-- Cost: depends on the share of cards marked. In this spec, 13 of 43
-  requirements are `manual`. The variant reviews only tasks that struggled.
-- Risk: the builder writes or extends its task's own checks. With no
-  review, nothing judges whether those checks test the card. A weak
-  check that passes is a gap only the final review can find. This is
-  the role the per-task review plays today, and the one this option
-  gives up.
+  its requirements are ones `verify` cannot check: `manual` ones, look
+  and feel, wording, structure. Other cards are done when `verify`
+  passes. In this spec, 13 of 43 requirements are `manual`.
+- Cost: reviews of the marked cards only.
+- Risk: of the 19 real finds above, most (R1, R13, R17, R21, R24) are
+  on requirements `verify` was meant to judge, and the review found
+  them because the check was weak. D would have missed them. Nothing
+  judges whether the builder's checks test the card.
 - Needs code: the card field, the rule in the protocol and the
   planning prompts, and a gate in the review phase.
 
 ### E. A budget of Codex sessions per run, then the role falls back to local
 
-- `init --strong-budget N` (name to be chosen) bounds the sessions a
-  run may open in a subscription harness. Past it, each such role runs
-  on the local model in the run's harness, and the journal records the
-  switch.
-- Cost: bounded by N, whatever the run does.
-- Risk: the quota goes to whatever comes first. The early tasks get
-  Codex reviews and the late ones do not, the final review included,
-  unless the budget keeps a reserve for it. Quality then depends on the
-  order of the tasks, and two runs of one brief differ in ways that are
-  hard to read.
-- Tenaz cannot see the quota left: codex-acp does not send it (above).
-  A count of sessions, or of tokens once they are recorded, is what
-  the run can bound.
+- `init` bounds the sessions a run may open in a subscription harness.
+  Past it, each such role runs on the local model in the run's harness,
+  and the journal records the switch.
+- Cost: bounded, whatever the run does.
+- Risk: the quota goes to whatever comes first. Late tasks get weaker
+  reviews, the final review too unless the budget keeps a reserve for
+  it, and two runs of one brief differ in ways that are hard to read.
+- Tenaz cannot see the quota left: codex-acp does not send it. It can
+  count sessions, or tokens once they are recorded.
 - Better as a guard beside another option than as the strategy.
 
 ### F. A started run may change a role's harness and model
 
 - `tenaz run --resume --harness-for ROLE=KIND --model-for ROLE=ID`
-  (and the same with the run's own harness to bring a role back)
-  re-pins the role in `run.json` with the checks of `init`, and writes
-  a `roles-changed` record to the journal.
-- Not a strategy by itself: it lets the user apply B, or end a quota
-  problem, in a run that is already going. This run could then finish
-  with a local reviewer.
+  (and the run's own harness, to bring a role back) re-pins the role in
+  `run.json` with the checks of `init`, and writes a `roles-changed`
+  record to the journal.
+- This is what lets a run that is short of quota, this one included,
+  move to the recommended configuration and finish.
 - Cost: none in quota.
-- Risk: one run with two reviewers is harder to compare with others,
-  and the journal must say which sessions ran where (the session
-  record's `harness` and `model` already do). `run.json`'s pins stop
-  being fixed for a run's whole life, which scripts may assume.
+- Risk: one run with two reviewers is harder to compare with others;
+  the session record's `harness` and `model` already say which sessions
+  ran where. `run.json`'s pins stop being fixed for a run's whole life,
+  which scripts may assume.
 - Needs code: the flags on `run`, the checks, and the record.
 
-## The experiment that settles it
+### G. The plumbing of a check is MINOR unless it makes `verify` fail
 
-Build one brief, Pocket Roads, from the same start, three ways, with the
-builder on Qwen on Sushi in each:
+- `reviewer.md`: a check that leaks a process, keeps a temporary
+  profile, misses a timeout on a rare path or loses a diagnostic is
+  MINOR, unless it makes `verify` fail, hang or flake on this machine,
+  or leaves state that breaks a later run. A check that misses a likely
+  mistake stays MAJOR (ADR 0055's rule C).
+- Cost: none in code beyond the prompt. It would have made 67 of the
+  178 findings MINOR; with ADR 0055's rule C on the 35 deliberate
+  ones, 102 (57 %). Fewer attempts sent back means fewer reviews and
+  splits, whichever model reviews.
+- Risk: a leak that only shows on a long run (a Chrome left behind per
+  check) is caught late. `verify`'s time limit and the run's own
+  failures stand behind it.
+- Like ADR 0055, it acts on a resumed run after `--refresh-templates`.
 
-1. Local only, with review off (`init --set review=false`), and the
-   final reviewer in Codex: `verify` and one strong review at the end.
-2. Option B: planning roles and the final reviewer in Codex, the
-   per-task review local.
-3. This run's set-up with ADRs 0055 and 0056 (all planning and review
-   roles in Codex), from a fresh start.
+## Measuring it from now on
 
-Arm 1 is the cheapest in quota and runs with today's flags; arm 2 too.
-Arm 3 needs a week's quota of its own. With the separate fix below,
-each arm records the Codex tokens per role.
-
-Compare, per arm:
-
-- what the final review finds, and the requirements a person checks by
-  hand at the end, with the same list for every arm;
-- Codex sessions and tokens, by role;
-- builder hours and wall time;
-- tasks done, split and blocked, and the final cycles taken.
-
-If arm 1 meets the requirements as well as arm 3, the per-task review
-in Codex does not pay for this kind of goal, and B or D is the default.
-If arm 3 is clearly better and arm 2 is close to it, B is the default.
-If only arm 3 is good enough, the per-task review in Codex pays, and C
-or E is what bounds its cost.
-
-## Separate fix: record Codex's tokens
-
-Whatever is decided, the run should record what it spends:
+No separate experiment: each real run measures itself, if it records
+what it spends. As a small change of its own, whatever is decided:
 
 - Turn on `agent-client-protocol`'s `unstable_end_turn_token_usage`
   feature, and read `PromptResponse.usage` at the end of an unmetered
   prompt into the session's `usage` (`input` + `cacheRead` +
   `cacheWrite` from codex-acp's split, `output`, `reasoning` from
-  `thoughtTokens`).
-- Keep `metered: false`: the tokens came from the vendor's backend and
-  are not the engine's.
+  `thoughtTokens`). Keep `metered: false`: the tokens came from the
+  vendor's backend, not the engine.
 - A test with the fake ACP agent answering with `usage`, and one
   without it, which keeps today's zero.
-- A small commit of its own, with a line in `CHANGELOG.md` and the
-  journal fields in the README.
+
+With it, the next run reports Codex's tokens per role, and the review
+classes above can be counted again on its reviews.
 
 ## Decision
 
 Not taken. The maintainer chooses.
 
-The author's recommendation, for the maintainer to weigh: B as the
-default for a hybrid run, with F so that a run in progress (this one
-included) can move to it; run the experiment's arms 1 and 2 to check
-it; keep C, D and E until the experiment says the per-task review in
-Codex is worth more than B gives it.
+The author's recommendation, for the maintainer to weigh: the
+configuration advice in `SKILL.md` and the README; F, so that a run in
+progress can follow it; G, which costs a prompt change and removes
+most of what is sent back; and the usage fix. C, D and E wait: C and E
+until a run with the advice still runs short of quota, and D because
+this run's real finds were on requirements `verify` was meant to judge.
