@@ -68,9 +68,13 @@ uses [Semantic Versioning](https://semver.org/).
   - A command's output, which `codex-acp` sends in `_meta` rather than
     as the call's content, is its result (its last 16 KiB) in the
     session's transcript, the loop checks and what the next session is
-    told of the last check. Codex may not stream a command's first
-    lines, and `codex-acp` does not resend them, so they are missing
-    (see Known gaps).
+    told of the last check. That holds too for a read, search or list,
+    which `codex-acp` ends with only `{"exit_code":N}` as its
+    `rawOutput`; a code other than 0 follows the output as
+    `[exit code N]`, on a line of its own (tested with unit tests of
+    that shape only; not yet in a real run). Codex may not stream a
+    command's first lines, and `codex-acp` does not resend them, so
+    they are missing (see Known gaps).
 
   Tested with fakes and a fake adapter, and in three real runs with
   `codex-acp` 2.13.0, the last two in `workspace-write` (see Known
@@ -113,14 +117,6 @@ uses [Semantic Versioning](https://semver.org/).
   title cut to 200 characters; a cut name, and a cut error text in
   `first_tool_error`, now end in `…`. Tested with unit tests of that
   order of events; not yet in a real run.
-- A Codex read, search or list command's result is what it printed.
-  `codex-acp` ends such a command with only `{"exit_code":0}` as its
-  `rawOutput` and sends its output as printed output, and Tenaz took
-  the exit code as the result: every such result in the Pocket Roads
-  run of 2026-12-12/13 read `{"exit_code":0}`. A `rawOutput` that
-  holds only `exit_code` is now not the result; a code other than 0 is
-  added after the output as `[exit code N]`. Tested with unit tests of
-  the shape read in `codex-acp` 2.13.0's source; not yet in a real run.
 
 ## [0.10.0] - 2026-12-10
 

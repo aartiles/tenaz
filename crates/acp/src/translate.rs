@@ -685,6 +685,12 @@ mod tests {
     }
 
     #[test]
+    fn a_command_that_printed_nothing_and_failed_ends_with_only_its_exit_code() {
+        let events = codex_read("", 2);
+        assert_eq!(events[1..], [end("exec_command", "[exit code 2]\n", true)]);
+    }
+
+    #[test]
     fn a_raw_output_with_more_than_an_exit_code_is_the_result() {
         let mut t = Translator::new();
         announce(&mut t, "bash", serde_json::json!({}));
