@@ -336,6 +336,7 @@ fn codex_harness(inputs: &HarnessInputs<'_>) -> anyhow::Result<Arc<dyn Harness>>
     let agent = CodexAgent {
         binary: inputs.options.bin.clone(),
         wrapper: inputs.wrapper.to_vec(),
+        local_time: tenaz_acp::codex::system_time,
     };
     inputs.warn_no_skills();
     let new = SessionNew {

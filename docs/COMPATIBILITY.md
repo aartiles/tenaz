@@ -174,14 +174,32 @@ above), so a 32k context is the practical floor (`contextFloor`).
 - **Waiting out Codex's usage limit** (ADR 0054). Tested with fakes
   only: an in-process fake ACP agent that answers a prompt or
   `session/new` with an error, the fake adapter below, and the
-  scripted harness on the virtual clock, for every role. No real run
-  has waited or blocked on one. Only an error the adapter answers a
-  prompt or `session/new` with is read: a limit reported as a message,
-  a stop reason or an error to `initialize` is not, and the last blocks
-  the run as a failed harness. The reset is taken as the adapter gives
-  it, and the user's own use of the same account shares the window
-  with the run. A limit with no reset is tried again every 15 minutes,
-  tested with the scripted harness only.
+  scripted harness on the virtual clock, for every role. The shape it
+  reads was seen in a real run: on 2026-12-12 (`codex-acp` 2.13.0, Codex
+  on every planning and review role, over 340 sessions) the limit came
+  twice, mid-prompt, as an Internal error (-32603) raised from the
+  adapter's `createErrorEvent`, its `data` holding Codex's message ("…
+  or try again at 11:44 PM.") and `codexErrorInfo:
+  "usageLimitExceeded"`, with no -32003 and no `resetsAt`. Tenaz then
+  read neither, and retried it as a failed session (`engine-retry`,
+  cause `agent`). It now reads that shape on any code, but no real run
+  has waited or blocked on one yet, and a limit refusing `session/new`
+  in that shape is untried. The reset in Codex's words is a local time
+  with no date or zone: Tenaz takes it as today's in the machine's time
+  zone, or none if it passed more than five minutes before the error.
+  Codex adds the date for a reset on another day (seen only in its
+  binary's format strings, not in a run), and Tenaz does not read that
+  form; a Codex on another machine's clock or zone is read wrong or not
+  at all, and Codex is assumed to inherit Tenaz's `TZ`. A time that
+  comes twice, when summer time ends, is read as the second. A
+  `codexErrorInfo` sent as an object, not the string seen, is not read
+  as a limit, and the session counts as failed as before. Only an error
+  the adapter answers a prompt or `session/new` with is read: a limit
+  reported as a message, a stop reason or an error to `initialize` is
+  not, and the last blocks the run as a failed harness. The reset is
+  taken as the adapter gives it, and the user's own use of the same
+  account shares the window with the run. A limit with no reset is tried
+  again every 15 minutes, tested with the scripted harness only.
 - **Codex CLI as a role's harness** (ADR 0054). Built from the
   documentation of `@agentclientprotocol/codex-acp` 2.13.0 (2026-12-02,
   which bundles Codex ^0.172.0) and Codex's source at rust-v0.176.0,
@@ -189,7 +207,9 @@ above), so a 32k context is the practical floor (`contextFloor`).
   that plays back sessions from its documentation
   (`crates/acp/tests/transcripts/codex-acp-usage-limit.tsv`, and
   `codex-acp-usage-limit-at-open.tsv` for a refused `session/new`), not
-  ones recorded from the real adapter. Codex itself has no ACP mode;
+  ones recorded from the real adapter. `codex-acp-usage-limit-exceeded.tsv`
+  and its `-at-open` twin carry the limit's error as a real run saw it
+  (see above). Codex itself has no ACP mode;
   Zed's `@zed-industries/codex-acp` is archived.
 
   One real run, on 2026-12-11 (`codex-acp` 2.13.0, Codex CLI 0.177.1
@@ -249,11 +269,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
     outside the project or network access;
   - that Codex's own sandbox works inside Tenaz's (nested Seatbelt on
     macOS may fail): all three runs had Tenaz's sandbox off;
-  - that its usage-limit error is -32003 with `data.resetsAt` in
-    RFC 3339 under ACP v1, as its `docs/account-quota.md` says, for
-    `session/new` as for a prompt, and
-    whether it also sends the text as a message, which Tenaz does not
-    read;
+  - that its usage-limit error is ever -32003 with `data.resetsAt` in
+    RFC 3339, as its `docs/account-quota.md` says: the real one was
+    -32603 with Codex's words and `codexErrorInfo` (see above); whether
+    `session/new` refuses with it in either shape; and whether it also
+    sends the text as a message, which Tenaz does not read;
   - whether all of `~/.codex` must be writable: a sandboxed run lets
     every session write it, the sign-in and the user's other Codex
     sessions included;

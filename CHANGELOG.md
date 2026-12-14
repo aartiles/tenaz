@@ -51,10 +51,14 @@ uses [Semantic Versioning](https://semver.org/).
     `CODEX_API_KEY` and `OPENAI_API_KEY` (and a relative `CODEX_HOME`,
     which Codex would read from the project).
   - A run waits out Codex's usage limit. When the adapter answers that
-    the limit is reached (-32003, with `resetsAt`), the run waits until
+    the limit is reached (`codexErrorInfo: "usageLimitExceeded"` on any
+    code, as the real adapter sent it, or -32003), the run waits until
     the reset plus a minute and reruns the session, counting no failure
     or attempt, and `journal.jsonl` gains a `quota-wait` record
-    (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset,
+    (`label`, `role`, `harness`, `resets_at`, `wait_s`). The reset is
+    `resetsAt`, or else the time in Codex's words ("try again at
+    11:44 PM"), today's in the machine's time zone; a dated reset, or
+    one more than five minutes past, counts as none. With no reset,
     the run tries the session again every 15 minutes, the last try at
     the bound, and notifies only a session's first try; those records
     leave out `resets_at`. Once one session's waits would pass

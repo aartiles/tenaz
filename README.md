@@ -520,16 +520,17 @@ sandboxed run can write `~/.codex` and read your sign-in there. Codex
 starts without `CODEX_API_KEY` and `OPENAI_API_KEY`, so it never bills
 per token, and without a relative `CODEX_HOME`, which it would read from
 the project. When Codex says it reached your subscription's usage limit
-and when the limit resets, the run waits until a minute past it and
-reruns the session; with no reset it tries the session again every 15
-minutes, the last time at the bound. When the waits of one session would
-add up to more than `--set quotaWaitMaxSec` (six hours by default), it
-blocks as `quota exhausted` and `tenaz run --resume` starts it again.
-Before the first session, `tenaz run` asks `codex login status` (so
-`codex` must be on PATH) and stops unless you are signed in with
-ChatGPT, not with an API key. Codex's terms bind this use: it runs as
-you, signed in by you. Tried against a fake adapter and in three real
-runs with `codex-acp` 2.13.0 (see Known gaps in
+and when the limit resets ("try again at 11:44 PM", read in this
+machine's time zone), the run waits until a minute past it and reruns
+the session; with no reset it tries the session again every 15 minutes,
+the last time at the bound. When the waits of one session would add up
+to more than `--set quotaWaitMaxSec` (six hours by default), it blocks
+as `quota exhausted` and `tenaz run --resume` starts it again. Before
+the first session, `tenaz run` asks `codex login status` (so `codex`
+must be on PATH) and stops unless you are signed in with ChatGPT, not
+with an API key. Codex's terms bind this use: it runs as you, signed in
+by you. Tried against a fake adapter and in three real runs with
+`codex-acp` 2.13.0 (see Known gaps in
 [COMPATIBILITY](docs/COMPATIBILITY.md)).
 
 `--thinking LEVEL` sets how hard every role reasons (default `medium`;

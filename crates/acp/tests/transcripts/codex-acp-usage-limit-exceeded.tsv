@@ -1,0 +1,4 @@
+initialize	{"jsonrpc":"2.0","id":ID,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true,"promptCapabilities":{"image":true}},"authMethods":[{"id":"chat-gpt","name":"Log in with ChatGPT"},{"id":"api-key","name":"Use OpenAI API key"}],"agentInfo":{"name":"codex-acp","version":"2.13.0"}}}
+session/new	{"jsonrpc":"2.0","id":ID,"result":{"sessionId":"019b0f7e-codex"}}
+session/prompt	{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"019b0f7e-codex","update":{"sessionUpdate":"usage_update","used":31200,"size":400000}}}
+session/prompt	{"jsonrpc":"2.0","id":ID,"error":{"code":-32603,"message":"Internal error","data":{"message":"You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit https://chatgpt.com/settings/usage to purchase more credits or try again at 11:44 PM.","codexErrorInfo":"usageLimitExceeded"}}}

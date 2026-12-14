@@ -42,6 +42,7 @@ hex = "0.4"
 base64 = "0.23"
 regex = "1"
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "serde-well-known"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 futures = "0.3"
 bytes = "1"
 schemars = "1"

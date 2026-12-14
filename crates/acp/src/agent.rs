@@ -163,6 +163,7 @@ mod tests {
         let codex: Arc<dyn AgentProfile> = Arc::new(crate::codex::CodexAgent {
             binary: "/opt/codex-acp".into(),
             wrapper: Vec::new(),
+            local_time: crate::codex::system_time,
         });
         assert!(!harness(opencode, "1".into(), Vec::new()).unmetered);
         assert!(harness(codex, "1".into(), Vec::new()).unmetered);

@@ -423,8 +423,30 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    answers a prompt at the usage limit with the JSON-RPC error -32003
    and `data.resetsAt` in RFC 3339, which its profile reads; Codex's
    words alone, or a reset in another form, are not read until a real
-   session shows them. Its reserve is the run's `harnessReserveTokens`
-   until a real session measures Codex's own prompt. No flag turns off
+   session shows them. (Amended after the run of 2026-12-12, which showed
+   them: the real adapter sent an Internal error, -32603, with
+   `data.codexErrorInfo: "usageLimitExceeded"` and Codex's message
+   ending "try again at 11:44 PM.", and no `resetsAt`. The profile now
+   reads `codexErrorInfo` on any code, keeps -32003, and takes the reset
+   from `resetsAt`, else from that time in the machine's time zone,
+   today's: Codex's binary writes a bare time (`%-I:%M %p`) for a reset
+   on the same day and adds the date (`%b %-d`, an ordinal and `, %Y`)
+   otherwise, so a dated reset, or any words but a time and a full stop
+   after "try again at", is not read. A time more than five minutes past
+   means Codex's clock or zone is not the machine's, and no reset is
+   read either; the run then tries again (step 3). A time that comes
+   twice, when summer time ends, is read as the second: an hour late at
+   worst, where the first would wake the run early and rerun it every
+   minute until the second. The zone comes from `jiff`, a new dependency
+   of `tenaz-acp` with only the system time zone database: `time`'s own
+   local offset refuses in a process with threads and cannot turn a
+   wall-clock time back into an instant, `localtime_r` would need the
+   unsafe code the workspace forbids, `date +%z` would start a process
+   to read a clock, and `chrono` with `iana-time-zone` would bring a
+   second date library where `jiff` reads the zone files itself. The
+   profile takes the clock and zone as a field, so tests pin both.) Its
+   reserve is the run's `harnessReserveTokens` until a real session
+   measures Codex's own prompt. No flag turns off
    the user's own instructions, skills and MCP servers in `~/.codex`:
    the keys that would are not confirmed to pass through `CODEX_CONFIG`.
    The sign-in check is the port `SignInCheck`, with the fake `SignedIn`

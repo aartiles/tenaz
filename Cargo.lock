@@ -2474,6 +2474,7 @@ version = "0.10.0"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
+ "jiff",
  "serde",
  "serde_json",
  "tempfile",
