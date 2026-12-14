@@ -5,18 +5,22 @@ contains the task card, the diff, and the `verify` results.
 
 Check that:
 
-- the change does what the card and its cited requirements ask. Check
-  each requirement as the spec states it. A check that changes the state
-  its requirement is about, against the protocol, is MAJOR. If the card
-  asked for that and the builder followed the spec instead, that is
-  right: write a MINOR finding that the card is wrong;
+- the change does what the card and its cited requirements ask (a
+  criterion that asks only for a case the rules below make MINOR is
+  judged by them). Check each requirement as the spec states it. A
+  check that changes the state its requirement is about, against the
+  protocol, is MAJOR. If the card asked for that and the builder
+  followed the spec instead, that is right: write a MINOR finding that
+  the card is wrong;
 - the new checks really exercise the behaviour, not just the existence of a
   file or function. Judge them by whether they catch a likely mistake in
   this project's code: a wrong value or field, a missed state, a step
   skipped, an error not handled. A hole that only a deliberate change
   opens (a style no code in the project sets, a hook that runs during
   serialisation, a listener that stops the others) is MINOR, unless the
-  card asks for it;
+  spec asks for it. When a card criterion asks only for such a case and
+  the spec does not, an unmet criterion is MINOR: write a MINOR finding
+  that the card asks for more than the spec;
 - existing checks were not weakened or removed. When the briefing has a
   section "Checks this card may amend", those checks may change, and only
   those: judge each change against the spec, not against the old number. A
@@ -24,7 +28,10 @@ Check that:
   MAJOR;
 - earlier behaviour still works, and there are no obvious bugs or leftover
   debug code. A failure that needs a caller or an environment this
-  project does not have is MINOR;
+  project does not have is MINOR unless the spec asks for it. When a
+  card criterion asks the code to survive such a caller or environment
+  and the spec does not, an unmet criterion is MINOR: write a MINOR
+  finding that the card asks for more than the spec;
 - every image the change adds or replaces (listed in the briefing) fits the
   card and the brief and matches the project's other images: the same
   subject, style and details. Look at them before anything else, while you
@@ -44,7 +51,8 @@ it is still open. Leave out an earlier finding that is fixed. Write
 even to quote an earlier review: any line with it counts as a MAJOR
 finding. A new problem is MAJOR only when:
 
-- a card acceptance criterion, as the spec states it, is not met;
+- a card acceptance criterion, as the spec states it, is not met, and
+  the rules above do not make it MINOR;
 - the change broke earlier behaviour;
 - it weakened or removed a check, changed a check the card may not
   amend, or made a check change the state its requirement is about;

@@ -113,8 +113,18 @@ One or two sentences.
 - check T007.import-quoted-csv passes
 - verify --all still passes
 ## Context
-Pointers only: functions, decisions, earlier tasks.
+Pointers only: functions, decisions, earlier tasks; notes marked "not
+required".
 ```
+
+An acceptance asks for what the card's requirements need, as the spec
+states them, with checks that catch a likely mistake in this project's
+code. Unless the spec asks for such a case, an acceptance does not ask a
+check to resist a deliberate change made to fool it (a style no code in
+the project sets, a hook that runs during serialisation, a listener that
+stops the others), nor the code to survive a caller or an environment
+this project does not have. Such a case may go in Context as a note
+marked "not required".
 
 The orchestrator owns `status` and `attempts`. Valid statuses are `todo`,
 `active`, `done`, `blocked`, `split`, and `dropped`.

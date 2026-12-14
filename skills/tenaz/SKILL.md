@@ -217,8 +217,12 @@ the bootstrap, leaving implementation to the local model.
    non-manual requirement. In `Context`, resolve design decisions now:
    name functions, interfaces and data shapes, error behaviour, dependencies
    and versions, and which earlier task supplies what. Give exact acceptance
-   behaviour and the check IDs the builder will add. Do not leave the local
-   model to choose the stack, architecture or interfaces you can settle.
+   behaviour and the check IDs the builder will add, asking only for what
+   the spec requires (the protocol's "Task cards"): unless the spec asks
+   for it, a case that only a deliberate change exposes, or that needs a
+   caller or an environment the project does not have, goes in
+   `Context`, marked "not required". Do not leave the local model to
+   choose the stack, architecture or interfaces you can settle.
    Keep shared decisions in `BOOTSTRAP.md` (about 15 lines).
 6. Estimate each card's required reading and writing, including called code
    and tests. Keep it within about two thirds of the builder context budget

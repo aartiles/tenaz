@@ -608,6 +608,10 @@ async fn a_conflict_left_on_a_passing_attempt_is_pointed_out() {
     );
     let reviews = prompts(&project, "reviewer-T003");
     assert!(reviews.contains("## Conflict file"), "{reviews}");
+    assert!(
+        reviews.contains("a MAJOR finding, unless the rules in your prompt make it MINOR"),
+        "{reviews}"
+    );
     let other = prompts(&project, "reviewer-T001");
     assert!(!other.is_empty(), "T001 was not reviewed: {log}");
     assert!(!other.contains("## Conflict file"), "{other}");

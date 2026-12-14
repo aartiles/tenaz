@@ -654,7 +654,7 @@ pub(crate) const PASSING_CONFLICT_NOTE: &str = "passing-conflict";
 fn passing_conflict(task: &TaskId) -> String {
     let path = conflict_path(task.as_str());
     format!(
-        "[orchestrator] You left `{path}`, but this attempt's checks pass, and {PASSING_CONFLICT}: as things stand Tenaz removes the file, and no card may amend the checks it names. If {task} cannot be done as its card and the spec say without changing those checks, make {task}'s checks test what the card asks, even though they then fail, keep the file, and stop: {task} is blocked, this attempt's work is undone, and a replan may amend those checks. Otherwise delete the file, say in your notes what, if anything, the card asks that the work does not do, and stop."
+        "[orchestrator] You left `{path}`, but this attempt's checks pass, and {PASSING_CONFLICT}: as things stand Tenaz removes the file, and no card may amend the checks it names. If {task} cannot be done as its card and the spec say without changing those checks, make {task}'s checks test what the card asks, as the spec states it, even though they then fail, keep the file, and stop: {task} is blocked, this attempt's work is undone, and a replan may amend those checks. Otherwise delete the file, say in your notes what, if anything, the card asks that the work does not do, and stop."
     )
 }
 

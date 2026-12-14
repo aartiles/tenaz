@@ -99,11 +99,30 @@ uses [Semantic Versioning](https://semver.org/).
   finding is wrong; any other new problem is MINOR. On every attempt, a
   hole in a task's own check that only a deliberate change opens, or a
   failure that needs a caller or environment the project does not have,
-  is MINOR unless the card asks for it. In the Pocket Roads run of
-  2026-12-12/13 a Codex reviewer raised a new MAJOR on every attempt of
-  the 7 tasks it blocked. Tested with the scripted harness; no real run
-  has used it yet. The note to the retry of a review with no verdict is
-  now the `Previous try of this review` section, not `Earlier review`.
+  is MINOR unless the spec asks for it (ADR 0056). In the Pocket Roads
+  run of 2026-12-12/13 a Codex reviewer raised a new MAJOR on every
+  attempt of the 7 tasks it blocked. Tested with the scripted harness;
+  no real run has used it yet. The note to the retry of a review with
+  no verdict is now the `Previous try of this review` section, not
+  `Earlier review`.
+- A task card asks for what the spec asks (ADR 0056). A split no longer
+  turns a review finding that only a deliberate change exposes, or that
+  needs a caller or environment the project does not have, into a
+  child's acceptance criterion, and a replan writes no such criterion,
+  unless the spec asks for it: when it helps, it goes in the card's
+  Context, marked "not required". The protocol's "Task cards" states
+  the rule for every card and `SKILL.md` for an agent's own bootstrap
+  files. A replan may take such a criterion out of a `todo` card, a
+  builder meets the spec instead of it, and a reviewer judges it by the
+  spec, not the card: unmet, it is a MINOR finding that the card asks
+  for more than the spec; the notes for a conflict file left on a
+  passing attempt (ADR 0034) say the same. A resumed run gets the new
+  prompts with `--refresh-templates`. In the Pocket Roads run of
+  2026-12-12/14, a split wrote "transparent label text fails" into
+  T002cc, and with ADR 0055 live each review still raised a new CSS
+  trick as MAJOR until the task blocked. Only that the protocol, split, replan, reviewer and
+  builder rules reach those briefings is tested (with the scripted
+  harness); no real run has used them.
 
 ### Fixed
 

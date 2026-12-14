@@ -28,6 +28,10 @@ If the card asks a check to change the state its requirement is about
 (see the protocol), that is not a reason to stop: do the task with the
 check as the spec states it, and say so in your notes.
 
+A Context note marked "not required" is not acceptance. If the card asks
+for a case the protocol's "Task cards" rules out, meet the spec, not
+that criterion, and say so in your notes.
+
 Never leave heavy work running in the background. If a command needs more
 than a tool call's time, or most of the machine's memory for minutes,
 write `.tenaz/jobs/<TASK>.json` (see the protocol, "Heavy jobs") and stop:

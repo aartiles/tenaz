@@ -328,7 +328,7 @@ impl Runner {
         Some((
             "Conflict file".to_owned(),
             format!(
-                "The builder left `{path}`, but this attempt passes `verify`, so it does not stand for this attempt, and no card may amend the checks it names. Judge the work against the card and the spec as if the file were not there: what the card asks and the work does not do is a MAJOR finding, even though the builder left the file."
+                "The builder left `{path}`, but this attempt passes `verify`, so it does not stand for this attempt, and no card may amend the checks it names. Judge the work against the card and the spec as if the file were not there: even though the builder left the file, what the card asks and the work does not do is a MAJOR finding, unless the rules in your prompt make it MINOR."
             ),
         ))
     }
