@@ -131,9 +131,10 @@ uses [Semantic Versioning](https://semver.org/).
   Pocket Roads run of 2026-12-12/14, 173 of the 208 Codex sessions were
   per-task reviews.
 - A check's plumbing is MINOR in a review and no criterion of a card
-  (ADR 0057): a process or browser a check leaves running, a temporary
-  profile it keeps, a timeout missing on a rare path or a diagnostic it
-  loses, unless the spec asks for it, it made `verify` hang or flake,
+  (ADR 0057): a process or browser a check leaves running that the
+  next run reuses, replaces or kills, a temporary profile it keeps, a
+  timeout missing on a rare path or a diagnostic it loses, unless the
+  spec asks for it, it made `verify` hang or flake,
   it piles up with each run, or it leaves state that breaks or fools a
   later run (a stale server answering the next check, a new process
   left on every run). A check that can pass when the code is wrong, or
@@ -143,7 +144,8 @@ uses [Semantic Versioning](https://semver.org/).
   "Task cards", the reviewer, split and replan prompts say so. In the
   Pocket Roads run of 2026-12-12/14, the class this covers held up to
   67 of the 178 MAJOR findings (cleanup, timeouts, leaks, waits);
-  racing waits and per-run pile-ups stay MAJOR. A resumed run gets the rule with `--refresh-templates`.
+  racing waits and per-run pile-ups stay MAJOR. A resumed run gets the
+  rule with `--refresh-templates`.
   Only that it reaches those briefings is tested (with the scripted
   harness); no real run has used it.
 - A task card asks for what the spec asks (ADR 0056). A split no longer
