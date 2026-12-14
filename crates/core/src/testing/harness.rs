@@ -1,7 +1,7 @@
 //! The scripted harness: a stand-in agent that plays a small goal without
 //! a model, with each recovery the orchestrator handles opt-in.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -220,6 +220,7 @@ impl Harness for ScriptedHarness {
     async fn open(&self, spec: SessionSpec) -> Result<Box<dyn Session>, HarnessError> {
         let (events, rx) = paced::channel();
         Ok(Box::new(ScriptedSession {
+            label: spec.label,
             cwd: spec.cwd,
             raw_log: spec.raw_log,
             stderr_log: spec.stderr_log,
@@ -237,6 +238,7 @@ impl Harness for ScriptedHarness {
 }
 
 struct ScriptedSession {
+    label: String,
     cwd: PathBuf,
     raw_log: Option<PathBuf>,
     stderr_log: Option<PathBuf>,
@@ -253,6 +255,31 @@ struct ScriptedSession {
     script: ScriptedHarness,
 }
 
+/// Appends `line` and a line break to the file at `path`; a fake's log is
+/// best effort, so an error is ignored.
+fn append_line(path: &Path, line: &str) {
+    let _ = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .and_then(|mut f| std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes()));
+}
+
+impl ScriptedSession {
+    /// A prompt after the first is appended to
+    /// `.tenaz/private/fake-prompts.log`, after the session's label, not
+    /// its role as steers are, so a test can tell sessions apart. Line
+    /// breaks in the prompt are written as `\n`, so each prompt is one
+    /// line and keeps its label.
+    fn log_follow_up(&self, text: &str) {
+        let text = text.replace('\n', "\\n");
+        append_line(
+            &self.cwd.join(".tenaz/private/fake-prompts.log"),
+            &format!("{}: {text}", self.label),
+        );
+    }
+}
+
 #[async_trait]
 impl Session for ScriptedSession {
     async fn prompt(&mut self, text: &str) -> Result<(), HarnessError> {
@@ -260,6 +287,8 @@ impl Session for ScriptedSession {
         self.abort.clear();
         if self.first.is_empty() {
             text.clone_into(&mut self.first);
+        } else {
+            self.log_follow_up(text);
         }
         // After a stopped tool call the session goes on with its first task.
         let text = if text.contains("was stopped") {
@@ -295,27 +324,17 @@ impl Session for ScriptedSession {
         if let Some(log) = &self.raw_log
             && let Ok(line) = serde_json::to_string(&event)
         {
-            let _ = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(log)
-                .and_then(|mut f| {
-                    std::io::Write::write_all(&mut f, format!("{line}\n").as_bytes())
-                });
+            append_line(log, &line);
         }
         Some(event)
     }
 
     /// Steers are appended to `.tenaz/private/fake-steers.log`, after the role.
     async fn steer(&mut self, text: &str) -> Result<(), HarnessError> {
-        let log = self.cwd.join(".tenaz/private/fake-steers.log");
-        let _ = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(log)
-            .and_then(|mut f| {
-                std::io::Write::write_all(&mut f, format!("{}: {text}\n", self.role).as_bytes())
-            });
+        append_line(
+            &self.cwd.join(".tenaz/private/fake-steers.log"),
+            &format!("{}: {text}", self.role),
+        );
         Ok(())
     }
 

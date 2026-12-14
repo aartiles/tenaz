@@ -120,9 +120,9 @@ uses [Semantic Versioning](https://semver.org/).
   prompts with `--refresh-templates`. In the Pocket Roads run of
   2026-12-12/14, a split wrote "transparent label text fails" into
   T002cc, and with ADR 0055 live each review still raised a new CSS
-  trick as MAJOR until the task blocked. Only that the protocol, split, replan, reviewer and
-  builder rules reach those briefings is tested (with the scripted
-  harness); no real run has used them.
+  trick as MAJOR until the task blocked. Only that the protocol,
+  split, replan, reviewer and builder rules reach those briefings is
+  tested (with the scripted harness); no real run has used them.
 
 ### Fixed
 

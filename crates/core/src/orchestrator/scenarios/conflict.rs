@@ -606,6 +606,20 @@ async fn a_conflict_left_on_a_passing_attempt_is_pointed_out() {
         matches!(told.as_slice(), [label] if label.ends_with("-builder-T003")),
         "{told:?}"
     );
+    let follow_ups = project
+        .read(".tenaz/private/fake-prompts.log")
+        .unwrap_or_default();
+    assert!(
+        follow_ups
+            .lines()
+            .any(|l| l.split_once(": ").is_some_and(|(label, text)| {
+                label.ends_with("-builder-T003")
+                    && text.contains(
+                        "make T003's checks test what the card asks, as the spec states it",
+                    )
+            })),
+        "the builder of T003 was not told to test what the card asks: {follow_ups}\n{log}"
+    );
     let reviews = prompts(&project, "reviewer-T003");
     assert!(reviews.contains("## Conflict file"), "{reviews}");
     assert!(

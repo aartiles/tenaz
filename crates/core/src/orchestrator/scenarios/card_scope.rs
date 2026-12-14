@@ -53,6 +53,10 @@ fn assert_card_rule(rules: &str) {
         rules.contains("an acceptance does not ask a check to resist a deliberate change"),
         "the protocol's card rule: {rules}"
     );
+    assert!(
+        rules.contains("earlier tasks; notes marked \"not required\"."),
+        "the protocol's Context line: {rules}"
+    );
 }
 
 /// The split of a task a review sent back reads the finding.
@@ -79,6 +83,19 @@ async fn the_split_is_told_a_deliberate_change_finding_is_not_a_criterion() {
     let splits = prompts(&project, "split-T003");
     let rules = rules(splits.first().unwrap_or_else(|| panic!("no split: {log}")));
     assert_card_rule(&rules);
+    assert!(
+        rules.contains(
+            "A finding there that is a likely mistake in this project's code, or a \
+             requirement not met, belongs in a child's acceptance."
+        ),
+        "{rules}"
+    );
+    assert!(
+        rules.contains(
+            "When it helps the builder, put it in the child's Context, marked \"not required\"."
+        ),
+        "{rules}"
+    );
     assert!(
         rules.contains(
             "does not have, is not a criterion unless the spec asks for it, even when the \
