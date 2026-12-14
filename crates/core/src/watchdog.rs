@@ -21,6 +21,10 @@ const PACE_WINDOW: usize = 6;
 /// How much of a tool call still running at exit the metrics keep.
 const IN_FLIGHT_CHARS: usize = 400;
 
+/// How much of a call's name, or of what it ran, a message shows: a
+/// harness may name a call by its whole command (`codex-acp`).
+const SHOWN_CHARS: usize = 200;
+
 /// What a watched session is held to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WatchConfig {
@@ -218,10 +222,7 @@ impl Watchdog {
         let shown = command_arg(args)
             .or_else(|| path_arg(args))
             .map_or_else(|| format!("{name} {args}"), str::to_owned);
-        match shown.char_indices().nth(200) {
-            Some((cut, _)) => format!("{}…", &shown[..cut]),
-            None => shown,
-        }
+        shorten(&shown, SHOWN_CHARS)
     }
 
     /// A new prompt was sent: the session is not settled until it is
@@ -241,13 +242,9 @@ impl Watchdog {
     pub fn finish(&mut self, exit_code: Option<i32>, duration_ms: u64) {
         self.metrics.exit_code = exit_code;
         self.metrics.duration_ms = duration_ms;
-        self.metrics.tool_in_flight = self.call_in_flight().map(|(name, args)| {
-            let call = format!("{name} {args}");
-            match call.char_indices().nth(IN_FLIGHT_CHARS) {
-                Some((cut, _)) => format!("{}…", &call[..cut]),
-                None => call,
-            }
-        });
+        self.metrics.tool_in_flight = self
+            .call_in_flight()
+            .map(|(name, args)| shorten(&format!("{name} {args}"), IN_FLIGHT_CHARS));
     }
 
     /// The whole shell command of the call [`Self::finish`] records as in
@@ -503,6 +500,7 @@ impl Watchdog {
             1
         };
         self.last_key = Some(key.clone());
+        let name = shorten(name, SHOWN_CHARS);
         if self.watch.is_some() {
             if self.same_count >= self.params.loop_abort {
                 self.abort(
@@ -567,26 +565,32 @@ impl Watchdog {
         else {
             return;
         };
+        self.call_ended(id);
+        // A call is what its start asked for. An end may name it otherwise:
+        // `codex-acp` ends every command as `exec_command`, while its start
+        // has the command's title. An end with no start keeps its own name.
+        let (name, args) = self
+            .call_args
+            .remove(id)
+            .unwrap_or_else(|| (name.clone(), serde_json::Value::Null));
+        let key = format!("{name}:{args}:{}", sha256_hex(result_text));
+        let name = shorten(&name, SHOWN_CHARS);
         if *is_error {
-            self.count_tool_error(name, result_text);
+            self.count_tool_error(&name, result_text);
         }
-        self.tool_end(id, name, result_text, elapsed_ms, actions);
+        self.tool_end(&name, &key, result_text, elapsed_ms, actions);
     }
 
+    /// The output and repeat rules for a call shown as `name`, whose
+    /// request and result `key` names.
     fn tool_end(
         &mut self,
-        id: &str,
         name: &str,
+        key: &str,
         result_text: &str,
         elapsed_ms: u64,
         actions: &mut Vec<Action>,
     ) {
-        self.call_ended(id);
-        let args = self
-            .call_args
-            .remove(id)
-            .map_or(serde_json::Value::Null, |(_, args)| args);
-        let key = format!("{name}:{args}:{}", sha256_hex(result_text));
         let output_tokens = approx_tokens(result_text);
         if let Some(watch) = self.watch
             && output_tokens > self.params.big_output_tokens
@@ -608,9 +612,9 @@ impl Watchdog {
         if self.recent.len() >= self.params.repeat_window {
             self.recent.pop_front();
         }
-        self.recent.push_back(key.clone());
+        self.recent.push_back(key.to_owned());
         let count =
-            u32::try_from(self.recent.iter().filter(|k| **k == key).count()).unwrap_or(u32::MAX);
+            u32::try_from(self.recent.iter().filter(|k| *k == key).count()).unwrap_or(u32::MAX);
         if self.watch.is_some() {
             if count >= self.params.repeat_abort {
                 self.abort(
@@ -627,7 +631,7 @@ impl Watchdog {
                     self.recent.len()
                 );
                 self.steer(
-                    &format!("repeat-{}", &sha256_hex(&key)[..8]),
+                    &format!("repeat-{}", &sha256_hex(key)[..8]),
                     &message,
                     elapsed_ms,
                     actions,
@@ -640,7 +644,7 @@ impl Watchdog {
     fn count_tool_error(&mut self, name: &str, result_text: &str) {
         self.metrics.tool_errors += 1;
         if self.metrics.first_tool_error.is_none() {
-            let shown: String = result_text.chars().take(200).collect();
+            let shown = shorten(result_text, SHOWN_CHARS);
             self.metrics.first_tool_error = Some(format!("{name}: {shown}"));
         }
     }
@@ -911,6 +915,14 @@ fn below_root(path: &str) -> Option<std::path::PathBuf> {
     (!below.as_os_str().is_empty()).then_some(below)
 }
 
+/// `text` cut to its first `max` characters, with `…` when cut.
+fn shorten(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text.to_owned(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1061,6 +1073,195 @@ mod tests {
             aborted.as_deref(),
             Some("same write call with the same result 6 times in the last 11 calls")
         );
+    }
+
+    /// Codex's calls as `codex-acp` 2.13.0 sent them in a real review: each
+    /// started with its command's title, several at once, and each ended
+    /// as `exec_command` with the same result.
+    fn codex_calls(w: &mut Watchdog, titles: &[String], result: &str) -> Vec<Action> {
+        let mut actions = Vec::new();
+        for (n, title) in titles.iter().enumerate() {
+            let start = SessionEvent::ToolCallStart {
+                id: format!("exec-{n}"),
+                name: title.clone(),
+                args: serde_json::Value::Null,
+                effect: Some(ToolEffect::Read),
+            };
+            actions.extend(w.handle(&start, 0, String::new));
+        }
+        for n in (0..titles.len()).rev() {
+            let end = SessionEvent::ToolCallEnd {
+                id: format!("exec-{n}"),
+                name: "exec_command".into(),
+                result_text: result.into(),
+                is_error: false,
+            };
+            actions.extend(w.handle(&end, 0, String::new));
+        }
+        actions
+    }
+
+    #[test]
+    fn different_calls_ending_under_one_name_with_one_result_are_not_repeats() {
+        let mut w = watched();
+        // More different calls than the repeat rule's abort count.
+        let calls = RunParams::default().repeat_abort + 2;
+        let titles: Vec<String> = (0..calls)
+            .map(|n| format!("Read file 'src/{n}.ts'"))
+            .collect();
+        assert_eq!(codex_calls(&mut w, &titles, r#"{"exit_code":0}"#), []);
+    }
+
+    #[test]
+    fn the_same_call_ending_under_another_name_is_still_a_repeat() {
+        let mut w = watched();
+        // Alternated, so that only the repeat rule sees them.
+        let titles: Vec<String> = (0..12)
+            .map(|n| format!("Read file 'src/{}.ts'", ["a", "b"][n % 2]))
+            .collect();
+        let actions = codex_calls(&mut w, &titles, "export {};\n");
+        assert!(actions.iter().any(|a| matches!(a, Action::Abort { reason }
+            if reason.starts_with("same Read file 'src/b.ts' call with the same result 6 times"))));
+    }
+
+    #[test]
+    fn a_failed_call_s_first_error_is_named_by_its_start() {
+        let mut w = watched();
+        let start = SessionEvent::ToolCallStart {
+            id: "exec-1".into(),
+            name: "Search for 'x' in src".into(),
+            args: serde_json::Value::Null,
+            effect: None,
+        };
+        w.handle(&start, 0, String::new);
+        let end = SessionEvent::ToolCallEnd {
+            id: "exec-1".into(),
+            name: "exec_command".into(),
+            result_text: "no match".into(),
+            is_error: true,
+        };
+        w.handle(&end, 0, String::new);
+        assert_eq!(
+            w.metrics().first_tool_error.as_deref(),
+            Some("Search for 'x' in src: no match")
+        );
+    }
+
+    #[test]
+    fn one_name_with_different_inputs_ending_under_another_is_not_a_repeat() {
+        let mut w = watched();
+        let mut actions = Vec::new();
+        for n in 0..8 {
+            let start = SessionEvent::ToolCallStart {
+                id: format!("exec-{n}"),
+                name: "read".into(),
+                args: serde_json::json!({ "path": "src/a.ts", "offset": n * 10 }),
+                effect: None,
+            };
+            actions.extend(w.handle(&start, 0, String::new));
+            let end = SessionEvent::ToolCallEnd {
+                id: format!("exec-{n}"),
+                name: "exec_command".into(),
+                result_text: "ok".into(),
+                is_error: false,
+            };
+            actions.extend(w.handle(&end, 0, String::new));
+        }
+        assert_eq!(actions, []);
+    }
+
+    /// A call named by a 500-character title that ends as `exec_command`.
+    fn long_call(w: &mut Watchdog, n: u32, result: &str, is_error: bool) -> Vec<Action> {
+        let start = SessionEvent::ToolCallStart {
+            id: format!("exec-{n}"),
+            name: "x".repeat(500),
+            args: serde_json::Value::Null,
+            effect: None,
+        };
+        let mut actions = w.handle(&start, 0, String::new);
+        let end = SessionEvent::ToolCallEnd {
+            id: format!("exec-{n}"),
+            name: "exec_command".into(),
+            result_text: result.into(),
+            is_error,
+        };
+        actions.extend(w.handle(&end, 0, String::new));
+        actions
+    }
+
+    /// A long call's name as messages show it.
+    fn shown_long_name() -> String {
+        format!("{}…", "x".repeat(SHOWN_CHARS))
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_loop_rule_s_abort() {
+        let mut w = watched();
+        let actions: Vec<Action> = (0..5)
+            .flat_map(|n| long_call(&mut w, n, "ok", false))
+            .collect();
+        let shown = shown_long_name();
+        assert!(actions.contains(&Action::Abort {
+            reason: format!("same {shown} call 5 times in a row")
+        }));
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_repeat_rule_s_steer() {
+        let mut w = watched();
+        let actions: Vec<Action> = (0..4)
+            .flat_map(|n| long_call(&mut w, n, "ok", false))
+            .collect();
+        let shown = format!("same {} call and got", shown_long_name());
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::Steer { message, .. }
+            if message.contains(&shown)))
+        );
+    }
+
+    #[test]
+    fn a_long_name_is_cut_in_the_big_output_steer() {
+        let mut w = watched();
+        let actions = long_call(&mut w, 0, &"y".repeat(40_000), false);
+        let shown = format!("That {} result", shown_long_name());
+        assert!(
+            actions
+                .iter()
+                .any(|a| matches!(a, Action::Steer { message, .. }
+            if message.contains(&shown)))
+        );
+    }
+
+    #[test]
+    fn a_long_name_and_error_are_cut_in_the_first_error() {
+        let mut w = watched();
+        long_call(&mut w, 0, &"y".repeat(500), true);
+        let error = format!("{}: {}…", shown_long_name(), "y".repeat(SHOWN_CHARS));
+        assert_eq!(
+            w.metrics().first_tool_error.as_deref(),
+            Some(error.as_str())
+        );
+    }
+
+    #[test]
+    fn ends_with_no_start_are_named_by_themselves() {
+        let mut w = watched();
+        let mut actions = Vec::new();
+        for n in 0..6 {
+            let end = SessionEvent::ToolCallEnd {
+                id: format!("unseen-{n}"),
+                name: "exec_command".into(),
+                result_text: "ok".into(),
+                is_error: false,
+            };
+            actions.extend(w.handle(&end, 0, String::new));
+        }
+        assert!(actions.contains(&Action::Abort {
+            reason:
+                "same exec_command call with the same result 6 times in the last 6 calls".into()
+        }));
     }
 
     #[test]

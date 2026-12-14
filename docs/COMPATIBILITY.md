@@ -256,6 +256,20 @@ above), so a 32k context is the practical floor (`contextFloor`).
   `item/completed`; `codex-acp` sends that only for a command that
   streamed nothing. So what is lost never reaches Tenaz over ACP.
 
+  In the Pocket Roads run of 2026-12-12/13 (`codex-acp` 2.13.0, Codex
+  `gpt-6.2-sol` for review and planning) the repeat rule stopped 3
+  reviews, one 20 s in. Codex had started several different commands
+  at once; `codex-acp` starts a command with its title (`Read file
+  '…'`, `Search for '…'`, `git status --short`) and ends every one as
+  `exec_command`, and the rule named a call by its end. It now names it
+  by its start, tested with unit tests only. A read, search or list
+  starts with its title and no input (`rawInput`); the command comes
+  only in a permission request, if Codex asks, after the call started
+  (as seen in that run), so Tenaz does not take it into the call. With
+  no input, reads of one file at different lines, made in a row, look
+  like the same call: the loop rule steers at 3 and stops the session
+  at 5. The repeat rule tells them apart by their output.
+
   A replay's raw ACP showed how it sends a command: a `terminal`
   content block even to a client without terminals, the output in
   `_meta.terminal_output_delta`, and `_meta.terminal_exit` with the

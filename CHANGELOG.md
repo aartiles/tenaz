@@ -101,6 +101,19 @@ uses [Semantic Versioning](https://semver.org/).
   has used it yet. The note to the retry of a review with no verdict is
   now the `Previous try of this review` section, not `Earlier review`.
 
+### Fixed
+
+- The repeat rule names a tool call by the name its start gave, and no
+  longer by the one its end gives. `codex-acp` starts each command with
+  its own title and ends every one as `exec_command`; in the Pocket
+  Roads run of 2026-12-12/13 Codex reviewers that ran several different
+  reads at once were stopped as "same exec_command call with the same
+  result 6 times", in 3 of its sessions. The loop, repeat and
+  big-output messages and a failed call's first error now show that
+  title cut to 200 characters; a cut name, and a cut error text in
+  `first_tool_error`, now end in `…`. Tested with unit tests of that
+  order of events; not yet in a real run.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
