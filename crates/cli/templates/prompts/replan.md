@@ -38,7 +38,12 @@ lists, so they are not in the task list, even if the planner notes
 describe them. Do not write them again with those errors.
 
 A card you add or rewrite must fit the builder budget below, in context
-and in turns.
+and in turns, and ask only for what the protocol's "Task cards" allows.
+A case that only a deliberate change exposes, or that needs a caller or
+an environment this project does not have, is not a criterion unless
+the spec asks for it. When it helps the builder, put it in Context,
+marked "not required". You may take such a criterion out of a `todo`
+card.
 
 Every requirement except `manual` ones must stay covered by a card that is
 not dropped. Do not edit `done` cards, source code, or `verify`. Write

@@ -1,7 +1,9 @@
 # ADR 0055: Reviews of later attempts converge
 
 Status: accepted, 2026-12-14: B and C are built; no real run has used
-them yet. Builds on ADR 0054 (a harness per role).
+them yet. Builds on ADR 0054 (a harness per role). Amended by ADR 0056:
+a hole only a deliberate change opens is MINOR unless the spec, not the
+card, asks for it.
 
 ## Context
 

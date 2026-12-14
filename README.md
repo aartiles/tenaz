@@ -57,12 +57,14 @@ Each task then gets its own session: the agent builds it, Tenaz runs
 `--model-for` gives the reviewer, reviews the diff. A review asks for
 changes only for a problem that matters for the requirements; a hole in a
 task's own check that only a deliberate change opens is only a MINOR
-finding, unless the card asks for it. The reviewer of a later attempt is
-given the earlier reviews: it checks those findings first, and raises a
-new MAJOR finding only when a card criterion fails, the change broke
-something or weakened a check, or a fix is wrong (ADR 0055). When neither
-a review nor its one retry gives a verdict, `verify` alone decides, and
-the final reviewer is told. A task that passes is committed; one that
+finding, unless the spec asks for it, and a split or replan is told
+not to write one into a card's acceptance (ADR 0056). The reviewer of
+a later attempt is given the earlier reviews: it checks those findings
+first, and raises a new MAJOR finding only when a card criterion fails that
+those rules do not make MINOR, the change broke something or weakened
+a check, or a fix is wrong (ADR 0055). When neither a review nor its
+one retry gives a verdict, `verify` alone decides, and the final
+reviewer is told. A task that passes is committed; one that
 fails is undone and retried, split into smaller tasks or marked blocked.
 Its notes are kept, so a split knows what the failed attempts tried. A
 builder that finds its task cannot pass without changing a check of a

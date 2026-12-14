@@ -1,6 +1,8 @@
 # ADR 0034: A conflict left on a passing attempt
 
-Status: accepted, 2026-11-12.
+Status: accepted, 2026-11-12. Amended by ADR 0056: what the card asks
+and the work does not do is MAJOR unless the reviewer's rules make it
+MINOR.
 
 ## Context
 

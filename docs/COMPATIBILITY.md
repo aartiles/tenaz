@@ -150,6 +150,14 @@ above), so a 32k context is the practical floor (`contextFloor`).
   rules in the reviewer's prompt are not: no real run has used them, so
   whether a strong reviewer (Codex) keeps to them, and whether they let
   a real bug through, is untried.
+- **Cards ask for what the spec asks** (ADR 0056). The rules in the
+  protocol, split, replan, reviewer and builder prompts are tested to
+  reach the briefings with the scripted harness. No real run has used
+  them, so whether a strong planner (Codex) stops writing
+  deliberate-change criteria, whether a reviewer judges an older card's
+  such criterion by the spec, whether a builder skips such a criterion
+  and meets the spec, and whether a real gap is left as a note, is
+  untried.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness
