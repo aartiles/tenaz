@@ -136,6 +136,13 @@ uses [Semantic Versioning](https://semver.org/).
   title cut to 200 characters; a cut name, and a cut error text in
   `first_tool_error`, now end in `…`. Tested with unit tests of that
   order of events; not yet in a real run.
+- A run with the fake harness (`tenaz demo`, the tests) no longer reads
+  the engine's counters or samples its memory. The fake harness sends
+  the engine nothing, so these were another program's, such as a real
+  run's on the same Sushi. Reading the counters slowed every response
+  down: an end-to-end test took 25 s with Sushi answering, and 82 s
+  when something held the engine's port without answering, instead of
+  8 s.
 
 ## [0.10.0] - 2026-12-10
 

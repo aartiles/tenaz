@@ -187,7 +187,10 @@ adapter's integration tests spawn it.
   engine or capacity wait; its other recoveries end on events, not
   timers.
 - The `tenaz` binary runs the fake harness end to end through the real
-  wiring (proxy, git, verify) in `crates/cli/tests/cli.rs`.
+  wiring (proxy, git, verify) in `crates/cli/tests/cli.rs`. Such a run,
+  without media engines, reaches nothing at the engine's base URL and
+  samples no engine memory (`crates/cli/tests/fake_run_engine.rs`), so an
+  engine running on the machine cannot change a test.
 - The Pi adapter runs against the scripted `fake-pi` binary: a tool turn,
   several prompts in one session, a loop that is aborted, a steer, an engine
   error with a capacity message, a refused prompt, the stderr log, a close
