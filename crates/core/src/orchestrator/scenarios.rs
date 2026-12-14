@@ -8,6 +8,7 @@ mod failed_session;
 mod harness_exit;
 mod harness_start;
 mod job;
+mod later_review;
 mod lowered_output_limit;
 mod output_limit;
 mod paused_continuation;
@@ -121,6 +122,48 @@ fn deps(
         sign_in: None,
         write_scope: Some(WriteScope::new(project.root(), None, Vec::new())),
     }
+}
+
+/// Runs the fake goal to the end with `harness`, and checks that it
+/// completed; the project.
+async fn play_to_completion(harness: ScriptedHarness) -> (tempfile::TempDir, Project) {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let deps = deps(
+        &project,
+        vcs,
+        Arc::new(harness),
+        Arc::new(VirtualClock::new()),
+    );
+    run(&project, deps, CancellationToken::new()).await;
+    let log = project.read_private("orchestrator.log").unwrap();
+    assert_eq!(
+        project.load_ledger().unwrap().phase,
+        Phase::Complete,
+        "{log}"
+    );
+    (work, project)
+}
+
+/// The briefings of `task`'s reviewers, in order.
+fn review_prompts(project: &Project, task: &str) -> Vec<String> {
+    prompts(project, &format!("-reviewer-{task}"))
+}
+
+/// The briefings of the sessions whose label ends in `suffix`, in order.
+fn prompts(project: &Project, suffix: &str) -> Vec<String> {
+    project
+        .journal()
+        .iter()
+        .filter_map(|e| match &e.record {
+            JournalRecord::Session(s) if s.label.ends_with(suffix) => Some(
+                project
+                    .read_private(&format!("{}.prompt.md", s.label))
+                    .unwrap(),
+            ),
+            _ => None,
+        })
+        .collect()
 }
 
 /// No session of the run of `project` was journaled.

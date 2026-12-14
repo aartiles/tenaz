@@ -145,6 +145,11 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 ## Known gaps
 
+- **Reviews of later attempts** (ADR 0055). The earlier reviews in a
+  later attempt's briefing are tested with the scripted harness. The
+  rules in the reviewer's prompt are not: no real run has used them, so
+  whether a strong reviewer (Codex) keeps to them, and whether they let
+  a real bug through, is untried.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness

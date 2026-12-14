@@ -22,6 +22,14 @@ pub struct VerifyFailure {
     pub text: String,
 }
 
+/// A review that asked for changes in an earlier attempt of the task.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EarlierReview {
+    pub attempt: u32,
+    /// The review, clipped as the next builder is told it.
+    pub text: String,
+}
+
 /// The task being built.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CurrentTask {
@@ -49,6 +57,10 @@ pub struct CurrentTask {
     /// told so.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reverted: Vec<String>,
+    /// The reviews that asked for changes, oldest first. The reviewer of a
+    /// later attempt checks them first (ADR 0055).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub rejected_reviews: Vec<EarlierReview>,
 }
 
 /// The heavy jobs an attempt's builder declared, kept so a pause neither
@@ -92,6 +104,7 @@ impl CurrentTask {
             verify_failure: None,
             jobs: None,
             reverted: Vec::new(),
+            rejected_reviews: Vec::new(),
         }
     }
 
@@ -147,14 +160,16 @@ impl CurrentTask {
 
     /// Records that the reviewer of `attempt` asked for changes in `text`.
     pub fn request_changes(&mut self, attempt: u32, text: &str) {
-        self.failure = Some(format!(
-            "The reviewer requested changes:\n{}",
-            clip(text, REVIEW_CLIP_BYTES)
-        ));
+        let told = clip(text, REVIEW_CLIP_BYTES);
+        self.failure = Some(format!("The reviewer requested changes:\n{told}"));
         self.history.push(format!(
             "Attempt {attempt}: review requested changes:\n{}",
             clip(text, HISTORY_CLIP_BYTES)
         ));
+        self.rejected_reviews.push(EarlierReview {
+            attempt,
+            text: told,
+        });
         self.verify_failure = None;
     }
 }
@@ -204,19 +219,25 @@ mod tests {
         assert_eq!(task.reverted, [".tenaz/notes/T021.md", ".tenaz/spec.md"]);
     }
 
-    /// `run.json` keeps the reverted paths across a pause, and a ledger
-    /// written before they were kept loads with none.
-    #[test]
-    fn reverted_paths_survive_run_json_and_old_ledgers_load() {
+    /// `run.json` keeps what `change` sets in the optional `field` across
+    /// a pause, and a ledger written before the field existed loads.
+    fn survives_run_json_and_old_ledgers_load(field: &str, change: impl FnOnce(&mut CurrentTask)) {
         let mut task = current();
-        let json = serde_json::to_string(&task).unwrap();
-        assert!(!json.contains("reverted"), "{json}");
-        task.note_reverted(&[".tenaz/notes/T021.md".to_owned()]);
+        let json = serde_json::to_value(&task).unwrap();
+        assert!(json.get(field).is_none(), "{json}");
+        change(&mut task);
         let resumed: CurrentTask =
             serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
         assert_eq!(resumed, task);
-        let old: CurrentTask = serde_json::from_str(&json).unwrap();
-        assert!(old.reverted.is_empty());
+        let old: CurrentTask = serde_json::from_value(json).unwrap();
+        assert_eq!(old, current());
+    }
+
+    #[test]
+    fn reverted_paths_survive_run_json_and_old_ledgers_load() {
+        survives_run_json_and_old_ledgers_load("reverted", |task| {
+            task.note_reverted(&[".tenaz/notes/T021.md".to_owned()]);
+        });
     }
 
     /// In the Lotion Pump run of 2026-10-28 three attempts of T016b ended
@@ -326,6 +347,55 @@ mod tests {
             "The session was stopped: loop.\nverify fails"
         );
         assert_eq!(with_stop_reason("verify fails", None), "verify fails");
+    }
+
+    /// The reviewer of a later attempt is given each review that asked for
+    /// changes, in order, even when a `verify` failure came between them.
+    #[test]
+    fn reviews_that_asked_for_changes_are_kept_in_order() {
+        let mut task = current();
+        task.request_changes(1, "Verdict: CHANGES\n- [MAJOR] a");
+        task.fail(2, DARK, None);
+        task.request_changes(3, "Verdict: CHANGES\n- [MAJOR] b");
+        let kept: Vec<(u32, &str)> = task
+            .rejected_reviews
+            .iter()
+            .map(|r| (r.attempt, r.text.as_str()))
+            .collect();
+        assert_eq!(
+            kept,
+            [
+                (1, "Verdict: CHANGES\n- [MAJOR] a"),
+                (3, "Verdict: CHANGES\n- [MAJOR] b")
+            ]
+        );
+    }
+
+    #[test]
+    fn rejected_reviews_survive_run_json_and_old_ledgers_load() {
+        survives_run_json_and_old_ledgers_load("rejected_reviews", |task| {
+            task.request_changes(1, "Verdict: CHANGES\n- [MAJOR] a");
+        });
+    }
+
+    /// The reviewer of a later attempt sees each earlier review as its
+    /// builder was told it, not as the shorter history keeps it.
+    #[test]
+    fn an_earlier_review_is_kept_as_the_builder_was_told_it() {
+        let mut task = current();
+        task.request_changes(1, &"x".repeat(REVIEW_CLIP_BYTES + 1000));
+        assert!(
+            task.rejected_reviews[0]
+                .text
+                .ends_with("[... clipped 1000 bytes]"),
+            "{}",
+            task.rejected_reviews[0].text
+        );
+        assert!(
+            task.failure
+                .unwrap()
+                .ends_with(&task.rejected_reviews[0].text)
+        );
     }
 
     /// A ledger written before `verify_failure` existed still loads.

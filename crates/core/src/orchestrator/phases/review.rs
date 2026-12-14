@@ -1,7 +1,7 @@
 //! The fresh-context review of a task that passed `verify`.
 
 use crate::briefing;
-use crate::ledger::{JournalRecord, SessionRecord, Verdict};
+use crate::ledger::{EarlierReview, JournalRecord, SessionRecord, Verdict};
 use crate::orchestrator::session::{OUTPUT_LIMIT, SessionCtx};
 use crate::orchestrator::{RunError, Runner};
 use crate::project::{conflict_path, only_minor_findings, verdict_in};
@@ -23,6 +23,8 @@ pub(super) struct ReviewInput<'a> {
     pub(super) own: &'a VerifyOutcome,
     /// Why the orchestrator stopped the builder, when its work still passed.
     pub(super) stopped: Option<&'a str>,
+    /// The reviews that sent the task's earlier attempts back (ADR 0055).
+    pub(super) earlier_reviews: &'a [EarlierReview],
 }
 
 /// The reviewer's verdict.
@@ -61,7 +63,7 @@ struct ReviewSession {
 /// before it that its briefing starts with.
 struct ReviewTry<'a> {
     number: u32,
-    earlier: Option<&'a str>,
+    previous_try: Option<&'a str>,
 }
 
 /// Why a review session ended short: `SessionMetrics::stopped`, or the
@@ -102,6 +104,26 @@ fn retry_note(stopped: Option<&str>) -> String {
         Some("") => "The review before this one ended, without saying why, before it wrote its verdict. Write your verdict to the review file before anything else could end this session.".to_owned(),
         Some(why) => format!("The review before this one was stopped: {why}. Write your verdict to the review file before anything else could end this session."),
     }
+}
+
+/// The section that gives the reviewer of a later attempt the reviews
+/// that asked for changes in the task's earlier attempts, oldest first
+/// (ADR 0055); `None` before any.
+fn earlier_reviews_section(reviews: &[EarlierReview]) -> Option<(String, String)> {
+    if reviews.is_empty() {
+        return None;
+    }
+    let each: Vec<String> = reviews
+        .iter()
+        .map(|r| format!("### Attempt {}\n\n{}", r.attempt, r.text.trim()))
+        .collect();
+    Some((
+        "Reviews of earlier attempts".to_owned(),
+        format!(
+            "Check each MAJOR finding below before you look for new problems; the role prompt says which new problems may be MAJOR.\n\n{}",
+            each.join("\n\n")
+        ),
+    ))
 }
 
 /// Where the reviewer of `task` writes its review.
@@ -154,10 +176,10 @@ impl Runner {
                     "  reviewer left no verdict for {task}; retrying the review"
                 ));
             }
-            let earlier = ended.last().map(|stopped| retry_note(stopped.as_deref()));
+            let previous_try = ended.last().map(|stopped| retry_note(stopped.as_deref()));
             let this_try = ReviewTry {
                 number: review,
-                earlier: earlier.as_deref(),
+                previous_try: previous_try.as_deref(),
             };
             let session = self.review_session(input, &diff, &this_try).await?;
             reviewed = session.file;
@@ -196,7 +218,7 @@ impl Runner {
         this_try: &ReviewTry<'_>,
     ) -> Result<ReviewSession, RunError> {
         let task = &input.card.id;
-        let prompt = self.reviewer_prompt(input, diff, this_try.earlier)?;
+        let prompt = self.reviewer_prompt(input, diff, this_try.previous_try)?;
         let s = self
             .session(
                 Role::Reviewer,
@@ -236,19 +258,20 @@ impl Runner {
         }
     }
 
-    /// The reviewer's briefing: what the earlier review left, if any,
-    /// why the builder was stopped, its notes, the images to look at, the
-    /// diff and the `verify` results.
+    /// The reviewer's briefing: what the previous try of this review left,
+    /// if any, why the builder was stopped, the reviews of earlier
+    /// attempts, the builder's notes, the images to look at, the diff and
+    /// the `verify` results.
     fn reviewer_prompt(
         &self,
         input: &ReviewInput<'_>,
         diff: &ReviewDiff,
-        earlier: Option<&str>,
+        previous_try: Option<&str>,
     ) -> Result<String, RunError> {
         let task = &input.card.id;
         let mut extra = Vec::new();
-        if let Some(note) = earlier {
-            extra.push(("Earlier review".to_owned(), note.to_owned()));
+        if let Some(note) = previous_try {
+            extra.push(("Previous try of this review".to_owned(), note.to_owned()));
         }
         if let Some(stopped) = input.stopped {
             let note = format!(
@@ -256,6 +279,7 @@ impl Runner {
             );
             extra.push(("Builder session".to_owned(), note));
         }
+        extra.extend(earlier_reviews_section(input.earlier_reviews));
         extra.push((
             "Builder notes".to_owned(),
             self.project.note(task.as_str()).unwrap_or_default(),
@@ -360,6 +384,33 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_section_before_any_review_asked_for_changes() {
+        assert_eq!(earlier_reviews_section(&[]), None);
+    }
+
+    #[test]
+    fn earlier_reviews_are_listed_oldest_first_under_their_attempt() {
+        let reviews = [
+            EarlierReview {
+                attempt: 1,
+                text: "Verdict: CHANGES\n- [MAJOR] a\n".to_owned(),
+            },
+            EarlierReview {
+                attempt: 2,
+                text: "Verdict: CHANGES\n- [MAJOR] b".to_owned(),
+            },
+        ];
+        let (title, body) = earlier_reviews_section(&reviews).unwrap();
+        assert_eq!(title, "Reviews of earlier attempts");
+        assert!(
+            body.ends_with(
+                "### Attempt 1\n\nVerdict: CHANGES\n- [MAJOR] a\n\n### Attempt 2\n\nVerdict: CHANGES\n- [MAJOR] b"
+            ),
+            "{body}"
+        );
+    }
 
     #[test]
     fn a_review_cut_at_the_output_limit_ended_short_though_it_settled() {
