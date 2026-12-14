@@ -284,8 +284,9 @@ When it is blocked, read `blocked_reason` and the newest notes in
 role, its model and that model's window, and says what to change: when
 it names `params.maxOutputTokens`, lower it in `.tenaz/run.json`; for a
 review, `params.diffShare` or `params.diffLimitBytes` there; then
-`tenaz run --resume`. Otherwise tell the user the role needs a model
-with a larger window, which takes a new run. A reason that starts
+`tenaz run --resume`. Otherwise the role needs a model with a larger
+window: ask the user for one, then `tenaz run --resume --model-for
+ROLE=ID --context-window-for ROLE=N`. A reason that starts
 `harness failed:` quotes the agent harness's stderr: fix what it says
 (its installation, its configuration), then `tenaz run --resume`. A task
 whose builder found it

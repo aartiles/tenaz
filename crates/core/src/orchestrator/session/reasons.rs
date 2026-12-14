@@ -167,11 +167,11 @@ impl PromptLimit {
 }
 
 /// What to change when a `role` prompt does not fit: the run's output
-/// limit when `lower_output`, a review's diff, both in a resumed run; a
-/// model in a new run only.
+/// limit when `lower_output`, a review's diff, or the role's model, each
+/// in a resumed run (ADR 0057).
 fn change_advice(role: Role, lower_output: bool) -> String {
     let larger = format!(
-        "give the {role} a model with a larger window in a new run (tenaz init --model-for, --context-window-for)"
+        "give the {role} a model with a larger window (tenaz run --resume --model-for, --context-window-for)"
     );
     let mut params = Vec::new();
     if lower_output {
@@ -284,7 +284,7 @@ mod tests {
                  over the 5536 tokens a reply of params.maxOutputTokens 60000 leaves of the \
                  builder's window; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, \
                  lower params.maxOutputTokens in .tenaz/run.json and run with --resume, or give \
-                 the builder a model with a larger window in a new run (tenaz init --model-for, \
+                 the builder a model with a larger window (tenaz run --resume --model-for, \
                  --context-window-for)"
                     .to_owned()
             )
@@ -344,7 +344,7 @@ mod tests {
              mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, lower \
              params.maxOutputTokens, params.diffShare or params.diffLimitBytes in \
              .tenaz/run.json and run with --resume, or give the reviewer a model with a \
-             larger window in a new run (tenaz init --model-for, --context-window-for)"
+             larger window (tenaz run --resume --model-for, --context-window-for)"
         );
     }
 
@@ -353,7 +353,7 @@ mod tests {
     fn a_refused_review_names_its_size_and_window_and_what_to_lower() {
         assert_eq!(
             limit(Role::Reviewer).refused("007-reviewer-T001", 281_465),
-            "the harness refused the reviewer prompt of 007-reviewer-T001, 281465 bytes; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, lower params.diffShare or params.diffLimitBytes in .tenaz/run.json and run with --resume, or give the reviewer a model with a larger window in a new run (tenaz init --model-for, --context-window-for)"
+            "the harness refused the reviewer prompt of 007-reviewer-T001, 281465 bytes; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, lower params.diffShare or params.diffLimitBytes in .tenaz/run.json and run with --resume, or give the reviewer a model with a larger window (tenaz run --resume --model-for, --context-window-for)"
         );
     }
 
@@ -361,7 +361,7 @@ mod tests {
     fn a_refused_prompt_of_another_role_asks_for_a_larger_window_only() {
         assert_eq!(
             limit(Role::Builder).refused("005-builder-T001", 300_000),
-            "the harness refused the builder prompt of 005-builder-T001, 300000 bytes; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, give the builder a model with a larger window in a new run (tenaz init --model-for, --context-window-for)"
+            "the harness refused the builder prompt of 005-builder-T001, 300000 bytes; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, give the builder a model with a larger window (tenaz run --resume --model-for, --context-window-for)"
         );
     }
 
@@ -388,11 +388,11 @@ mod tests {
         let task = TaskId::parse("T003").unwrap();
         assert_eq!(
             limit(Role::Reviewer).over(&"x".repeat(31), Some(&task)),
-            Some("the reviewer prompt for T003, 31 bytes, is about 8203 tokens with the harness's reserve, over the reviewer's budget of 8202; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, lower params.diffShare or params.diffLimitBytes in .tenaz/run.json and run with --resume, or give the reviewer a model with a larger window in a new run (tenaz init --model-for, --context-window-for)".to_owned())
+            Some("the reviewer prompt for T003, 31 bytes, is about 8203 tokens with the harness's reserve, over the reviewer's budget of 8202; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, lower params.diffShare or params.diffLimitBytes in .tenaz/run.json and run with --resume, or give the reviewer a model with a larger window (tenaz run --resume --model-for, --context-window-for)".to_owned())
         );
         assert_eq!(
             limit(Role::Replan).over(&"x".repeat(31), None),
-            Some("the replan prompt, 31 bytes, is about 8203 tokens with the harness's reserve, over the replan's budget of 8202; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, give the replan a model with a larger window in a new run (tenaz init --model-for, --context-window-for)".to_owned())
+            Some("the replan prompt, 31 bytes, is about 8203 tokens with the harness's reserve, over the replan's budget of 8202; mlx-serve/Qwen3.8-27B's window is 65536 tokens. To go on, give the replan a model with a larger window (tenaz run --resume --model-for, --context-window-for)".to_owned())
         );
     }
 

@@ -100,7 +100,12 @@ async fn a_builder_the_harness_refuses_is_not_charged_the_attempt() {
         "the harness refused the builder prompt of ",
         "fake/fake's window is 131072 tokens",
     ]);
-    assert!(!run.reason.contains("--resume"), "{}", run.reason);
+    // Nothing in run.json would make the builder's prompt smaller: the
+    // only way on is a larger model.
+    assert!(!run.reason.contains("params."), "{}", run.reason);
+    run.assert_reason_has(&[
+        "give the builder a model with a larger window (tenaz run --resume --model-for",
+    ]);
     assert_eq!(run.sessions(Role::Builder), 1, "{}", run.log);
     let ledger = run.project.load_ledger().unwrap();
     assert!(!ledger.pending_continuation, "{}", run.log);
