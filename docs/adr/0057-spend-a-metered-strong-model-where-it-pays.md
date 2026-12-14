@@ -1,9 +1,9 @@
 # ADR 0057: Spend a metered strong model where it pays
 
-Status: proposed, 2026-12-14. The maintainer chose the recommended
-configuration, F, G and the usage fix; they are built one by one, and
-the Decision is written when all are in. Built so far: the usage fix
-in "Measuring it from now on", option G and option F.
+Status: accepted, 2026-12-14: the recommended configuration, F, G
+and the usage fix are built; no real run has used them yet. Amends
+ADR 0054: an unmetered session's `usage` is what the agent says its
+prompts spent.
 Builds on ADRs 0054 (a harness per role), 0055 (reviews of later
 attempts converge) and 0056 (cards ask for what the spec asks).
 
@@ -44,8 +44,8 @@ role in Codex (gpt-6.2-sol) and the builder on the local model
   children asked for more of the same (ADRs 0055, 0056).
 - The run used most of the user's 5-hour limit and left 7 % of the
   weekly one, with the work less than two thirds done.
-- The tokens each role spent are not known: an unmetered session
-  records a zero `usage` (ADR 0054). Context peaks are a proxy only: a
+- The tokens each role spent were not known: an unmetered session
+  recorded a zero `usage` (ADR 0054). Context peaks are a proxy only: a
   Codex session re-reads its context on every model call, so the
   tokens it spends are several times its peak.
 
@@ -53,10 +53,10 @@ ADRs 0055 and 0056 change what a review asks for, not how many reviews
 a run takes. A run still takes at least one Codex review per task, and
 more for every attempt sent back.
 
-A run cannot change course: `init` pins each role's harness and model
-in `run.json`, and `tenaz run` refuses a `run.json` whose pins differ
-from what `init` would write. This run can only go on as it is, or
-start again.
+Before this ADR, a run could not change course: `init` pinned each
+role's harness and model in `run.json`, and `tenaz run` refused a
+`run.json` whose pins differed from what `init` would write. This run
+could only go on as it was, or start again.
 
 ## What the reviews found
 
@@ -97,8 +97,8 @@ review that asked for changes was read back:
 
 So the per-task review in Codex does catch real bugs, about one in
 every ten reviews it runs. Most of what it sends back is about the
-checks, and a third of that (plumbing) is not covered by ADRs 0055 and
-0056, which deal with deliberate changes only.
+checks, and two fifths of that (plumbing) is not covered by ADRs 0055
+and 0056, which deal with deliberate changes only.
 
 ## What codex-acp reports
 
@@ -119,8 +119,8 @@ Read in the source of `@agentclientprotocol/codex-acp` 2.13.0
 Tenaz did not read `usage` until this ADR's fix (below): in the Rust
 crate the field is behind the `unstable_end_turn_token_usage` feature
 of `agent-client-protocol` (3.4.0, schema 1.12.0), which Tenaz did not
-turn on, and `ActiveSession::send_prompt` passes on only the stop
-reason. The `.rpc.jsonl`
+turn on, and the library's `ActiveSession::send_prompt`, which Tenaz
+used, passes on only the stop reason. The `.rpc.jsonl`
 files of the run hold Tenaz's translated events, not the raw ACP
 messages, so they cannot show the field either.
 
@@ -202,7 +202,7 @@ letters skip it.
   reviews, the final review too unless the budget keeps a reserve for
   it, and two runs of one brief differ in ways that are hard to read.
 - Tenaz cannot see the quota left: codex-acp does not send it. It can
-  count sessions, or tokens once they are recorded.
+  count sessions, or tokens, which it now records.
 - Better as a guard beside another option than as the strategy.
 
 ### F. A started run may change a role's harness and model
@@ -246,15 +246,16 @@ letters skip it.
 ## Measuring it from now on
 
 No separate experiment: each real run measures itself, if it records
-what it spends. As a small change of its own, whatever is decided:
+what it spends. Built as a small change of its own:
 
-- Turn on `agent-client-protocol`'s `unstable_end_turn_token_usage`
-  feature, and read `PromptResponse.usage` at the end of an unmetered
-  prompt into the session's `usage`: `input`, `cacheRead` and
-  `cacheWrite` as codex-acp splits them, `output`, and `reasoning` from
-  `thoughtTokens`. Keep `metered: false`: the tokens came from the
-  vendor's backend, not the engine.
-- Built as `SessionEvent::AgentSpent`, apart from the turn's `usage`,
+- Tenaz turns on `agent-client-protocol`'s
+  `unstable_end_turn_token_usage` feature, and reads
+  `PromptResponse.usage` at the end of an unmetered prompt into the
+  session's `usage`: `input`, `cacheRead` and `cacheWrite` as codex-acp
+  splits them, `output`, and `reasoning` from `thoughtTokens`. It keeps
+  `metered: false`: the tokens came from the vendor's backend, not the
+  engine.
+- It is a `SessionEvent::AgentSpent`, apart from the turn's `usage`,
   so the watchdog adds it to `usage` and no context rule or
   `context_peak` reads it: it covers every model request of the prompt,
   not one context. Tenaz sends the prompt itself to keep the answer
@@ -266,17 +267,55 @@ what it spends. As a small change of its own, whatever is decided:
   answer stays after it is argued from the library's source: the
   playback cannot make it race the answer.
 
-With it, the next run reports Codex's tokens per role, and the review
-classes above can be counted again on its reviews.
+With it, the next run records Codex's tokens per session, so they can
+be summed per role, and the review classes above can be counted again
+on its reviews.
 
 ## Decision
 
-Chosen: the recommended configuration, F, G and the usage fix (see
-Status); written up here when all are built.
+Chosen by the maintainer: the recommended configuration, F, G and the
+usage fix.
 
-The author's recommendation, for the maintainer to weigh: the
-configuration advice in `SKILL.md` and the README; F, so that a run in
-progress can follow it; G, which costs a prompt change and removes
-most of what is sent back; and the usage fix. C, D and E wait: C and E
-until a run with the advice still runs short of quota, and D because
-this run's real finds were on requirements `verify` was meant to judge.
+Why: the recommended configuration changes the runs an agent starts;
+F lets a run in progress follow it; G costs only a prompt change and,
+with ADR 0055's rule C, would have made up to 57 % of the 178 MAJOR
+findings read back MINOR (38 % alone); the usage fix lets each run
+measure itself. C and E wait until a run that follows the recommended
+configuration still runs short of quota; D waits because most of this
+run's real finds were on requirements `verify` was meant to judge.
+
+What was built:
+
+- **The recommended configuration.** `SKILL.md` and the README
+  recommend Codex for bootstrap, split, replan and the final review,
+  and the per-task reviewer on the local model, with the figures of
+  this run.
+- **F.** `tenaz run --harness-for ROLE=HARNESS --model-for ROLE=ID
+  --context-window-for ROLE=N` moves a role of a started run.
+  - `--model-for` alone keeps the role's harness; `--harness-for` alone
+    gives it the run's model; the run's own harness or model brings it
+    back. A move to Codex needs `--model-for` and
+    `--context-window-for`, as at `init`, and so does a move of a role
+    on an endpoint, which cannot go to Codex. The flags work with or
+    without `--resume`.
+  - The move is checked as `init` checks its pins, launch checks
+    included, before any new agent is asked its version.
+  - It is saved in `run.json` under the run lock, with a
+    `roles-changed` record. Launch flags are also saved under the run
+    lock, and every `tenaz run` now stops when `run.json` changed
+    between reading it and taking the lock.
+  - Two differences from `init`: the run's own harness or model is not
+    refused but brings a role back, and `--vision` is not kept, so a
+    moved role's model takes the inputs Pi's `models.json` lists for
+    it.
+- **G.** The reviewer, split, replan and protocol prompts treat a
+  check's plumbing as MINOR unless it breaks or fools a run, and keep
+  it out of task cards.
+- **The usage fix.** For an unmetered agent, Tenaz reads the token
+  usage codex-acp 2.13.0 sends with each prompt's answer and records
+  it as the session's spend (`AgentSpent`), apart from the context the
+  watchdog checks. Tenaz adds them prompt by prompt, since 2.13.0
+  sends each prompt's own (the ACP schema calls them session totals);
+  a prompt with no answer records none.
+
+The Known gaps in `docs/COMPATIBILITY.md` say what is untried.
