@@ -15,7 +15,7 @@ use crate::ownership::builder_reverted_note;
 use crate::quota::QuotaStep;
 use crate::rfc3339;
 use crate::role::Role;
-use crate::session::{OUTPUT_LIMIT_LOWERED, SessionMetrics, WatchdogEvent};
+use crate::session::{OUTPUT_LIMIT_LOWERED, SessionMetrics, UsageLimit, WatchdogEvent};
 use crate::task::TaskId;
 
 use super::recovery::{Continuation, GiveUp, Recovery, Step};
@@ -402,16 +402,22 @@ impl Runner {
 
     /// How long to wait, after `step`, for the usage limit that stopped
     /// the session at `label` to reset before the same session is rerun,
-    /// journaled and told; or the block, when the agent gave no reset or
-    /// the session's waits would pass `quotaWaitMaxSec` (ADR 0054).
+    /// journaled and logged; or the block, when the session's waits would
+    /// pass `quotaWaitMaxSec` (ADR 0054). A wait for a reset is notified;
+    /// of the tries with no reset, only the first is.
     fn quota_wait(&self, label: &str, role: Role, step: QuotaStep) -> Result<Duration, RunError> {
         let kind = self.ledger.config.harness_for(role);
-        let (wait_s, resets_at, until) = match step {
+        let (wait_s, resets_at, until, notify) = match step {
             QuotaStep::Wait {
                 wait_s,
                 resets_at,
                 until,
-            } => (wait_s, rfc3339::exact(resets_at), rfc3339::exact(until)),
+            } => (wait_s, Some(resets_at), until, true),
+            QuotaStep::Retry {
+                wait_s,
+                until,
+                first,
+            } => (wait_s, None, until, first),
             QuotaStep::Block(why) => {
                 return Err(RunError::QuotaExhausted(format!(
                     "{role} on {kind}: {label} reached the agent's usage limit, and {}",
@@ -419,17 +425,26 @@ impl Runner {
                 )));
             }
         };
+        let until = rfc3339::exact(until);
         self.journal(JournalRecord::QuotaWait {
             label: label.to_owned(),
             role,
             harness: kind,
-            resets_at: resets_at.clone(),
+            resets_at: resets_at.map(rfc3339::exact),
             wait_s,
         });
-        self.log(&format!("  {label}: {kind} reached its usage limit, which resets at {resets_at}; rerunning the same session at {until} (not counted as an attempt)"));
-        self.notify(&format!(
-            "The {role} on {kind} reached its usage limit; waiting until {until}."
-        ));
+        let limit = UsageLimit { resets_at };
+        self.log(&format!("  {label}: {kind} reached its usage limit ({limit}); rerunning the same session at {until} (not counted as an attempt)"));
+        if notify {
+            let next = if resets_at.is_some() {
+                "waiting until"
+            } else {
+                "trying again at"
+            };
+            self.notify(&format!(
+                "The {role} on {kind} reached its usage limit; {next} {until}."
+            ));
+        }
         Ok(Duration::from_secs(wait_s))
     }
 

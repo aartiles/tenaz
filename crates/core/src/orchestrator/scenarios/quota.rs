@@ -2,9 +2,10 @@
 //! (ADR 0054): the run waits for the reset the agent
 //! gives and reruns the session, counting no failure, whether the limit
 //! ends a prompt or the harness refuses to open the session with it
-//! (`HarnessError::UsageLimit`); it blocks when the agent gives
-//! no reset, or when a session's waits would pass `quotaWaitMaxSec`; and
-//! a stop during the wait pauses it.
+//! (`HarnessError::UsageLimit`); it tries the session again every
+//! `quota::PROBE_SEC` when the agent gives no reset; it blocks when a
+//! session's waits would pass `quotaWaitMaxSec`; and a stop during the
+//! wait pauses it.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -425,18 +426,81 @@ async fn a_bootstrap_s_usage_limit_is_waited_out_and_the_step_rerun() {
     assert_eq!(validations, once);
 }
 
+/// Checks that the run tried the session `limit` names again `tries`
+/// times, each `PROBE_SEC` after a wait with no `resets_at`, and counted
+/// no failure. `case` names the run in a failure.
+fn assert_tried_again(project: &Project, limit: Limit, tries: usize, case: &str) {
+    let waits = quota_waits(project);
+    assert_eq!(waits.len(), tries, "{case}: {waits:?}");
+    let runs = limited_sessions(project, limit);
+    assert_eq!(runs.len(), tries + 1, "{case}: {runs:?}");
+    for (wait, (at, rerun)) in waits.iter().zip(&runs[1..]) {
+        assert_eq!(wait["wait_s"], quota::PROBE_SEC, "{case}: {wait}");
+        assert!(wait.get("resets_at").is_none(), "{case}: {wait}");
+        assert_eq!(wait["role"], limit.role.to_string(), "{case}: {wait}");
+        let waited_from = rfc3339::parse(wait["at"].as_str().unwrap()).unwrap();
+        let rerun_start = rfc3339::parse(at).unwrap() - Duration::from_millis(rerun.duration_ms);
+        assert!(
+            rerun_start >= waited_from + Duration::from_secs(quota::PROBE_SEC),
+            "{case}: {rerun_start}"
+        );
+    }
+    assert!(
+        project
+            .journal()
+            .iter()
+            .all(|e| !matches!(e.record, JournalRecord::EngineRetry { .. })),
+        "{case}: a usage limit was counted as a failure"
+    );
+}
+
+/// An agent that does not say when it resets is tried again every
+/// `PROBE_SEC` until it has, counting no failure, whether the limit ends
+/// a prompt or refuses the open.
 #[tokio::test(start_paused = true)]
-async fn a_usage_limit_with_no_reset_blocks_the_run() {
-    let (work, project, _) = run_with_quota(&[], Limit::review(None), None).await;
-    assert!(quota_waits(&project).is_empty());
-    let blocked = Blocked::read(work, project);
-    blocked.assert_reason_has(&[
-        "quota exhausted: reviewer on codex",
-        "did not say when it resets",
-        "run with --resume",
-    ]);
-    assert!(!blocked.retried());
-    assert_eq!(blocked.sessions(Role::Reviewer), 1);
+async fn a_usage_limit_with_no_reset_is_tried_again_until_it_resets() {
+    for at_open in [false, true] {
+        let case = format!("at_open={at_open}");
+        let limit = Limit {
+            times: 2,
+            at_open,
+            ..Limit::review(None)
+        };
+        let (_work, project, _) = run_with_quota(&[], limit, None).await;
+        assert_eq!(
+            project.load_ledger().unwrap().phase,
+            Phase::Complete,
+            "{case}"
+        );
+        assert_tried_again(&project, limit, 2, &case);
+    }
+}
+
+/// The tries stop at `quotaWaitMaxSec`, the last one at the bound, and
+/// the run blocks.
+#[tokio::test(start_paused = true)]
+async fn a_usage_limit_with_no_reset_blocks_at_quota_wait_max_sec() {
+    for at_open in [false, true] {
+        let case = format!("at_open={at_open}");
+        let limit = Limit {
+            times: u32::MAX,
+            at_open,
+            ..Limit::review(None)
+        };
+        let max = format!("quotaWaitMaxSec={}", 2 * quota::PROBE_SEC);
+        let (work, project, _) = run_with_quota(&[&max], limit, None).await;
+        assert_tried_again(&project, limit, 2, &case);
+        let blocked = Blocked::read(work, project);
+        let limit_text = format!("quotaWaitMaxSec ({} s)", 2 * quota::PROBE_SEC);
+        blocked.assert_reason_has(&[
+            "quota exhausted: reviewer on codex",
+            "gave no reset",
+            &limit_text,
+            "run with --resume",
+        ]);
+        assert!(!blocked.retried(), "{case}");
+        assert_eq!(blocked.sessions(Role::Reviewer), 3, "{case}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -479,8 +543,9 @@ async fn a_session_s_waits_together_stay_under_quota_wait_max_sec() {
 
 #[tokio::test(start_paused = true)]
 async fn a_builder_blocked_at_its_usage_limit_keeps_its_attempt() {
-    let limit = Limit::of(Role::Builder, Some("T001"), None);
-    let (work, project, _) = run_with_quota(&[], limit, None).await;
+    // A reset an hour off, past a bound of 600 s, blocks.
+    let limit = Limit::of(Role::Builder, Some("T001"), Some(RESETS_IN));
+    let (work, project, _) = run_with_quota(&["quotaWaitMaxSec=600"], limit, None).await;
     assert_eq!(t001_attempts(&project), 0);
     let blocked = Blocked::read(work, project);
     blocked.assert_reason_has(&["quota exhausted: builder on codex"]);
@@ -491,9 +556,10 @@ async fn a_builder_blocked_at_its_usage_limit_keeps_its_attempt() {
 /// in, then reruns the build as the same attempt.
 #[tokio::test(start_paused = true)]
 async fn a_resumed_run_reruns_the_blocked_build_as_the_same_attempt() {
-    let limit = Limit::of(Role::Builder, Some("T001"), None);
+    // A reset an hour off, past a bound of 600 s, blocks.
+    let limit = Limit::of(Role::Builder, Some("T001"), Some(RESETS_IN));
     let work = tempfile::tempdir().unwrap();
-    let (project, vcs) = on_codex(work.path(), &[], limit.role);
+    let (project, vcs) = on_codex(work.path(), &["quotaWaitMaxSec=600"], limit.role);
     let clock = Arc::new(VirtualClock::new());
     let limited = Arc::new(reporting(ScriptedHarness::default(), limit, clock.now()));
     let first = deps(&project, vcs.clone(), limited, clock.clone());

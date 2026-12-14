@@ -180,7 +180,8 @@ above), so a 32k context is the practical floor (`contextFloor`).
   a stop reason or an error to `initialize` is not, and the last blocks
   the run as a failed harness. The reset is taken as the adapter gives
   it, and the user's own use of the same account shares the window
-  with the run.
+  with the run. A limit with no reset is tried again every 15 minutes,
+  tested with the scripted harness only.
 - **Codex CLI as a role's harness** (ADR 0054). Built from the
   documentation of `@agentclientprotocol/codex-acp` 2.13.0 (2026-12-02,
   which bundles Codex ^0.172.0) and Codex's source at rust-v0.176.0,

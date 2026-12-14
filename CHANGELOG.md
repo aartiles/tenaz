@@ -54,11 +54,13 @@ uses [Semantic Versioning](https://semver.org/).
     the limit is reached (-32003, with `resetsAt`), the run waits until
     the reset plus a minute and reruns the session, counting no failure
     or attempt, and `journal.jsonl` gains a `quota-wait` record
-    (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset
-    given, or one past `quotaWaitMaxSec` (a new parameter, 21600 s by
-    default, for one session's waits in all), the run blocks as
-    `quota exhausted: <role> on codex`; `tenaz run --resume` starts it
-    again. `tenaz watch` shows the limit.
+    (`label`, `role`, `harness`, `resets_at`, `wait_s`). With no reset,
+    the run tries the session again every 15 minutes, the last try at
+    the bound, and notifies only a session's first try; those records
+    leave out `resets_at`. Once one session's waits would pass
+    `quotaWaitMaxSec` (a new parameter, 21600 s by default), the run
+    blocks as `quota exhausted: <role> on codex`; `tenaz run --resume`
+    starts it again. `tenaz watch` shows the limit.
   - A command's output, which `codex-acp` sends in `_meta` rather than
     as the call's content, is its result (its last 16 KiB) in the
     session's transcript, the loop checks and what the next session is

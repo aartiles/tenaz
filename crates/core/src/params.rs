@@ -86,7 +86,9 @@ pub struct RunParams {
     pub capacity_recover_sessions: u32,
     /// The most seconds one session waits, in all, for a subscription
     /// agent's usage limit to reset before it is rerun (ADR 0054). A reset
-    /// further off, or none given, blocks the run (0 always blocks).
+    /// further off blocks the run. With none given, the session is tried
+    /// again every `quota::PROBE_SEC` until its waits reach this. 0 always
+    /// blocks.
     pub quota_wait_max_sec: u64,
     /// A single tool result above this (about 4 characters per token) gets a steer.
     pub big_output_tokens: usize,

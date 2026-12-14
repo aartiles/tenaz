@@ -114,9 +114,10 @@ stops before any session unless `codex login status` says ChatGPT:
 the fix is the user's `codex login`. Its sessions
 are unmetered and send the project's code to OpenAI: ask the user
 first. Three real runs so far (ADR 0054; see docs/COMPATIBILITY.md).
-A run blocked as `quota exhausted` hit an agent's usage limit that gave
-no reset, or whose waits for one session would pass `quotaWaitMaxSec`
-(default 21600 s, the reset plus a minute each):
+A run blocked as `quota exhausted` hit an agent's usage limit whose
+waits for one session would pass `quotaWaitMaxSec` (default 21600 s:
+the reset plus a minute each, or a try every 15 minutes when the agent
+gave no reset):
 `tenaz run --resume` once it resets.
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;

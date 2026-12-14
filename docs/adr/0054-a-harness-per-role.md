@@ -221,11 +221,13 @@ Some of this is already in place:
   engine retry or a task attempt.
 - When the agent says when the window resets and that is within
   `quotaWaitMaxSec` (a new run parameter, default 21600: six hours), the
-  run waits for it and reruns the session. Otherwise the run blocks as
-  `quota exhausted: <role> on <kind>`, `tenaz run` exits 4 as for any
-  block, and `--resume` starts it again. The bound covers a session's
-  waits in all, each to the reset plus a margin of 60 s (amended in
-  step 3).
+  run waits for it and reruns the session. When it does not say, the
+  run tries the session again every 15 minutes (amended after the run
+  of 2026-12-12, below). Once a session's waits would pass the bound
+  the run blocks as `quota exhausted: <role> on <kind>`, `tenaz run`
+  exits 4 as for any block, and `--resume` starts it again. The bound
+  covers a session's waits in all, each to the reset plus a margin of
+  60 s (amended in step 3), or each try's 15 minutes.
 
 **What scripts read**
 
@@ -243,9 +245,10 @@ Some of this is already in place:
     run's, as `endpoint` is written when not the run's engine, and
     `metered: false` when it is unmetered;
   - a new record, `quota-wait`, has `label`, `role`, `harness`,
-    `resets_at` (RFC 3339, UTC) and `wait_s`. It is written before the
-    wait, so `wait_s` is the wait planned, not the time waited when a
-    stop cut it short, as with `engine-retry`;
+    `resets_at` (RFC 3339, UTC; left out when the agent gave none) and
+    `wait_s`. It is written before the wait, so `wait_s` is the wait
+    planned, not the time waited when a stop cut it short, as with
+    `engine-retry`;
   - an unmetered session's own error, when it is not a usage limit, is
     an `engine-retry` with the cause `agent`, beside `engine`,
     `endpoint` and `harness`.
@@ -356,6 +359,21 @@ for a port or a core module, `docs/ARCHITECTURE.md`.
    A limit an agent reports in any other way, as a message or a stop
    reason, is not read: step 4 finds out how Codex reports it. Tested
    with fakes and the scripted harness only (amended in step 3).
+
+   Amended after the run of 2026-12-12: a limit whose reset Tenaz cannot
+   read no longer blocks at once. There Codex's limit came with its
+   reset only in its words, which Tenaz did not read as a limit at all,
+   and the engine-retry backoff the run fell back to held it until the
+   user paused it the first time and covered the reset only by luck the
+   second. An unattended run is better served by trying again: with no
+   reset, the run waits `quota::PROBE_SEC` (15 minutes) and reruns the
+   session, the last time when the bound is reached. A session refused
+   at the limit costs little, and a wait no longer than that overshoots
+   the reset by at most as much. Only the first such wait of a session
+   is notified, and its `quota-wait` record has no `resets_at`. This
+   alone does not cover that run: reading Codex's error as a limit comes
+   with the Codex profile (step 4).
+
 4. The Codex profile and the sign-in check's port and fake. A real run
    with Codex as the reviewer while a local model builds, written up in
    `docs/COMPATIBILITY.md`.

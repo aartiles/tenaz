@@ -853,11 +853,14 @@ pub enum JournalRecord {
     /// A session's agent reached its usage limit, and the run waits
     /// `wait_s` seconds, past the reset at `resets_at` (RFC 3339, UTC),
     /// before it reruns the session (ADR 0054). `harness` is the kind.
+    /// With no `resets_at` the agent did not say, and the rerun tries
+    /// whether the limit has reset.
     QuotaWait {
         label: String,
         role: Role,
         harness: HarnessKind,
-        resets_at: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        resets_at: Option<String>,
         wait_s: u64,
     },
     SkillChanged {
@@ -1177,6 +1180,19 @@ mod tests {
             r#"{"at":"t","type":"job-started","task":"T017","attempt":1,"command":"sh render.sh","minutes":40}"#,
             r#"{"at":"t","type":"job-finished","task":"T017","attempt":1,"exit_code":0,"duration_ms":1503000}"#,
             r#"{"at":"t","type":"job-finished","task":"T017","attempt":2,"timed_out":true,"error":"cannot run","engine":"the LLMs did not reload after a job: refused","duration_ms":5}"#,
+        ] {
+            let entry: JournalEntry = serde_json::from_str(line).unwrap();
+            assert_eq!(serde_json::to_string(&entry).unwrap(), line);
+        }
+    }
+
+    /// A wait for a usage limit is journaled with its reset, or without
+    /// one when the agent gave none.
+    #[test]
+    fn quota_wait_records_are_journaled_with_stable_fields() {
+        for line in [
+            r#"{"at":"t","type":"quota-wait","label":"012-reviewer-T001","role":"reviewer","harness":"codex","resets_at":"2026-12-12T22:44:00Z","wait_s":7323}"#,
+            r#"{"at":"t","type":"quota-wait","label":"012-reviewer-T001","role":"reviewer","harness":"codex","wait_s":900}"#,
         ] {
             let entry: JournalEntry = serde_json::from_str(line).unwrap();
             assert_eq!(serde_json::to_string(&entry).unwrap(), line);
