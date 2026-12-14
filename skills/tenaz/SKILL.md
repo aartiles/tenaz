@@ -114,6 +114,15 @@ stops before any session unless `codex login status` says ChatGPT:
 the fix is the user's `codex login`. Its sessions
 are unmetered and send the project's code to OpenAI: ask the user
 first. Three real runs so far (ADR 0054; see docs/COMPATIBILITY.md).
+Which roles to put there: recommend bootstrap, split, replan and
+final-reviewer in Codex, and the per-task reviewer on the local model.
+In one run with every planning and review role in Codex, 173 of its
+208 Codex sessions were per-task reviews; the run used most of the
+user's 5-hour quota and left 7 % of the weekly one. This set would have
+needed about 35 plus the final reviews. A local reviewer shares the
+builder's blind spots and may miss bugs a Codex reviewer finds (about
+one review in ten found one), so a user with quota to spare may still
+put the reviewer in Codex (ADR 0057).
 A run blocked as `quota exhausted` hit an agent's usage limit whose
 waits for one session would pass `quotaWaitMaxSec` (default 21600 s:
 the reset plus a minute each, or a try every 15 minutes when the agent

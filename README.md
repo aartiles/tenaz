@@ -503,14 +503,35 @@ gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).
 
 `--harness-for ROLE=codex` runs a role in OpenAI's Codex CLI on your own
-ChatGPT subscription, for example a reviewer while a local model builds:
+ChatGPT subscription, for example the planning roles and the final
+reviewer while a local model builds and reviews each task:
 
 ```bash
 npm install -g @openai/codex @agentclientprotocol/codex-acp
 codex login
-tenaz init --project app --model qwen3.8-27b --harness-for reviewer=codex \
-  --model-for reviewer=gpt-5.5 --context-window-for reviewer=400000
+tenaz init --project app --model qwen3.8-27b \
+  --harness-for bootstrap=codex --model-for bootstrap=gpt-5.5 \
+  --context-window-for bootstrap=400000 \
+  --harness-for split=codex --model-for split=gpt-5.5 \
+  --context-window-for split=400000 \
+  --harness-for replan=codex --model-for replan=gpt-5.5 \
+  --context-window-for replan=400000 \
+  --harness-for final-reviewer=codex --model-for final-reviewer=gpt-5.5 \
+  --context-window-for final-reviewer=400000
 ```
+
+That is the set to start from (ADR 0057). The Pocket Roads run of
+2026-12-12/14 also had the per-task reviewer in Codex. 173 of its 208
+Codex sessions were per-task reviews. The run used most of a 5-hour
+quota and left 7 % of the weekly one. The set above would have needed
+about 35 sessions plus the final reviews.
+
+A per-task reviewer on the local model shares the builder's blind
+spots, and misses what only Codex caught: 17 of the 112 Codex reviews
+read back found a real bug or an unmet requirement. `verify` and the
+final review in Codex stand behind it. When your quota allows, add
+`--harness-for reviewer=codex --model-for reviewer=gpt-5.5
+--context-window-for reviewer=400000`.
 
 Tenaz starts Codex's ACP adapter (`--codex-bin` when `codex-acp` is not
 on PATH) with your own `HOME`, so it uses your sign-in; Tenaz never

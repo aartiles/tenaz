@@ -107,6 +107,11 @@ uses [Semantic Versioning](https://semver.org/).
   no real run has used it yet. The note to the retry of a review with
   no verdict is now the `Previous try of this review` section, not
   `Earlier review`.
+- The agent skill and the README recommend Codex for bootstrap, split,
+  replan and the final reviewer, with the per-task reviewer on the
+  local model, and say what that saves and costs (ADR 0057). In the
+  Pocket Roads run of 2026-12-12/14, 173 of the 208 Codex sessions were
+  per-task reviews.
 - A check's plumbing is MINOR in a review and no criterion of a card
   (ADR 0057): a process or browser a check leaves running, a temporary
   profile it keeps, a timeout missing on a rare path or a diagnostic it
