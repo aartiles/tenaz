@@ -31,6 +31,7 @@ pub mod rfc3339;
 pub mod role;
 pub mod role_harnesses;
 pub mod role_models;
+pub mod role_repin;
 pub mod session;
 pub mod sign_in;
 pub mod spec;

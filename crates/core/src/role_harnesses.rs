@@ -147,7 +147,7 @@ pub fn check_subscriptions(
         }))
 }
 
-const HARNESS: Flag = Flag {
+pub(crate) const HARNESS: Flag = Flag {
     name: "--harness-for",
     value: "HARNESS",
 };

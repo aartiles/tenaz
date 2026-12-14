@@ -497,7 +497,20 @@ refused as the run's is (Qwen Code and dsh). `tenaz status` names the
 roles with an agent of their own, and the journal names it on each of
 their sessions. When such an agent cannot open a session, the run
 blocks; fix it and `tenaz run --resume`. An agent at its usage limit
-is handled as in a session (see Codex below). Tried in real runs with
+is handled as in a session (see Codex below). A started run can move a
+role: `tenaz run --harness-for ROLE=HARNESS --model-for ROLE=ID
+--context-window-for ROLE=N` re-pins it with `init`'s checks, for
+example to take the reviewer out of Codex when its quota runs short.
+`--model-for` alone keeps a role's harness, `--harness-for` alone gives
+it the run's model, and the run's own harness or model brings it back
+(`--harness-for reviewer=opencode` on a run in OpenCode). A model with no window takes
+the one another role pins for it, else Pi's `models.json` or the run's,
+and a role on an endpoint keeps a model and window of its own. `tenaz
+run` prints each move once it is saved, and refuses one while another
+run works on the project. A move is saved in `run.json`, the journal records
+`roles-changed` with each role's harness, model and window before and
+after, and the session records' `harness` and `model` say where each
+session ran (ADR 0057). Tried in real runs with
 Codex roles; other agents only with the scripted harness (see Known
 gaps in [COMPATIBILITY](docs/COMPATIBILITY.md)).
 See [ADR 0054](docs/adr/0054-a-harness-per-role.md).

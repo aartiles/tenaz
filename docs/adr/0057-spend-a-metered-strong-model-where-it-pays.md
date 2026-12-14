@@ -3,7 +3,7 @@
 Status: proposed, 2026-12-14. The maintainer chose the recommended
 configuration, F, G and the usage fix; they are built one by one, and
 the Decision is written when all are in. Built so far: the usage fix
-in "Measuring it from now on" and option G.
+in "Measuring it from now on", option G and option F.
 Builds on ADRs 0054 (a harness per role), 0055 (reviews of later
 attempts converge) and 0056 (cards ask for what the spec asks).
 

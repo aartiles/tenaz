@@ -163,6 +163,16 @@ above), so a 32k context is the practical floor (`contextFloor`).
   briefings with the scripted harness. No real run has used it, so
   whether a reviewer keeps to it, and whether it lets through a leak or
   stale state that a review should have sent back, is untried.
+- **A started run moves a role** (`tenaz run --harness-for`, ADR 0057).
+  Tested with unit tests only: the moves, the refusals, the save under
+  the run lock and the `roles-changed` record. No real run has moved a
+  role, so a run that resumes with a role in another harness, and a
+  new harness's version read at `tenaz run`, are untried. `tenaz run`
+  checks a move as `init` checks its pins, except that it does not
+  refuse the run's own harness or model: those bring a role back. A
+  moved role's model reads what Pi's `models.json` says it reads, as at
+  `init` without `--vision`: `run.json` does not keep `--vision`, so a
+  run started with it does not give a moved role the run's inputs.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness

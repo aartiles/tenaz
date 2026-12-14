@@ -8,6 +8,21 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- `tenaz run --harness-for ROLE=HARNESS --model-for ROLE=ID
+  --context-window-for ROLE=N` moves a role of a started run to
+  another harness or model, with `init`'s checks (ADR 0057).
+  `--model-for` alone keeps a role's harness; `--harness-for` alone
+  gives it the run's model; the run's own harness or model brings it
+  back; a role on an endpoint keeps a model and window of its own.
+  `tenaz run` prints each move once saved, and refuses one while
+  another run works on the project. The move is saved in
+  `run.json`, whose role pins can now change during a run, and
+  `journal.jsonl` gains a `roles-changed` record (`roles`, each with
+  `role`, `from` and `to`; `harness`, `model` and `window` in those,
+  left out for the run's own). A run stops when `run.json` changed
+  between reading it and taking the run lock, as when another `tenaz
+  run` moved a role in between. Tested with unit tests and one
+  scripted run; no real run has moved a role yet.
 - `tenaz init --harness-for ROLE=HARNESS` runs one role in another agent
   than `--harness`, for example a reviewer in OpenCode while Pi builds
   (ADR 0054). Each agent's version is recorded in `run.json`, its

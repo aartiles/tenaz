@@ -643,14 +643,14 @@ fn init_at(
 /// Refuses a `sandboxDenyRead` that would hide the state folders of the
 /// run's `agents` from them (ADR 0054); whether or not the run is
 /// sandboxed, since `sandbox` can be turned on later.
-fn check_agent_state(params: &RunParams, agents: &AgentHost) -> anyhow::Result<()> {
+pub(super) fn check_agent_state(params: &RunParams, agents: &AgentHost) -> anyhow::Result<()> {
     tenaz_adapters::sandbox::check_agent_state(&params.sandbox_deny_read, agents)
         .context("give --set sandboxDenyRead=... without that folder")
 }
 
 /// Where the run's `agents` keep their own state, which every session of
 /// the run may write (ADR 0054); `None` when they keep none of their own.
-fn agent_state_note(agents: &AgentHost) -> Option<String> {
+pub(super) fn agent_state_note(agents: &AgentHost) -> Option<String> {
     if agents.state_dirs.is_empty() {
         return None;
     }
@@ -765,7 +765,7 @@ fn placement_origin(placement: &worktree::Placement) -> Option<tenaz_core::ledge
 /// The harness version to pin and, with Pi, the model's entry in
 /// `~/.pi/agent/models.json` when that file lists it. The generic agent
 /// has no name to find on PATH: it needs its command.
-fn pin_harness(
+pub(super) fn pin_harness(
     harness: HarnessKind,
     bin: Option<&Path>,
     provider: &str,
@@ -791,7 +791,11 @@ fn pin_harness(
 
 /// Refuses the generic agent without `--acp-bin`, which `flag` asked for:
 /// it has no name to find on PATH.
-fn needs_acp_bin(harness: HarnessKind, bin: Option<&Path>, flag: &str) -> anyhow::Result<()> {
+pub(super) fn needs_acp_bin(
+    harness: HarnessKind,
+    bin: Option<&Path>,
+    flag: &str,
+) -> anyhow::Result<()> {
     if harness == HarnessKind::Acp && bin.is_none() {
         anyhow::bail!("{flag} needs --acp-bin <command>");
     }
@@ -802,10 +806,10 @@ fn needs_acp_bin(harness: HarnessKind, bin: Option<&Path>, flag: &str) -> anyhow
 /// what init reads of `--model` and of each role's model there. Empty for
 /// another harness or without the file.
 #[derive(Debug, Default)]
-struct Listed(Vec<tenaz_pi::models::ListedModel>);
+pub(super) struct Listed(Vec<tenaz_pi::models::ListedModel>);
 
 impl Listed {
-    fn read(models: Option<&Path>, provider: &str) -> anyhow::Result<Self> {
+    pub(super) fn read(models: Option<&Path>, provider: &str) -> anyhow::Result<Self> {
         let Some(path) = models else {
             return Ok(Self::default());
         };
@@ -824,7 +828,7 @@ impl Listed {
 
     /// What the file says of a role's model, as of `--model`: its window,
     /// and its inputs unless `--vision` says the run's models read images.
-    fn known(&self, id: &str, vision: bool) -> Known {
+    pub(super) fn known(&self, id: &str, vision: bool) -> Known {
         let Some(entry) = self.entry(id) else {
             return Known::default();
         };

@@ -998,6 +998,10 @@ pub enum JournalRecord {
         from: Option<String>,
         to: String,
     },
+    /// `tenaz run` moved roles to another harness or model (ADR 0057).
+    RolesChanged {
+        roles: Vec<crate::role_repin::RoleRepin>,
+    },
     /// The lease changed hands: which engine was unloaded or loaded and how long it took.
     Lease {
         holder: String,
@@ -1494,6 +1498,15 @@ mod tests {
             context_window,
             input: vec!["text".into()],
         }
+    }
+
+    /// A role moved back to the run's harness and model names neither in
+    /// `to`: what scripts read of a `roles-changed` record (ADR 0057).
+    #[test]
+    fn a_roles_changed_record_keeps_its_fields() {
+        let line = r#"{"at":"t","type":"roles-changed","roles":[{"role":"reviewer","from":{"harness":"codex","model":"codex/gpt-5.5","window":400000},"to":{}}]}"#;
+        let entry: JournalEntry = serde_json::from_str(line).unwrap();
+        assert_eq!(serde_json::to_string(&entry).unwrap(), line);
     }
 
     #[test]

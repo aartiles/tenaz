@@ -128,6 +128,14 @@ waits for one session would pass `quotaWaitMaxSec` (default 21600 s:
 the reset plus a minute each, or a try every 15 minutes when the agent
 gave no reset):
 `tenaz run --resume` once it resets.
+A started run can move a role with the same flags on `tenaz run`
+(`--harness-for`, `--model-for`, `--context-window-for`), checked as
+`init` checks them (`--model-for` alone keeps a role's harness,
+`--harness-for` alone gives it the run's model); the run's own harness
+or model brings a role back,
+for example `tenaz run --resume --harness-for reviewer=<the run's
+harness>` when Codex's quota runs short. Ask the user first; the
+journal records `roles-changed` (ADR 0057).
 
 `--thinking LEVEL` (default `medium`) sets how hard every role reasons;
 `--thinking-for ROLE=LEVEL` (repeatable, one role each) gives one role

@@ -208,3 +208,34 @@ async fn a_subscription_agent_s_exits_are_its_errors() {
         blocked.reason
     );
 }
+
+/// A run whose `run.json` changed after it was opened and before it took
+/// the run lock, as when another `tenaz run` moved a role in between,
+/// stops rather than run, and later save over, what it read (ADR 0057).
+#[tokio::test(start_paused = true)]
+async fn a_run_whose_run_json_changed_before_its_lock_stops() {
+    let work = tempfile::tempdir().unwrap();
+    let (project, vcs) = fake_project(work.path(), &[]);
+    let deps = deps(
+        &project,
+        vcs,
+        Arc::new(ScriptedHarness::default()),
+        Arc::new(VirtualClock::new()),
+    );
+    let mut runner =
+        crate::orchestrator::Runner::open(project.clone(), deps, CancellationToken::new()).unwrap();
+    let mut moved = project.load_ledger().unwrap();
+    moved.config.role_harnesses.insert(
+        Role::Reviewer,
+        RoleHarness {
+            kind: HarnessKind::OpenCode,
+            version: "1.2.0".into(),
+        },
+    );
+    project.save_ledger(&moved).unwrap();
+    let why = Box::pin(runner.run(crate::orchestrator::RunOptions::default()))
+        .await
+        .unwrap_err();
+    assert!(why.to_string().contains("run.json changed"), "{why}");
+    assert_eq!(project.load_ledger().unwrap(), moved);
+}
