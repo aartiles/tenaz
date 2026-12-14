@@ -8,11 +8,13 @@ use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
     CancelNotification, ClientCapabilities, FileSystemCapabilities, Implementation,
     InitializeRequest, InitializeResponse, McpServer, NewSessionRequest, PromptRequest,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
+    PromptResponse, RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse,
     SelectedPermissionOutcome, SessionId, SessionNotification,
 };
 use agent_client_protocol::util::MatchDispatch;
-use agent_client_protocol::{Agent, Client, ConnectionTo, DynConnectTo, Responder, SessionMessage};
+use agent_client_protocol::{
+    ActiveSession, Agent, Client, ConnectionTo, Dispatch, DynConnectTo, Responder, SessionMessage,
+};
 use async_trait::async_trait;
 use tenaz_core::ports::{HarnessError, PermissionDecision, Session, SessionExit, SessionSpec};
 use tenaz_core::session::{SessionEvent, StopReason, Usage};
@@ -128,7 +130,11 @@ impl AcpSession {
                     if let Some(ready) = ready.take() {
                         let _ = ready.send(Ok(()));
                     }
-                    let mut state = Running { translator: figures.translator, pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking };
+                    // Inside the connection: an answer still queued when
+                    // the loop ends is dropped with it, and frees its
+                    // callback.
+                    let (answer_tx, mut answers) = mpsc::unbounded_channel();
+                    let mut state = Running { translator: figures.translator, pending: HashMap::new(), request_seen: false, prompting: false, steering, events: event_tx, thinking, answer_tx };
                     let mut commands = command_rx;
                     let mut observations = figures.feed;
                     loop {
@@ -145,17 +151,7 @@ impl AcpSession {
                                     }
                                     return Ok(());
                                 }
-                                Some(Command::Prompt(text)) => {
-                                    state.request_seen = false;
-                                    state.emit(SessionEvent::TurnStart);
-                                    match session.send_prompt(text) {
-                                        Ok(()) => state.prompting = true,
-                                        Err(error) => {
-                                            state.emit(SessionEvent::PromptRejected { reason: error.to_string() });
-                                            state.emit(SessionEvent::Settled { aborted: true });
-                                        }
-                                    }
-                                }
+                                Some(Command::Prompt(text)) => state.prompt(&cx, session.session_id().clone(), text),
                                 Some(Command::Steer(text)) => state.steer(&cx, session.session_id().clone(), text),
                                 Some(Command::Abort) => {
                                     let _ = cx.send_notification(CancelNotification::new(session.session_id().clone()));
@@ -163,37 +159,14 @@ impl AcpSession {
                                 Some(Command::Permission { id, allow }) => state.answer(&id, allow),
                             },
                             observation = recv_observation(&mut observations) => state.observe(observation),
-                            message = session.read_update() => match message {
+                            message = next_incoming(&mut session, &mut answers) => match message {
                                 Err(error) => return Err(error),
-                                Ok(SessionMessage::StopReason(stop)) => {
-                                    state.prompting = false;
-                                    state.thinking.end_request(&format!("prompt ended: {stop:?}"));
-                                    let events = state.translator.prompt_end(stop, state.request_seen);
-                                    state.emit_all(events);
-                                }
-                                Ok(SessionMessage::SessionMessage(dispatch)) => {
-                                    let state_ref = &mut state;
-                                    MatchDispatch::new(dispatch)
-                                        .if_notification(async |notification: SessionNotification| {
-                                            if let Some(text) = thought_text(&notification.update) {
-                                                state_ref.thinking.push(text);
-                                            }
-                                            let events = state_ref.translator.update(&notification.update);
-                                            state_ref.emit_all(events);
-                                            Ok(())
-                                        })
-                                        .await
-                                        .if_request(async |request: RequestPermissionRequest, responder: Responder<RequestPermissionResponse>| {
-                                            let id = request.tool_call.tool_call_id.to_string();
-                                            state_ref.pending.insert(id, (responder, request.options.clone()));
-                                            let events = state_ref.translator.permission_events(&request);
-                                            state_ref.emit_all(events);
-                                            Ok(())
-                                        })
-                                        .await
-                                        .otherwise_ignore()?;
-                                }
-                                _ => {}
+                                Ok(Incoming::Answer(answer)) => state.answered(&answer),
+                                Ok(Incoming::Update(SessionMessage::SessionMessage(dispatch))) => state.dispatch(dispatch).await?,
+                                // A stop reason is never sent: the library
+                                // sends one only for prompts it sent, and
+                                // Tenaz sends its prompts itself.
+                                Ok(Incoming::Update(_)) => {}
                             },
                         }
                     }
@@ -337,6 +310,71 @@ fn steer_meta() -> serde_json::Map<String, serde_json::Value> {
     meta
 }
 
+/// What reaches the session: an update, or the agent's answer to the
+/// prompt.
+enum Incoming {
+    Update(SessionMessage),
+    Answer(PromptResponse),
+}
+
+/// The agent's answer to a prompt, and what tells its callback the
+/// session loop has taken it.
+struct Answer {
+    response: PromptResponse,
+    handled: oneshot::Sender<()>,
+}
+
+/// The next of the session's updates, else the next answer. The answer's
+/// callback is ordered, and it waits until the answer is taken here: while
+/// it waits, the connection reads nothing more from the agent. So the
+/// updates queued when an answer comes are the ones the agent sent before
+/// it, and taking updates first keeps them ahead of the turn's end. The
+/// loop handles the answer before it reads again, so every later update
+/// comes after it. This ordering is argued from the library's source; no
+/// test can make the playback race it.
+async fn next_incoming(
+    session: &mut ActiveSession<'_, Agent>,
+    answers: &mut mpsc::UnboundedReceiver<Answer>,
+) -> Result<Incoming, agent_client_protocol::Error> {
+    tokio::select! {
+        biased;
+        update = session.read_update() => update.map(Incoming::Update),
+        Some(answer) = answers.recv() => {
+            let _ = answer.handled.send(());
+            Ok(Incoming::Answer(answer.response))
+        }
+    }
+}
+
+/// Sends `text` as the session's prompt. Its answer goes to `answered`
+/// whole, not only its stop reason as `ActiveSession::send_prompt` passes
+/// it on, so the usage an agent reports with it is kept (ADR 0057). The
+/// callback is ordered, and holds the connection until the session loop
+/// has taken the answer (see [`next_incoming`]); that needs nothing
+/// more from the agent. An error answer ends the connection, as with
+/// `send_prompt`.
+fn send_prompt(
+    cx: &ConnectionTo<Agent>,
+    session_id: SessionId,
+    text: String,
+    answered: mpsc::UnboundedSender<Answer>,
+) -> Result<(), agent_client_protocol::Error> {
+    cx.prepare_request(PromptRequest::new(session_id, vec![text.into()]))
+        .on_receiving_result(async move |result| {
+            let (handled, done) = oneshot::channel();
+            let answer = Answer {
+                response: result?,
+                handled,
+            };
+            // A loop that is gone handles nothing: the queued answer, and
+            // its sender, went with it.
+            if answered.send(answer).is_ok() {
+                let _ = done.await;
+            }
+            Ok(())
+        })
+}
+
 /// fx's steer: a text `session/prompt` with `_meta.fx.steer: true`, applied
 /// at the next safe model boundary; its response completes with the active
 /// turn. It goes around `ActiveSession::send_prompt` so that response is
@@ -376,6 +414,8 @@ struct Running {
     steering: bool,
     events: mpsc::UnboundedSender<SessionEvent>,
     thinking: ThinkingLog,
+    /// Where the agent's answers to prompts go.
+    answer_tx: mpsc::UnboundedSender<Answer>,
 }
 
 /// The model's reasoning text, appended to the session's thinking log as it
@@ -435,6 +475,62 @@ impl Running {
         } else if let Err(error) = send_steer(cx, session, text) {
             tracing::warn!(%error, "steer prompt could not be sent");
         }
+    }
+
+    /// Takes a message the agent sent for the session: an update, or a
+    /// permission request, held until the runner answers it.
+    async fn dispatch(&mut self, dispatch: Dispatch) -> Result<(), agent_client_protocol::Error> {
+        MatchDispatch::new(dispatch)
+            .if_notification(async |notification: SessionNotification| {
+                if let Some(text) = thought_text(&notification.update) {
+                    self.thinking.push(text);
+                }
+                let events = self.translator.update(&notification.update);
+                self.emit_all(events);
+                Ok(())
+            })
+            .await
+            .if_request(
+                async |request: RequestPermissionRequest,
+                       responder: Responder<RequestPermissionResponse>| {
+                    let id = request.tool_call.tool_call_id.to_string();
+                    self.pending
+                        .insert(id, (responder, request.options.clone()));
+                    let events = self.translator.permission_events(&request);
+                    self.emit_all(events);
+                    Ok(())
+                },
+            )
+            .await
+            .otherwise_ignore()
+    }
+
+    /// Starts a turn with `text` as the prompt.
+    fn prompt(&mut self, cx: &ConnectionTo<Agent>, session: SessionId, text: String) {
+        self.request_seen = false;
+        self.emit(SessionEvent::TurnStart);
+        match send_prompt(cx, session, text, self.answer_tx.clone()) {
+            Ok(()) => self.prompting = true,
+            Err(error) => {
+                self.emit(SessionEvent::PromptRejected {
+                    reason: error.to_string(),
+                });
+                self.emit(SessionEvent::Settled { aborted: true });
+            }
+        }
+    }
+
+    /// The agent answered the prompt: its turn ends, with the usage the
+    /// answer names.
+    fn answered(&mut self, answer: &PromptResponse) {
+        self.prompting = false;
+        let stop = answer.stop_reason;
+        self.thinking
+            .end_request(&format!("prompt ended: {stop:?}"));
+        let events = self
+            .translator
+            .prompt_end(stop, self.request_seen, answer.usage.as_ref());
+        self.emit_all(events);
     }
 
     fn emit(&self, event: SessionEvent) {

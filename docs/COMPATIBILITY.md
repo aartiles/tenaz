@@ -172,7 +172,17 @@ above), so a 32k context is the practical floor (`contextFloor`).
   again at `tenaz run`, as the run's harness's is not.
 - **Codex's unmetered sessions** (ADR 0054). Tested with fakes (a fake
   ACP agent and the scripted harness), and in three real runs whose
-  Codex sessions ran unmetered with no proxy request. Untried:
+  Codex sessions ran unmetered with no proxy request. The tokens a
+  session records come from the `usage` codex-acp 2.13.0 answers each
+  prompt with, read in its source and tested with a played-back
+  adapter; no real run has recorded them yet (ADR 0057). A prompt that
+  fails or is never answered (an error answer such as the usage limit,
+  or a session cut before the answer) records no tokens, though
+  codex-acp counts them. Tenaz adds the counts up per prompt:
+  the ACP schema calls them session totals, and 2.13.0 sends each
+  prompt's own, so a newer adapter needs this checked again. No test
+  shows that an update sent after the answer stays after it: that order
+  is argued from the ACP library's source. Untried:
   `--swap-models` with a Codex role (no run swapped models), a cut
   reply's lowered effort beside Codex sessions (none was cut), and
   Tenaz's sandbox (`sandbox: false` in all three). Its

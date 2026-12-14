@@ -146,7 +146,10 @@ Some of this is already in place:
 - Its tokens spent are unknown: the translator writes a zero `usage` for
   it, and puts the agent's last `usage_update` in `context_peak` only.
   Its session record says `metered: false`, so a script that adds up
-  `usage` does not count a context size as tokens.
+  `usage` does not count a context size as tokens. (Amended by ADR
+  0057: the agent's answer to each prompt says what the prompt spent,
+  which Tenaz adds to `usage` apart from the turn, so no context rule
+  acts on it; `usage` stays zero for an agent that says nothing.)
 - The whole prompt is one turn, so every rule counted in turns or driven
   by usage per request never fires during the session: the turn budget
   and its stop (ADRs 0036, 0044), `idleSteer` and `idleAbort`,

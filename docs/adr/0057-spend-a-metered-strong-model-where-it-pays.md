@@ -1,6 +1,7 @@
 # ADR 0057: Spend a metered strong model where it pays
 
-Status: proposed, 2026-12-14: no option is chosen and nothing is built.
+Status: proposed, 2026-12-14: no option is chosen; the usage fix in
+"Measuring it from now on" is built.
 Builds on ADRs 0054 (a harness per role), 0055 (reviews of later
 attempts converge) and 0056 (cards ask for what the spec asks).
 
@@ -113,9 +114,11 @@ Read in the source of `@agentclientprotocol/codex-acp` 2.13.0
   resets) reach the adapter, but it shows them only in the text of its
   own `/status` command, not in a field.
 
-Tenaz does not read `usage`: in the Rust crate the field is behind the
-`unstable_end_turn_token_usage` feature of `agent-client-protocol`
-(3.4.0, schema 1.12.0), which Tenaz does not turn on. The `.rpc.jsonl`
+Tenaz did not read `usage` until this ADR's fix (below): in the Rust
+crate the field is behind the `unstable_end_turn_token_usage` feature
+of `agent-client-protocol` (3.4.0, schema 1.12.0), which Tenaz did not
+turn on, and `ActiveSession::send_prompt` passes on only the stop
+reason. The `.rpc.jsonl`
 files of the run hold Tenaz's translated events, not the raw ACP
 messages, so they cannot show the field either.
 
@@ -238,12 +241,21 @@ what it spends. As a small change of its own, whatever is decided:
 
 - Turn on `agent-client-protocol`'s `unstable_end_turn_token_usage`
   feature, and read `PromptResponse.usage` at the end of an unmetered
-  prompt into the session's `usage` (`input` + `cacheRead` +
-  `cacheWrite` from codex-acp's split, `output`, `reasoning` from
-  `thoughtTokens`). Keep `metered: false`: the tokens came from the
+  prompt into the session's `usage`: `input`, `cacheRead` and
+  `cacheWrite` as codex-acp splits them, `output`, and `reasoning` from
+  `thoughtTokens`. Keep `metered: false`: the tokens came from the
   vendor's backend, not the engine.
-- A test with the fake ACP agent answering with `usage`, and one
-  without it, which keeps today's zero.
+- Built as `SessionEvent::AgentSpent`, apart from the turn's `usage`,
+  so the watchdog adds it to `usage` and no context rule or
+  `context_peak` reads it: it covers every model request of the prompt,
+  not one context. Tenaz sends the prompt itself to keep the answer
+  whole, and holds the answer's ordered callback until the session has
+  handled it, so updates sent after the answer stay after it.
+- Tests: a played-back codex-acp transcript answering with `usage`,
+  with its context sent before the answer; the fake ACP agent answering
+  without it, which keeps today's zero. That an update sent after the
+  answer stays after it is argued from the library's source: the
+  playback cannot make it race the answer.
 
 With it, the next run reports Codex's tokens per role, and the review
 classes above can be counted again on its reviews.

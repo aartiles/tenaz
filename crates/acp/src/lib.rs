@@ -224,8 +224,9 @@ impl AcpHarness {
 
     /// Metered as an agent of `kind` is. A subscription agent
     /// ([`HarnessKind::is_subscription`]) talks to its vendor's own
-    /// backend, past the proxy: it gets no feed, and its figure is its
-    /// context, with a zero `usage` (ADR 0054).
+    /// backend, past the proxy: it gets no feed, its figure is its context
+    /// (ADR 0054), and its `usage` is what its answer to each prompt says
+    /// it spent (`AgentSpent`, ADR 0057).
     #[must_use]
     pub fn metered_as(mut self, kind: HarnessKind) -> Self {
         self.unmetered = kind.is_subscription();

@@ -38,10 +38,12 @@ uses [Semantic Versioning](https://semver.org/).
   go in `CODEX_CONFIG`; the run's MCP servers are offered in
   `session/new`.
   - Its sessions run unmetered: they talk to OpenAI, not through the
-    proxy, so their tokens are not counted. A session record in
-    `journal.jsonl` says `metered: false`, with a zero `usage` and the
-    agent's own context as `context_peak`; its failures are rerun as an
-    `engine-retry` with the cause `agent`, and lower no context cap.
+    proxy, so the run's own counts leave them out. A session record in
+    `journal.jsonl` says `metered: false`, with the tokens codex-acp's
+    answer to each prompt names as its `usage` (zero when an agent names
+    none; ADR 0057) and the agent's own context as `context_peak`; its
+    failures are rerun as an `engine-retry` with the cause `agent`, and
+    lower no context cap.
     `tenaz status` marks the role `(unmetered)`.
   - Codex keeps the user's `HOME` and sign-in in `~/.codex` (or an
     absolute `CODEX_HOME`), which a sandboxed run lets every session

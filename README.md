@@ -514,7 +514,9 @@ signs in, and never reads or copies `~/.codex/auth.json`. The role needs
 Codex's model id and its window; it cannot also have an
 `--endpoint-for`, and at least one role must stay on the local model.
 Its sessions are not metered: their tokens count against your
-subscription, not the run. Each session works in the project as any
+subscription, not the run. Each session record still has the tokens
+Codex says the session spent, as its `usage` with `metered: false`.
+Each session works in the project as any
 agent does, and should ask Tenaz before it writes outside the project or
 uses the network (not yet seen: the two runs in this mode made no such
 request), which Tenaz allows as it allows any agent's request (see

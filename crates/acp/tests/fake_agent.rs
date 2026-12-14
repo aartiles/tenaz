@@ -455,9 +455,23 @@ async fn a_subscription_agent_reports_its_context_and_spends_nothing() {
     assert!(
         matches!(ends[0], SessionEvent::MessageEnd { usage, .. } if *usage == Usage::default())
     );
-    assert!(events.contains(&SessionEvent::ContextUsed {
-        tokens: CONTEXT_USED
-    }));
+    // Its context, and nothing said spent: the fake agent answers without
+    // usage.
+    let figures: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                SessionEvent::ContextUsed { .. } | SessionEvent::AgentSpent { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        figures,
+        [&SessionEvent::ContextUsed {
+            tokens: CONTEXT_USED
+        }]
+    );
     session.close(Duration::from_secs(5)).await;
 }
 

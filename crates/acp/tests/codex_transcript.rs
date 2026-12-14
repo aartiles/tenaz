@@ -21,7 +21,7 @@ use tenaz_acp::agent::{AgentProfile, harness};
 use tenaz_acp::codex::CodexAgent;
 use tenaz_adapters::testing::within;
 use tenaz_core::ports::{Harness, HarnessError, SessionModel, SessionSpec};
-use tenaz_core::session::{SessionEvent, UsageLimit};
+use tenaz_core::session::{SessionEvent, Usage, UsageLimit};
 use time::macros::datetime;
 
 /// The adapter's side of a session, one line per answer: the method it
@@ -38,6 +38,11 @@ const EXCEEDED_AT_PROMPT: &str = include_str!("transcripts/codex-acp-usage-limit
 /// The same, refusing `session/new`.
 const EXCEEDED_AT_OPEN: &str =
     include_str!("transcripts/codex-acp-usage-limit-exceeded-at-open.tsv");
+
+/// A prompt the adapter answers with the tokens it spent, as codex-acp
+/// 2.13.0 does at the end of every prompt (`usage`, the same counts in
+/// `_meta.quota`; read in its source, ADR 0057). The counts are made up.
+const PROMPT_USAGE: &str = include_str!("transcripts/codex-acp-prompt-usage.tsv");
 
 /// When the transcripts say the subscription's window resets.
 const RESETS_AT: time::OffsetDateTime = datetime!(2026-12-10 18:30:00 UTC);
@@ -133,8 +138,19 @@ fn spec(cwd: &std::path::Path, id: &str, thinking: Option<&str>) -> SessionSpec 
     }
 }
 
-/// The events of one prompt in a session `codex` opens for `spec`.
-async fn prompted(codex: &dyn Harness, spec: SessionSpec) -> Vec<SessionEvent> {
+/// When to stop reading a prompt's events.
+#[derive(Clone, Copy)]
+enum Until {
+    /// The session ends: the adapter closes it.
+    End,
+    /// The prompt settles: the adapter stays open after it, so the
+    /// events would not end.
+    Settled,
+}
+
+/// The events of one prompt in a session `codex` opens for `spec`, read
+/// `until` it ends or settles.
+async fn prompted(codex: &dyn Harness, spec: SessionSpec, until: Until) -> Vec<SessionEvent> {
     let mut session = within(Duration::from_secs(10), codex.open(spec))
         .await
         .expect("the handshake ends")
@@ -145,7 +161,12 @@ async fn prompted(codex: &dyn Harness, spec: SessionSpec) -> Vec<SessionEvent> {
         .await
         .expect("an event within 10 s")
     {
+        let settled = matches!(event, SessionEvent::Settled { .. });
         events.push(event);
+        if settled && matches!(until, Until::Settled) {
+            session.close(Duration::from_secs(5)).await;
+            break;
+        }
     }
     events
 }
@@ -166,7 +187,12 @@ async fn limit_in(transcript: &str, at: At) -> UsageLimit {
     let (codex, _seen) = codex_in(dir.path(), transcript);
     match at {
         At::Prompt => {
-            let events = prompted(&codex, spec(dir.path(), "gpt-5.5", Some("high"))).await;
+            let events = prompted(
+                &codex,
+                spec(dir.path(), "gpt-5.5", Some("high")),
+                Until::End,
+            )
+            .await;
             let Some(SessionEvent::QuotaExhausted { limit }) = events.last() else {
                 panic!("not ended at the usage limit: {events:?}");
             };
@@ -213,7 +239,7 @@ async fn each_session_s_adapter_starts_with_its_own_model() {
     let dir = tempfile::tempdir().unwrap();
     let (codex, seen) = codex_in(dir.path(), AT_PROMPT);
     for (id, thinking) in [("gpt-5.5", Some("high")), ("o4-mini", None)] {
-        prompted(&codex, spec(dir.path(), id, thinking)).await;
+        prompted(&codex, spec(dir.path(), id, thinking), Until::End).await;
     }
     assert_eq!(
         records(&seen, "CODEX_CONFIG"),
@@ -240,4 +266,42 @@ async fn each_session_s_adapter_starts_with_its_own_model() {
             "{new_session}"
         );
     }
+}
+
+/// The tokens the adapter's answer names are what the prompt spent, and
+/// its context stays apart, as `context_peak`'s (ADR 0057). The context
+/// is the one sent before the answer. That an update sent after the
+/// answer stays after it is argued in `session.rs`: this playback cannot
+/// make one race the answer.
+#[tokio::test]
+async fn the_tokens_codex_answers_with_are_what_the_prompt_spent() {
+    let dir = tempfile::tempdir().unwrap();
+    let (codex, _seen) = codex_in(dir.path(), PROMPT_USAGE);
+    let events = prompted(&codex, spec(dir.path(), "gpt-5.5", None), Until::Settled).await;
+    let spent = Usage {
+        input: 9200,
+        output: 3400,
+        cache_read: 31500,
+        cache_write: 0,
+        reasoning: 2100,
+    };
+    let figures: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                SessionEvent::AgentSpent { .. }
+                    | SessionEvent::ContextUsed { .. }
+                    | SessionEvent::Settled { .. }
+            )
+        })
+        .collect();
+    assert_eq!(
+        figures,
+        [
+            &SessionEvent::AgentSpent { usage: spent },
+            &SessionEvent::ContextUsed { tokens: 31200 },
+            &SessionEvent::Settled { aborted: false },
+        ]
+    );
 }

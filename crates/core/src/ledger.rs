@@ -685,9 +685,9 @@ pub struct SessionRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<HarnessKind>,
     /// `false` when its harness is an agent that talks to its vendor's
-    /// own backend: its `usage` is zero, not the tokens it spent, and
-    /// `context_peak` is the agent's own report (ADR 0054). Written only
-    /// when `false`.
+    /// own backend: its `usage` is what the agent said its prompts spent,
+    /// zero when it names none (ADR 0057), and `context_peak` is the
+    /// agent's own report (ADR 0054). Written only when `false`.
     #[serde(default = "metered", skip_serializing_if = "is_metered")]
     pub metered: bool,
     pub task: Option<TaskId>,

@@ -772,6 +772,7 @@ fn event_name(event: &SessionEvent) -> &'static str {
         SessionEvent::TurnEnd => "turn_end",
         SessionEvent::LateText { .. } => "late_text",
         SessionEvent::ContextUsed { .. } => "context_used",
+        SessionEvent::AgentSpent { .. } => "agent_spent",
         SessionEvent::CompactionStart { .. } => "compaction_start",
         SessionEvent::CompactionRefused => "compaction_refused",
         SessionEvent::OutputLimitLowered { .. } => "output_limit_lowered",
