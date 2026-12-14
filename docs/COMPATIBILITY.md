@@ -274,13 +274,22 @@ above), so a 32k context is the practical floor (`contextFloor`).
   content block even to a client without terminals, the output in
   `_meta.terminal_output_delta`, and `_meta.terminal_exit` with the
   `completed` or `failed` status; Tenaz takes that output as the call's
-  result (its last 16 KiB). Not checked against the real adapter:
+  result (its last 16 KiB). A read, search or list command has no
+  `terminal` block: `codex-acp` 2.13.0 sends its output the same way
+  but ends it with `rawOutput` `{"exit_code":N}` and no
+  `terminal_exit` (read in its source, and seen in the Pocket Roads
+  run of 2026-12-12/13, where every such result was
+  `{"exit_code":0}`). Its source sends no `rawOutput` at the end of a
+  command with a terminal; no run has shown one. Tenaz now takes a
+  `rawOutput` that holds only `exit_code` as no output: the result is
+  the printed output, with `[exit code N]` after it when N is not 0.
+  Tested with unit tests of that shape; not yet in a real run. Not
+  checked against the real adapter:
   - whether a command without hooks before it, or one that prints
     later, also loses its start; a result that lost it reads as a
     shorter output, with no note;
   - whether the output holds ANSI codes or `\r`, kept as they come
-    (none was seen in the second or third run), and whether an end
-    ever brings `rawOutput` too; and how much of the
+    (none was seen in the second or third run), and how much of the
     output Codex shows its model: the result keeps the last 16 KiB
     whatever Codex shows;
   - that `CODEX_CONFIG` sets `model_reasoning_effort`, and that

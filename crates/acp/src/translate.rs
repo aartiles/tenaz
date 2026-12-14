@@ -33,7 +33,8 @@ struct Running {
     /// What it printed, when the agent sends that as
     /// `_meta.terminal_output_delta` and not as content. `codex-acp` does,
     /// with a `terminal` content block, even to a client without
-    /// terminals. It is the call's result when nothing else is.
+    /// terminals. It is the call's result when the end brings no content,
+    /// and no `rawOutput` other than an exit code.
     printed: String,
     /// The bytes cut from the front of `printed`.
     cut: usize,
@@ -219,14 +220,24 @@ impl Translator {
         is_error: bool,
     ) -> Option<SessionEvent> {
         let (name, printed) = self.running.remove(id)?.finish();
+        let raw_output = fields.raw_output.as_ref();
+        let exit_code = raw_output.and_then(exit_code_only);
         let result_text = fields
             .content
             .as_ref()
             .map(|c| content_text(c))
             .filter(|t| !t.is_empty())
-            .or_else(|| fields.raw_output.as_ref().map(ToString::to_string))
-            .or(printed)
-            .unwrap_or_default();
+            .or_else(|| {
+                raw_output
+                    .filter(|_| exit_code.is_none())
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_else(|| {
+                with_exit_note(
+                    printed.unwrap_or_default(),
+                    exit_code.and_then(serde_json::Value::as_i64),
+                )
+            });
         Some(SessionEvent::ToolCallEnd {
             id: id.to_owned(),
             name: fields.name.clone().unwrap_or(name),
@@ -420,6 +431,28 @@ fn content_text(content: &[ToolCallContent]) -> String {
         .collect::<String>()
 }
 
+/// The exit code, when a call's `rawOutput` is that alone. `codex-acp`
+/// ends a read, search or list command so, its output sent as printed
+/// output: the code is not the output.
+fn exit_code_only(raw_output: &serde_json::Value) -> Option<&serde_json::Value> {
+    match raw_output.as_object()? {
+        fields if fields.len() == 1 => fields.get("exit_code"),
+        _ => None,
+    }
+}
+
+/// What a call printed, with a line of its own for an exit code other
+/// than 0, which the output may not show.
+fn with_exit_note(mut printed: String, exit_code: Option<i64>) -> String {
+    let Some(code) = exit_code.filter(|code| *code != 0) else {
+        return printed;
+    };
+    if !printed.is_empty() && !printed.ends_with('\n') {
+        printed.push('\n');
+    }
+    printed + &format!("[exit code {code}]\n")
+}
+
 /// The output a call's update carries in `_meta.terminal_output_delta.data`.
 fn terminal_output_delta(update: &ToolCallUpdate) -> Option<&str> {
     update
@@ -593,6 +626,78 @@ mod tests {
             let done = fields.status(ToolCallStatus::Completed);
             assert_eq!(t.update(&update(done)), vec![end("bash", want, false)]);
         }
+    }
+
+    /// `codex-acp` 2.13.0 ends a read, search or list command with only
+    /// its exit code in `rawOutput`, and sends what it printed in `_meta`
+    /// (its `commandEndRawOutput`; seen in the Pocket Roads run of
+    /// 2026-12-12/13, where every such result read `{"exit_code":0}`).
+    fn codex_read(printed: &str, exit_code: i32) -> Vec<SessionEvent> {
+        let status = if exit_code == 0 {
+            "completed"
+        } else {
+            "failed"
+        };
+        let mut t = Translator::new();
+        let updates = [
+            serde_json::json!({"sessionUpdate": "tool_call", "toolCallId": ID,
+                "title": "Read file 'src/a.ts'", "kind": "read", "status": "in_progress",
+                "locations": [{"path": "src/a.ts"}]}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": ID,
+                "_meta": {"terminal_output_delta": {"data": printed, "terminal_id": ID}}}),
+            serde_json::json!({"sessionUpdate": "tool_call_update", "toolCallId": ID,
+                "name": "exec_command", "status": status,
+                "rawOutput": {"exit_code": exit_code}}),
+        ];
+        updates
+            .into_iter()
+            .flat_map(|json| t.update(&serde_json::from_value(json).unwrap()))
+            .collect()
+    }
+
+    #[test]
+    fn a_command_ending_with_only_its_exit_code_ends_with_what_it_printed() {
+        let events = codex_read("export const a = 1;\n", 0);
+        assert_eq!(
+            events[1..],
+            [end("exec_command", "export const a = 1;\n", false)]
+        );
+    }
+
+    #[test]
+    fn a_command_that_printed_nothing_and_exited_0_ends_with_nothing() {
+        let events = codex_read("", 0);
+        assert_eq!(events[1..], [end("exec_command", "", false)]);
+    }
+
+    #[test]
+    fn a_command_s_exit_code_other_than_0_follows_what_it_printed() {
+        let events = codex_read("rg: x: No such file\n", 2);
+        let want = "rg: x: No such file\n[exit code 2]\n";
+        assert_eq!(events[1..], [end("exec_command", want, true)]);
+    }
+
+    #[test]
+    fn the_exit_note_has_a_line_of_its_own() {
+        let events = codex_read("no newline", 1);
+        let want = "no newline\n[exit code 1]\n";
+        assert_eq!(events[1..], [end("exec_command", want, true)]);
+    }
+
+    #[test]
+    fn a_raw_output_with_more_than_an_exit_code_is_the_result() {
+        let mut t = Translator::new();
+        announce(&mut t, "bash", serde_json::json!({}));
+        t.update(&update(running()));
+        t.update(&printed("printed\n"));
+        let raw = serde_json::json!({"exit_code": 0, "stdout": "raw"});
+        let done = ToolCallUpdateFields::new()
+            .status(ToolCallStatus::Completed)
+            .raw_output(raw.clone());
+        assert_eq!(
+            t.update(&update(done)),
+            vec![end("bash", &raw.to_string(), false)]
+        );
     }
 
     /// Output printed before a cancelled prompt's end stays the call's.
