@@ -86,6 +86,21 @@ uses [Semantic Versioning](https://semver.org/).
   by hand, and three real runs passed it with Codex CLI 0.177.1 signed
   in with ChatGPT; the API key answer is from Codex's source only.
 
+### Changed
+
+- The reviewer of a task's later attempts is given the reviews that sent
+  the earlier attempts back (ADR 0055). It checks those findings first,
+  and raises a new MAJOR only when a card criterion is not met, the
+  change broke something or weakened a check, or the fix for an earlier
+  finding is wrong; any other new problem is MINOR. On every attempt, a
+  hole in a task's own check that only a deliberate change opens, or a
+  failure that needs a caller or environment the project does not have,
+  is MINOR unless the card asks for it. In the Pocket Roads run of
+  2026-12-12/13 a Codex reviewer raised a new MAJOR on every attempt of
+  the 7 tasks it blocked. Tested with the scripted harness; no real run
+  has used it yet. The note to the retry of a review with no verdict is
+  now the `Previous try of this review` section, not `Earlier review`.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added

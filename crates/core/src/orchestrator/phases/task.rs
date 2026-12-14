@@ -4,7 +4,7 @@
 use crate::backlog::Backlog;
 use crate::briefing;
 use crate::conflict::Conflict;
-use crate::ledger::{CurrentTask, JournalRecord, StoppedAttempt, TaskOutcome};
+use crate::ledger::{CurrentTask, EarlierReview, JournalRecord, StoppedAttempt, TaskOutcome};
 use crate::orchestrator::session::{SessionCtx, SessionResult};
 use crate::orchestrator::{RunError, Runner};
 use crate::project::conflict_path;
@@ -205,6 +205,15 @@ impl Runner {
             .unwrap_or_default()
     }
 
+    /// The reviews that sent the current task's earlier attempts back.
+    fn current_reviews(&self) -> Vec<EarlierReview> {
+        self.ledger
+            .current
+            .as_ref()
+            .map(|c| c.rejected_reviews.clone())
+            .unwrap_or_default()
+    }
+
     /// Records a failed attempt: the next one is told its failure.
     fn record_failure(
         &mut self,
@@ -288,6 +297,7 @@ impl Runner {
             return Ok(Reviewed::Done(Acceptance::VerifyOnly));
         }
         let base = self.current_base();
+        let earlier_reviews = self.current_reviews();
         let review = ReviewInput {
             card: &built.loaded.card,
             card_text: &built.loaded.text,
@@ -296,6 +306,7 @@ impl Runner {
             all: &built.all,
             own: &built.own,
             stopped: built.stopped.as_deref(),
+            earlier_reviews: &earlier_reviews,
         };
         self.set_in_review(Some(attempt))?;
         let outcome = self.review_task(&review).await?;

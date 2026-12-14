@@ -52,16 +52,21 @@ You write the goal as a short brief. The **bootstrap** turns it into
 numbered requirements, a `verify` script and a list of small tasks, in three
 local sessions, one step each, unless an agent has already prepared valid
 bootstrap files (see [Delegate from another agent](#delegate-from-another-agent)).
-Each task then gets its own session: the agent builds it, Tenaz runs `verify`,
-and a fresh session of the same model, or of the one `--model-for` gives
-the reviewer, reviews the diff. A review asks for changes only for a
-problem that matters for the requirements; when neither it nor its one
-retry gives a verdict, `verify` alone decides, and the final reviewer is
-told. A task that
-passes is committed; one that fails is undone and retried, split into
-smaller tasks or marked blocked. Its notes are kept, so a split knows what
-the failed attempts tried. A builder that finds its task cannot pass
-without changing a check of a done task says so in
+Each task then gets its own session: the agent builds it, Tenaz runs
+`verify`, and a fresh session of the same model, or of the one
+`--model-for` gives the reviewer, reviews the diff. A review asks for
+changes only for a problem that matters for the requirements; a hole in a
+task's own check that only a deliberate change opens is only a MINOR
+finding, unless the card asks for it. The reviewer of a later attempt is
+given the earlier reviews: it checks those findings first, and raises a
+new MAJOR finding only when a card criterion fails, the change broke
+something or weakened a check, or a fix is wrong (ADR 0055). When neither
+a review nor its one retry gives a verdict, `verify` alone decides, and
+the final reviewer is told. A task that passes is committed; one that
+fails is undone and retried, split into smaller tasks or marked blocked.
+Its notes are kept, so a split knows what the failed attempts tried. A
+builder that finds its task cannot pass without changing a check of a
+done task says so in
 `.tenaz/conflicts/<TASK>.md`; the task is blocked at once, and a replan
 may add a card that amends those checks, judged against the spec (ADR
 0009). The replan may also set the blocked task back to `todo`: it waits

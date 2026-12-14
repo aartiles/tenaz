@@ -410,7 +410,7 @@ async fn reviews_without_a_verdict_are_retried_and_rejections_recorded() {
     let reviews = run.prompts("reviewer-T004");
     assert_eq!(reviews.len(), 2, "T004 has a review and its retry");
     assert!(
-        reviews[1].contains("## Earlier review"),
+        reviews[1].contains("## Previous try of this review"),
         "the retry is told: {}",
         reviews[1]
     );

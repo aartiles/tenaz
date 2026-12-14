@@ -20,7 +20,7 @@ mod config;
 mod current;
 pub use budget::CapRaise;
 pub use config::{ModelConfig, ServedBy};
-pub use current::{AttemptJobs, CurrentTask, StoppedAttempt, VerifyFailure};
+pub use current::{AttemptJobs, CurrentTask, EarlierReview, StoppedAttempt, VerifyFailure};
 
 /// Where the run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
