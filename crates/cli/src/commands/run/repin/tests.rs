@@ -390,3 +390,42 @@ fn a_move_a_launch_check_refuses_saves_nothing() {
     assert_eq!(project.load_ledger().unwrap(), loaded);
     assert!(records(&project).is_empty());
 }
+
+/// Launch flags alone are not saved over a `run.json` that changed since
+/// it was read.
+#[test]
+fn launch_flags_do_not_save_over_a_changed_run_json() {
+    let (_dir, project, loaded) = a_saved_run();
+    let mut ended = loaded.clone();
+    ended.runner_version = "other".into();
+    project.save_ledger(&ended).unwrap();
+    let mut ledger = loaded.clone();
+    let why = super::super::save_flags(
+        &run_args(&["tenaz", "run", "--no-mcp"]),
+        &project,
+        &mut ledger,
+    )
+    .unwrap_err();
+    assert!(why.to_string().contains("run.json changed"), "{why}");
+    assert_eq!(project.load_ledger().unwrap(), ended);
+}
+
+/// Launch flags alone are not saved while another run works on the
+/// project.
+#[test]
+fn launch_flags_are_not_saved_while_another_run_works() {
+    let (_dir, project, loaded) = a_saved_run();
+    let _other = project.lock_run().unwrap().unwrap();
+    let mut ledger = loaded.clone();
+    let why = super::super::save_flags(
+        &run_args(&["tenaz", "run", "--no-mcp"]),
+        &project,
+        &mut ledger,
+    )
+    .unwrap_err();
+    assert!(
+        why.to_string().contains("Another tenaz run is working"),
+        "{why}"
+    );
+    assert_eq!(project.load_ledger().unwrap(), loaded);
+}

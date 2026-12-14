@@ -224,6 +224,7 @@ fn save_flags(args: &RunArgs, project: &Project, ledger: &mut Ledger) -> anyhow:
             repinned,
         )?;
     } else if launch_changed {
+        let _lock = repin::lock_unchanged(project, &loaded)?;
         project.save_ledger(ledger)?;
         tracing::info!("saved the new launch settings in .tenaz/run.json");
     }

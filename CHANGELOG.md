@@ -164,6 +164,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `tenaz run` with launch flags no longer saves them into `run.json`
+  while another run works on the project, nor over a `run.json` that
+  changed since it was read: it saved first and failed at the run lock
+  after, so the run that was working could lose its settings, or a
+  role move, at its next save.
 - The repeat rule names a tool call by the name its start gave, and no
   longer by the one its end gives. `codex-acp` starts each command with
   its own title and ends every one as `exec_command`; in the Pocket
