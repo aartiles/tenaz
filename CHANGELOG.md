@@ -110,8 +110,10 @@ uses [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - A prompt too large for its role's window now says to give the role a
-  larger model with `tenaz run --resume --model-for`, instead of in a
-  new run.
+  larger model with `tenaz run --resume --model-for` and
+  `--context-window-for`, instead of in a new run. The skill says the
+  model must be another id than the run's, whose window stays the
+  run's.
 - The reviewer of a task's later attempts is given the reviews that sent
   the earlier attempts back (ADR 0055). It checks those findings first,
   and raises a new MAJOR only when a card criterion is not met, the
