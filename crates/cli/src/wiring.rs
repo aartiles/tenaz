@@ -414,10 +414,14 @@ pub async fn wire(
         jobs,
         clock: Arc::new(SystemClock::new()),
         notifier: Arc::new(notifier(project)),
+        // The fake harness sends the engine nothing, so its run neither
+        // drives the engine nor reads its counters or memory: they would
+        // be another program's, such as a real run's on this machine's
+        // Sushi.
         engine: real.then_some(engine_adapter),
         lease: real.then_some(lease),
-        engine_metrics: engine_metrics(&base_url),
-        memory: memory_probe(&base_url)?,
+        engine_metrics: real.then(|| engine_metrics(&base_url)).flatten(),
+        memory: if real { memory_probe(&base_url)? } else { None },
         endpoint: dials.endpoint(),
         endpoint_check: dials.check.clone(),
         sign_in: Some(Arc::new(VendorCli::new(&home))),
@@ -936,14 +940,11 @@ mod tests {
         assert!(media_adapter(&none, llm).unwrap().is_none());
     }
 
-    /// A run that `wire` builds asks each subscription agent's CLI whether
-    /// the user is signed in before the first session (ADR 0054), so a
-    /// signed-out Codex stops the run instead of failing its sessions.
-    #[tokio::test]
-    async fn a_wired_run_checks_its_agents_sign_in() {
+    /// What `wire` builds for a fake run of a project in `dir`, its engine
+    /// at an address where nothing listens.
+    async fn wired_fake_run(dir: &std::path::Path) -> super::Wired {
         use tenaz_core::ledger::HarnessKind;
-        let dir = tempfile::tempdir().unwrap();
-        let project = tenaz_core::project::Project::new(dir.path());
+        let project = tenaz_core::project::Project::new(dir);
         let mut ledger = crate::testing::ledger_for(HarnessKind::Fake);
         ledger.config.base_url = Some("http://127.0.0.1:1/v1".into());
         project.save_ledger(&ledger).unwrap();
@@ -967,10 +968,33 @@ mod tests {
             mesh_model: None,
             timeout: Duration::from_secs(1),
         };
-        let wired = super::wire(&project, &engine, &harness, &media)
+        super::wire(&project, &engine, &harness, &media)
             .await
-            .unwrap();
+            .unwrap()
+    }
+
+    /// A run that `wire` builds asks each subscription agent's CLI whether
+    /// the user is signed in before the first session (ADR 0054), so a
+    /// signed-out Codex stops the run instead of failing its sessions.
+    #[tokio::test]
+    async fn a_wired_run_checks_its_agents_sign_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let wired = wired_fake_run(dir.path()).await;
         assert!(wired.deps.sign_in.is_some());
+    }
+
+    /// A fake run is given nothing that reads the engine: no adapter, no
+    /// lease, no counters and no memory probe, which reads the engine's
+    /// memory with local commands rather than over HTTP. The probe exists
+    /// on macOS alone, so only there can its assertion fail.
+    #[tokio::test]
+    async fn a_wired_fake_run_reads_nothing_of_the_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let deps = wired_fake_run(dir.path()).await.deps;
+        assert!(deps.engine.is_none());
+        assert!(deps.lease.is_none());
+        assert!(deps.engine_metrics.is_none());
+        assert!(deps.memory.is_none());
     }
 
     /// The proxy of a dsh or Qwen Code run refuses that agent's summary
