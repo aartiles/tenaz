@@ -147,34 +147,42 @@ above), so a 32k context is the practical floor (`contextFloor`).
 
 - **Reviews of later attempts** (ADR 0055). The earlier reviews in a
   later attempt's briefing are tested with the scripted harness. The
-  rules in the reviewer's prompt are not: no real run has used them, so
-  whether a strong reviewer (Codex) keeps to them, and whether they let
-  a real bug through, is untried.
+  rules in the reviewer's prompt ran in one real run: after Pocket
+  Roads of 2026-12-12/15 got them, it had one review of a later attempt
+  (Codex, accepted). Whether a strong reviewer keeps to them over many
+  attempts, and whether they let a real bug through, is untried.
 - **Cards ask for what the spec asks** (ADR 0056). The rules in the
   protocol, split, replan, reviewer and builder prompts are tested to
-  reach the briefings with the scripted harness. No real run has used
-  them, so whether a strong planner (Codex) stops writing
-  deliberate-change criteria, whether a reviewer judges an older card's
-  such criterion by the spec, whether a builder skips such a criterion
-  and meets the spec, and whether a real gap is left as a note, is
-  untried.
-- **A check's plumbing is MINOR** (ADR 0057). The rule in the
-  protocol, reviewer, split and replan prompts is tested to reach those
-  briefings with the scripted harness. No real run has used it, so
-  whether a reviewer keeps to it, and whether it lets through a leak or
+  reach the briefings with the scripted harness. One real run used them:
+  Pocket Roads of 2026-12-12/15 ran six later replans (Codex) with them,
+  which added five cards, each accepted at its first review by the local
+  reviewer, and no task blocked after; no split ran with them, and its
+  cards were not checked against the rule, so whether a strong planner
+  (Codex) stops writing deliberate-change criteria, whether a reviewer
+  judges an older card's such criterion by the spec, whether a builder
+  skips such a criterion and meets the spec, and whether a real gap is
+  left as a note, is untried.
+- **A check's plumbing is MINOR** (ADR 0057). The rule in the protocol,
+  reviewer, split and replan prompts is tested to reach those briefings
+  with the scripted harness. In Pocket Roads of 2026-12-12/15, the local
+  model's 29 reviews with it all accepted at the first attempt, which
+  may be this rule, the ADR 0056 cards, the weaker reviewer, or a mix.
+  Whether a reviewer keeps to it, and whether it lets through a leak or
   stale state that a review should have sent back, is untried.
 - **A started run moves a role** (`tenaz run --harness-for`, ADR 0057).
   Tested with unit tests and one scripted run: the moves, the
   refusals, the save under the run lock, the `roles-changed` record,
-  and a run that stops on a `run.json` changed before its lock. No
-  real run has moved a role, so a run that resumes with a role in
-  another harness, and a new harness's version read at `tenaz run`, are
+  and a run that stops on a `run.json` changed before its lock. One
+  real run moved a role: Pocket Roads of 2026-12-12/15 moved its
+  reviewer from Codex to the run's harness (Pi) and model, and ran 29
+  reviews there. A move away from the run's harness, or to a harness
+  the run has not used, and its version read at `tenaz run`, are
   untried. `tenaz run` checks a move as `init` checks its pins, except
-  that it does not
-  refuse the run's own harness or model: those bring a role back. A
-  moved role's model reads what Pi's `models.json` says it reads, as at
-  `init` without `--vision`: `run.json` does not keep `--vision`, so a
-  run started with it does not give a moved role the run's inputs.
+  that it does not refuse the run's own harness or model: those bring
+  a role back. A moved role's model reads what Pi's `models.json` says
+  it reads, as at `init` without `--vision`: `run.json` does not keep
+  `--vision`, so a run started with it does not give a moved role the
+  run's inputs.
 - **A harness per role** (`--harness-for`, ADR 0054). Tested with the
   scripted harness and fakes: the routing harness, the pins in
   `run.json`, the journal's `harness`, the block when a role's harness
@@ -192,7 +200,9 @@ above), so a 32k context is the practical floor (`contextFloor`).
   Codex sessions ran unmetered with no proxy request. The tokens a
   session records come from the `usage` codex-acp 2.13.0 answers each
   prompt with, read in its source and tested with a played-back
-  adapter; no real run has recorded them yet (ADR 0057). A prompt that
+  adapter, and the Pocket Roads run recorded them for all eight of its
+  Codex sessions (six replans, two final reviews) after it resumed at
+  15:40 on 2026-12-14 with that change (ADR 0057). A prompt that
   fails or is never answered (an error answer such as the usage limit,
   or a session cut before the answer) records no tokens, though
   codex-acp counts them. Tenaz adds the counts up per prompt:
