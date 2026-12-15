@@ -6,23 +6,26 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-15
+
 ### Added
 
 - `tenaz run --harness-for ROLE=HARNESS --model-for ROLE=ID
-  --context-window-for ROLE=N` moves a role of a started run to
-  another harness or model, with `init`'s checks (ADR 0057).
-  `--model-for` alone keeps a role's harness; `--harness-for` alone
-  gives it the run's model; the run's own harness or model brings it
-  back; a role on an endpoint keeps a model and window of its own.
-  `tenaz run` prints each move once saved, and refuses one while
-  another run works on the project. The move is saved in
-  `run.json`, whose role pins can now change during a run, and
-  `journal.jsonl` gains a `roles-changed` record (`roles`, each with
-  `role`, `from` and `to`; `harness`, `model` and `window` in those,
-  left out for the run's own). A run stops when `run.json` changed
-  between reading it and taking the run lock, as when another `tenaz
-  run` moved a role in between. Tested with unit tests and one
-  scripted run; no real run has moved a role yet.
+  --context-window-for ROLE=N` moves a role of a started run to another
+  harness or model, with `init`'s checks (ADR 0057). `--model-for` alone
+  keeps a role's harness; `--harness-for` alone gives it the run's
+  model; the run's own harness or model brings it back; a role on an
+  endpoint keeps a model and window of its own. `tenaz run` prints each
+  move once saved, and refuses one while another run works on the
+  project. The move is saved in `run.json`, whose role pins can now
+  change during a run, and `journal.jsonl` gains a `roles-changed`
+  record (`roles`, each with `role`, `from` and `to`; `harness`, `model`
+  and `window` in those, left out for the run's own). A run stops when
+  `run.json` changed between reading it and taking the run lock, as when
+  another `tenaz run` moved a role in between. Tested with unit tests
+  and one scripted run, and in the Pocket Roads run of 2026-12-12/15,
+  which moved its reviewer from Codex to the run's local model with
+  `--harness-for reviewer=pi`.
 - `tenaz init --harness-for ROLE=HARNESS` runs one role in another agent
   than `--harness`, for example a reviewer in OpenCode while Pi builds
   (ADR 0054). Each agent's version is recorded in `run.json`, its
@@ -109,6 +112,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- A run started with 0.10.0 or earlier gets the new protocol and prompts
+  (the reviewer's rules for later attempts, cards that ask for what the
+  spec asks, a check's plumbing as MINOR) when `--refresh-templates` is
+  added to the `tenaz run` that continues it (with `--resume` for a
+  blocked run, `--reopen` for one that ended with gaps). Without it, its
+  protocol and prompts keep the old rules.
 - A prompt too large for its role's window now says to give the role a
   larger model with `tenaz run --resume --model-for` and
   `--context-window-for`, instead of in a new run. The skill says the
@@ -124,7 +133,8 @@ uses [Semantic Versioning](https://semver.org/).
   is MINOR unless the spec asks for it (ADR 0056). In the Pocket Roads
   run of 2026-12-12/13 a Codex reviewer raised a new MAJOR on every
   attempt of the 7 tasks it blocked. Tested with the scripted harness;
-  no real run has used it yet. The note to the retry of a review with
+  resumed with these prompts, that run had one review of a later
+  attempt, which accepted it. The note to the retry of a review with
   no verdict is now the `Previous try of this review` section, not
   `Earlier review`.
 - The agent skill and the README recommend Codex for bootstrap, split,
@@ -146,28 +156,31 @@ uses [Semantic Versioning](https://semver.org/).
   "Task cards", the reviewer, split and replan prompts say so. In the
   Pocket Roads run of 2026-12-12/14, the class this covers held up to
   67 of the 178 MAJOR findings (cleanup, timeouts, leaks, waits);
-  racing waits and per-run pile-ups stay MAJOR. A resumed run gets the
-  rule with `--refresh-templates`.
-  Only that it reaches those briefings is tested (with the scripted
-  harness); no real run has used it.
+  racing waits and per-run pile-ups stay MAJOR. Only that it reaches
+  those briefings is tested (with the scripted harness). Resumed with
+  it, and with its reviewer on the local model, that run had 29
+  reviews, all accepted at the first attempt; which change did that is
+  not known.
 - A task card asks for what the spec asks (ADR 0056). A split no longer
   turns a review finding that only a deliberate change exposes, or that
   needs a caller or environment the project does not have, into a
   child's acceptance criterion, and a replan writes no such criterion,
   unless the spec asks for it: when it helps, it goes in the card's
-  Context, marked "not required". The protocol's "Task cards" states
-  the rule for every card and `SKILL.md` for an agent's own bootstrap
-  files. A replan may take such a criterion out of a `todo` card, a
-  builder meets the spec instead of it, and a reviewer judges it by the
-  spec, not the card: unmet, it is a MINOR finding that the card asks
-  for more than the spec; the notes for a conflict file left on a
-  passing attempt (ADR 0034) say the same. A resumed run gets the new
-  prompts with `--refresh-templates`. In the Pocket Roads run of
-  2026-12-12/14, a split wrote "transparent label text fails" into
-  T002cc, and with ADR 0055 live each review still raised a new CSS
-  trick as MAJOR until the task blocked. Only that the protocol,
-  split, replan, reviewer and builder rules reach those briefings is
-  tested (with the scripted harness); no real run has used them.
+  Context, marked "not required". The protocol's "Task cards" states the
+  rule for every card and `SKILL.md` for an agent's own bootstrap files.
+  A replan may take such a criterion out of a `todo` card, a builder
+  meets the spec instead of it, and a reviewer judges it by the spec,
+  not the card: unmet, it is a MINOR finding that the card asks for more
+  than the spec; the notes for a conflict file left on a passing attempt
+  (ADR 0034) say the same. In the Pocket Roads run of 2026-12-12/14, a
+  split wrote "transparent label text fails" into T002cc, and before the
+  run got ADR 0055's prompts each review still raised a new CSS trick as
+  MAJOR until the task blocked. Only that the protocol, split, replan,
+  reviewer and builder rules reach those briefings is tested (with the
+  scripted harness). Resumed with them, that run's six later replans
+  (Codex) added five cards, each accepted at its first review by the
+  local reviewer; no task blocked after it resumed, no split ran, and
+  whether the replans kept to the rule was not checked.
 
 ### Fixed
 
